@@ -107,6 +107,14 @@ Proceed is one local stdio server. Each client below launches the same executabl
 
 If `proceed-mcp` is not on `PATH`, use `node` plus the absolute entry point from [Install](#install) in place of the single `proceed-mcp` command.
 
+### One bot per broker
+
+You can use one bot for several OpenCode sessions on the same computer. Point each session at the same `--state-dir`, so the sessions reuse one local broker, one bot and one private chat. That broker owns the bot.
+
+Use a different BotFather bot and token for a broker on another computer, even when the same person pairs both bots from one Telegram account. Do not copy the token file to another computer. Do not point a broker on another computer at the same bot. Two brokers that poll one bot compete for its updates. They conflict, and an approval answer can reach the wrong broker.
+
+Closing OpenCode does not necessarily stop a broker it started. A detached broker can keep polling the bot until you stop it, as described in [State and privacy](#state-and-privacy).
+
 ### One owner per client
 
 An owner is the transport principal an MCP adapter authenticates as, not a person, a second bot or a second pairing. Your clients share one broker, one bot and one private chat. Give each client its own owner id so their adapter credentials stay separate:
