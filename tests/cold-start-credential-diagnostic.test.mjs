@@ -265,9 +265,8 @@ mock.module('../src/mcp/server.js', {
 const { awaitSecureAvailability, spawnDetachedBroker } = await import(
   '../src/broker/availability.js'
 );
-const { credentialRepairGuidance, startupToolFailure } = await import(
-  '../src/broker/startup-failure.js'
-);
+const { credentialRepairGuidance, startupToolFailure, ENVIRONMENT_CREDENTIAL_PROVENANCE } =
+  await import('../src/broker/startup-failure.js');
 const { blockedPrerequisite, storageFailure } = await import('../src/errors.js');
 const { run } = await import('../src/cli/main.js');
 
@@ -814,6 +813,75 @@ for (const row of [
     );
   });
 }
+
+// An invalid parent environment value never becomes a selected-file claim: the
+// parent rejected its own input before any child existed, so no report exists and
+// both entry points keep the fixed private environment guidance.
+function assertEnvironmentGuidance(text) {
+  assert.match(text, new RegExp(`the ${TOKEN} value is not a usable Telegram token`));
+  assert.match(text, /1-4096 private non-whitespace ASCII bytes/);
+  assert.match(text, /TELEGRAM_CREDENTIAL_UNAVAILABLE/);
+  assert.equal(
+    text.includes('selected automatic-startup Telegram token file is missing or unusable'),
+    false,
+    'no selected-file repair claim',
+  );
+  assert.equal(text.includes('telegram provision'), false, 'no file provisioning step');
+  assert.equal(text.includes('--telegram-token-file'), false);
+  assert.equal(text.includes('--token-stdin'), false);
+  assert.equal(text.includes(CANARY), false, 'no synthetic authority leaks');
+  assert.equal(text.includes(state), false, 'no local path leaks');
+  assert.equal(text.includes(selectedFile), false);
+  assert.equal(text.includes(defaultFile), false);
+}
+
+test('callers: an invalid environment value keeps the private environment guidance', async () => {
+  resetScenario({ lines: mcpLines });
+  const mcp = await invoke('mcp', { [TOKEN]: `${CANARY}\n` });
+  assert.equal(mcp.code, 0);
+  assert.equal(scenario.fileReads.length, 0, 'the parent never reads a token file');
+  assert.equal(scenario.transportCalls, 0, 'no registration or handle request is sent');
+  assert.equal(scenario.defaultSelections, 0, 'invalid input never falls back to the default file');
+  assert.equal(scenario.spawns.length, 0, 'invalid parent input launches no child');
+  const initialize = frameFor(1);
+  assert.equal(initialize.error, undefined, 'initialize remains available');
+  const listing = frameFor(2);
+  assert.equal(Array.isArray(listing.result.tools), true, 'tool listing remains available');
+  const call = frameFor(3);
+  assert.equal(call.result.isError, true);
+  assert.equal(call.result.structuredContent.error.code, 'BROKER_UNAVAILABLE');
+  assert.equal(call.result.structuredContent.error.retryable, true);
+  assert.equal(JSON.stringify(call).includes('request_handle'), false);
+  assertEnvironmentGuidance(call.result.structuredContent.error.message);
+
+  resetScenario();
+  const pair = await invoke('pair', { [TOKEN]: `${CANARY}\n` });
+  assert.equal(pair.code, 3);
+  assert.equal(pair.stdout, '', 'no pairing code is issued');
+  assert.match(pair.stderr, /^proceed-mcp: /);
+  assert.equal(pair.stderr.includes('Pairing code'), false);
+  assert.equal(scenario.exchanges.length, 0, 'no /v1/pairing request is made');
+  assert.equal(scenario.fileReads.length, 0);
+  assert.equal(scenario.defaultSelections, 0);
+  assert.equal(scenario.spawns.length, 0);
+  assertEnvironmentGuidance(pair.stderr);
+  assert.equal(
+    pair.stderr.slice('proceed-mcp: '.length).trim(),
+    call.result.structuredContent.error.message,
+    'both entry points keep the one environment wording',
+  );
+});
+
+test('guidance: the parent environment failure keeps its own fixed wording', () => {
+  const failure = startupToolFailure({
+    code: REPORT,
+    message: `${CANARY} ${selectedFile}`,
+    credentialProvenance: ENVIRONMENT_CREDENTIAL_PROVENANCE,
+  });
+  assert.deepEqual(Object.keys(failure).sort(), ['code', 'message']);
+  assert.equal(failure.code, 'BROKER_UNAVAILABLE');
+  assertEnvironmentGuidance(failure.message);
+});
 
 test('guidance: the fixed mapping is conditional only on the explicit-file selection', () => {
   const explicit = startupToolFailure(

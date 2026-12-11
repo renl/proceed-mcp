@@ -25,7 +25,12 @@ import {
   STARTUP_DEADLINE_ENV,
 } from '../broker/availability.js';
 import { lifecycleEnvelopeProblem } from '../broker/lifecycle-envelope.js';
-import { credentialRepairGuidance, startupToolFailure } from '../broker/startup-failure.js';
+import {
+  credentialRepairGuidance,
+  environmentCredentialGuidance,
+  startupToolFailure,
+  ENVIRONMENT_CREDENTIAL_PROVENANCE,
+} from '../broker/startup-failure.js';
 import {
   createSecureLocalClient,
   secureExchange,
@@ -276,7 +281,7 @@ function gateClient(client, availability, { explicitFile = false } = {}) {
         throw new LocalRequestError(
           error?.code ?? 'BROKER_UNAVAILABLE',
           startupToolFailure(error, { explicitFile }).message,
-          { explicitFile },
+          { explicitFile, credentialProvenance: error?.credentialProvenance ?? null },
         );
       }
       return client.request(...args);
@@ -636,10 +641,16 @@ async function runHarnessCommand(argv, context) {
 // Automatic startup selects a source only for an admitted cold launch: an absent
 // or exactly empty environment value is not a source and leaves the default file.
 function environmentTokenProblem() {
-  return blockedPrerequisite(
-    `the ${TELEGRAM_TOKEN_ENV} value is not a usable Telegram token; supply 1-4096 private non-whitespace ASCII bytes in ${TELEGRAM_TOKEN_ENV} for the next launch, or select the provisioned token file (TELEGRAM_CREDENTIAL_UNAVAILABLE)`,
+  const error = blockedPrerequisite(
+    environmentCredentialGuidance(),
     'TELEGRAM_CREDENTIAL_UNAVAILABLE',
   );
+  // Private provenance only: this is the parent's own environment input, rejected
+  // before any child exists. No accepted report can exist for this attempt, so the
+  // public classification stays the same while callers keep this message instead of
+  // the selected-file repair wording.
+  error.credentialProvenance = ENVIRONMENT_CREDENTIAL_PROVENANCE;
+  return error;
 }
 
 function environmentTokenFrom(env) {
@@ -721,6 +732,9 @@ async function runPair(argv, { stdout, env }) {
       launch: ({ deadlineAt }) => launchAutomaticBroker({ paths, file, env, deadlineAt }),
     });
   } catch (error) {
+    // The parent's own environment input is its own classification: no child ran and
+    // no report exists, so the environment-specific message travels unchanged.
+    if (error?.credentialProvenance === ENVIRONMENT_CREDENTIAL_PROVENANCE) throw error;
     // This entry point renders the shared credential repair wording itself, so an
     // accepted child report and a selected-source failure use the same guidance.
     // Nothing is inspected, retried or switched before that diagnostic.

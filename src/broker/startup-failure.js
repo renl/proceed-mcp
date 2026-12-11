@@ -5,6 +5,8 @@
 // child, TLS or path text is never forwarded, so a redacted failure still tells
 // the operator the safe next step. Any unknown classification stays a generic
 // unavailable prerequisite.
+import { TELEGRAM_TOKEN_ENV } from '../config/portable-config.js';
+
 const FAILURES = new Map([
   [
     'BROKER_INSTANCE_CONFLICT',
@@ -82,12 +84,31 @@ export function credentialRepairGuidance({ explicitFile = false } = {}) {
   );
 }
 
+// Private provenance for the parent's own environment input. The parent rejects a
+// selected environment value before any child exists, so no report can classify
+// this attempt. The marker is internal only: the public classification stays
+// TELEGRAM_CREDENTIAL_UNAVAILABLE exactly as before.
+export const ENVIRONMENT_CREDENTIAL_PROVENANCE = 'environment-input';
+
+// The environment value was supplied but is unusable, so the selected file is not
+// the failure and file repair would be false guidance. This fixed wording names no
+// supplied value and no path, and offers only the operator's own next-launch
+// choices.
+export function environmentCredentialGuidance() {
+  return `the ${TELEGRAM_TOKEN_ENV} value is not a usable Telegram token; supply 1-4096 private non-whitespace ASCII bytes in ${TELEGRAM_TOKEN_ENV} for the next launch, or select the provisioned token file (TELEGRAM_CREDENTIAL_UNAVAILABLE)`;
+}
+
 // A selected-file credential failure carries the conditional repair guidance. The
 // explicit-file selection travels on the local error from the adapter gate, so the
 // same fixed mapping serves the MCP tool result and the pair command without
-// inspecting the file or the child's text.
+// inspecting the file or the child's text. An accepted child report is the only
+// source of file repair wording, so the parent's environment provenance keeps its
+// own fixed message.
 export function startupToolFailure(error, { explicitFile = error?.explicitFile === true } = {}) {
   if (error?.code === 'TELEGRAM_CREDENTIAL_UNAVAILABLE') {
+    if (error?.credentialProvenance === ENVIRONMENT_CREDENTIAL_PROVENANCE) {
+      return { code: 'BROKER_UNAVAILABLE', message: environmentCredentialGuidance() };
+    }
     return { code: 'BROKER_UNAVAILABLE', message: credentialRepairGuidance({ explicitFile }) };
   }
   return FAILURES.get(error?.code) ?? FALLBACK;
