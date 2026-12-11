@@ -105,7 +105,7 @@ The command starts or reuses the secure broker and prints a one-use code that ex
 
 ## Connect an MCP client
 
-Proceed is one local stdio server. Each client below launches the same executable against the same state directory, so installation, `init`, `telegram provision` and `pair` stay one-time steps. The adapter starts a broker when the state is safely unowned, or reuses a matching running broker, so no separate broker terminal is needed. Startup waits up to 150 seconds for local readiness, and your client may time out sooner. A startup error is never a human decision.
+Proceed is one local stdio server. Each client below launches the same executable against the same state directory, so installation, `init`, `telegram provision` and `pair` stay one-time steps. The configured adapter starts the broker when the configured state is safely unowned, or reuses a matching healthy secure broker, so no separate `serve` terminal is needed. Startup waits up to 150 seconds for local readiness, and your client may time out sooner. A startup error is never a human decision.
 
 If `proceed-mcp` is not on `PATH`, use `node` plus the absolute entry point from [Install](#install) in place of the single `proceed-mcp` command.
 
@@ -251,7 +251,7 @@ Follow this order to check persisted startup and one approval for an installed v
 5. Start a fresh client session with no `PROCEED_TELEGRAM_BOT_TOKEN` or other Telegram token in the launch environment or configuration. Keep the configured state unchanged. Use the default token file or the same explicit `--telegram-token-file` path from setup.
 6. Expect normal MCP startup without token re-entry and without a separate broker terminal. Run [First harmless approval](#first-harmless-approval) and expect the original call to return `approved`.
 
-A launch with state and pairing that already exist shows persisted startup only when these steps hold. A warm reuse does not prove a cold start. A timeout or a later retrieval does not prove that the original call received the decision.
+A cold launch with configuration that already exists can show persisted startup. It does not prove installation or supported setup from empty state. A warm reuse does not prove a cold start. A timeout or a later retrieval does not prove that the original call received the decision.
 
 ### If the wait is lost
 
