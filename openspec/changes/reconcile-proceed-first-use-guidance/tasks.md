@@ -6,7 +6,7 @@ Change: `reconcile-proceed-first-use-guidance` on `implement/reconcile-proceed-f
 Baseline: plan merge `2a29ff437829ff39bce041e5fa84371d135b4046` on `main`, reviewed plan head `a6b0cb9621106700eaf02485f994a455288d6de8`.
 Authorized implementation files: `README.md` and `skills/proceed/SKILL.md`, plus this checklist and the separately authorized CLI archive result. No runtime, credential, configuration, test or harness change.
 
-Total numbered steps: 14 (11 required, plus conditional steps 6, 7 and 11 recorded as no-ops when not triggered). Current step: 8. Steps 11 through 14 complete after the archive, so their evidence is recorded on the PR and exact handback, not backfilled into the archived snapshot.
+Total numbered steps: 14 main steps (11 required, plus conditional steps 6, 7 and 11 recorded as no-ops when not triggered). Step 8 has sub-steps 8a to 8c after its first attempt failed. Current step: 8a. Steps 11 through 14 complete after the archive, so their evidence is recorded on the PR and exact handback, not backfilled into the archived snapshot.
 
 ## Delivery checklist
 
@@ -38,12 +38,29 @@ Total numbered steps: 14 (11 required, plus conditional steps 6, 7 and 11 record
   - Owner: independent reviewer, dispatched by CoS. Prerequisite: step 6.
   - Evidence: independent recheck PASS at exact candidate `2d03802b07f11f6a9c0f351c6cc56babecfbde5f`; the corrected text is `bf85b25`, and `2d03802` changes only this checklist. The receipt confirms `README.md` line 108 (healthy secure reuse in `## Connect an MCP client`) meets delta `Explain startup, reuse and readiness`, and line 254 (pre-existing-state distinction in `### Persisted first use after a fresh launch`) meets delta `Distinguish existing-config cold startup from full persisted first use`, in receipt order empty-state first, reuse second. The skill, proposal, design and delta are unchanged from the step 5 candidate, and no link was added. `git diff --check` is clean and `openspec validate reconcile-proceed-first-use-guidance --strict` exits 0. Guide-text consistency only: docs-only candidate, no runtime proof, and not a second full review.
 
-- [ ] 8. Obtain the declared spec author's delta review of `specs/proceed-agent-guidance/spec.md` against the current baseline and the final guide wording (**Current**).
-  - Owner: `@product-manager`, routed by CoS. Prerequisite: steps 5 through 7.
+- [ ] 8. Obtain the declared spec author's delta review of `specs/proceed-agent-guidance/spec.md` against the current baseline and the final guide wording (Blocked; first attempt failed).
+  - Owner: `@product-manager`, routed by CoS. Prerequisite: steps 5 through 7, met at `2d03802`. The failed attempt is a guidance wording defect, not a missing prerequisite.
+  - First attempt receipt: candidate `9f413d44` returned FAIL. The accepted delta is sound and needs no edit. Findings cover guidance wording only. Actual sequence: 8 first attempt FAIL -> 8a correction -> 8b affected-only independent recheck -> 8c resumed author delta verdict -> 9.
+    1. README `### Persisted first use after a fresh launch` steps 3 to 5 load the skill after the broker stop but before the fresh token-free client. Skill loading needs a working client connection. The fresh launch must immediately follow the clean stop, then normal startup, then skill loading and the test. Delta scenario `Distinguish existing-config cold startup from full persisted first use`.
+    2. Skill `## Failures and setup` says a launch with existing state shows persisted startup. It must require a successful cold launch for persisted-startup evidence.
+    3. Skill opening and current limits do not separate the baseline Telegram first use from the optional trusted enrolled request-bound operator, and could imply support for native permission prompts.
+    4. README `### If the wait is lost` and skill `## Lost waiting call or uncertain creation` do not require successful acknowledgement before the confirmation receipt or distinguish a known outcome from an unconfirmed receipt.
+  - No delta edit, contract reinterpretation, scope change, or new test.
+
+- [ ] 8a. Correct the four author findings in the authorized guides only (Current).
+  - Owner: Software Engineer. Prerequisite: step 8 first attempt.
+  - Evidence: correction commit on this branch. Finding 1 is corrected in README `### Persisted first use after a fresh launch`. Findings 2, 3 and 4 are corrected in skill `## Failures and setup`, the skill opening and current limits, and README `### If the wait is lost` plus skill `## Lost waiting call or uncertain creation`. Exact diff and check results reported at handback.
+
+- [ ] 8b. Obtain an affected-only independent recheck of the corrected guide text (Not started).
+  - Owner: independent reviewer, dispatched by CoS. Prerequisite: step 8a.
+  - Evidence: PASS at the exact corrected candidate covering only the four corrected passages. It is not a second full review.
+
+- [ ] 8c. Resume the declared spec author's delta review (Not started).
+  - Owner: `@product-manager`, routed by CoS. Prerequisite: step 8b.
   - Evidence: author confirmation naming the reviewed revision. It states the delta matches the baseline and the guidance, with no scope change. Any material scope change returns to CoS before step 10.
 
 - [ ] 9. Finish in-folder content before archive (Not started). Update checkboxes, evidence references and links using the post-archive path or a move-stable target. Do not edit baseline or archived files.
-  - Owner: Software Engineer. Prerequisite: steps 5 through 8.
+  - Owner: Software Engineer. Prerequisite: steps 5 through 8c.
   - Evidence: final `tasks.md` diff. Every completed step through step 9 carries its evidence reference. Step 10 and later are reported on the PR and exact handback, not backfilled here. Links resolve from the change folder.
 
 - [ ] 10. Run the authorized CLI archive and baseline reconciliation on the implementation branch, once per change (Not started).
