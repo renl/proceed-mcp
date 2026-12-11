@@ -15,14 +15,6 @@ const FAILURES = new Map([
     },
   ],
   [
-    'TELEGRAM_CREDENTIAL_UNAVAILABLE',
-    {
-      code: 'BROKER_UNAVAILABLE',
-      message:
-        'the automatic-startup Telegram credential is missing or unusable; supply PROCEED_TELEGRAM_BOT_TOKEN privately for the next launch, or run "proceed-mcp telegram provision --token-stdin" and select the correct safe file',
-    },
-  ],
-  [
     'PROTECTION_UNVERIFIED',
     {
       code: 'STORAGE_FAILURE',
@@ -62,6 +54,41 @@ const FALLBACK = {
     'the local broker could not be provided automatically; inspect "proceed-mcp status" and the setup instructions',
 };
 
-export function startupToolFailure(error) {
+// One shared repair wording for both entry points. It is fixed text: it names no
+// token value, local path, child message or exception detail. Only the caller's
+// own selection is an input. An explicit file never suggests environment mode,
+// because that operator already chose a file and a silent source switch is not
+// allowed. A default-file selection may name the private environment alternative
+// for a later launch, which is an operator choice rather than fallback.
+export function credentialRepairGuidance({ explicitFile = false } = {}) {
+  const provision =
+    explicitFile === true
+      ? 'If the selected file is missing, provision it at that same destination with --telegram-token-file.'
+      : 'If the selected file is missing, provision it at the default destination.';
+  const environment =
+    explicitFile === true
+      ? ''
+      : ' As an alternative, supply PROCEED_TELEGRAM_BOT_TOKEN privately through the trusted environment on the next launch.';
+  return (
+    'the selected automatic-startup Telegram token file is missing or unusable ' +
+    '(TELEGRAM_CREDENTIAL_UNAVAILABLE). Run "proceed-mcp telegram provision" separately in a ' +
+    'trusted, unrecorded terminal for the normal private prompt, or use --token-stdin only for ' +
+    'trusted nonterminal input. Provisioning only creates new files. ' +
+    provision +
+    ' If it exists, including an empty or malformed file, leave it untouched, provision a new ' +
+    'safe path with --telegram-token-file, and select that same path explicitly with ' +
+    '--telegram-token-file on the next MCP launch or pair attempt, even when it is the default ' +
+    `destination.${environment}`
+  );
+}
+
+// A selected-file credential failure carries the conditional repair guidance. The
+// explicit-file selection travels on the local error from the adapter gate, so the
+// same fixed mapping serves the MCP tool result and the pair command without
+// inspecting the file or the child's text.
+export function startupToolFailure(error, { explicitFile = error?.explicitFile === true } = {}) {
+  if (error?.code === 'TELEGRAM_CREDENTIAL_UNAVAILABLE') {
+    return { code: 'BROKER_UNAVAILABLE', message: credentialRepairGuidance({ explicitFile }) };
+  }
   return FAILURES.get(error?.code) ?? FALLBACK;
 }

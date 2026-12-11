@@ -186,7 +186,7 @@ function assertSpawn(result, mode, envToken) {
   assert.ok(!args.join(' ').includes(CANARY));
   assert.equal(options.shell, false);
   assert.equal(options.detached, true);
-  assert.equal(options.stdio, 'ignore');
+  assert.deepEqual(options.stdio, ['ignore', 'ignore', 'ignore', 'ipc']);
   assert.equal(resolve(options.cwd), resolve('.'));
   assert.equal(options.env.PROCEED_STARTUP_DEADLINE_AT, String(deadlineAt));
   assert.equal(options.env[TOKEN], envToken);

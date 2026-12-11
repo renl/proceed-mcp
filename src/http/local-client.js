@@ -15,10 +15,14 @@ import tls from 'node:tls';
 import { readSecureOwnership } from '../state/ownership.js';
 
 export class LocalRequestError extends Error {
-  constructor(code, message) {
+  constructor(code, message, { explicitFile = false } = {}) {
     super(message);
     this.name = 'LocalRequestError';
     this.code = code;
+    // The adapter's own explicit-file selection, when this error carries a local
+    // startup classification. It lets the fixed tool mapping stay conditional
+    // without the adapter reading the file or the child's text.
+    this.explicitFile = explicitFile === true;
   }
 }
 

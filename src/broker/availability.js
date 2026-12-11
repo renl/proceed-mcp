@@ -23,6 +23,10 @@ export const PROBE_SPACING_MS = 100;
 // system clock, so a delayed child entry is charged to the same attempt instead
 // of starting a fresh budget. Nonsecret and never a public CLI input.
 export const STARTUP_DEADLINE_ENV = 'PROCEED_STARTUP_DEADLINE_AT';
+// Private child report only: the exact string an automatic file-mode child sends
+// once after the selected-file load reports the credential classification. It
+// carries no handle, path or value, and nothing else is ever accepted on it.
+export const STARTUP_CREDENTIAL_REPORT = 'TELEGRAM_CREDENTIAL_UNAVAILABLE';
 
 export function startupConflict(message) {
   return blockedPrerequisite(`${message} (BROKER_INSTANCE_CONFLICT)`, 'BROKER_INSTANCE_CONFLICT');
@@ -39,6 +43,16 @@ export function upgradeGuidance(message) {
   return blockedPrerequisite(
     `${message}; stop that broker through its own Ctrl+C or operator interface, then restart it with "serve --secure-local" using its environment token, or provision the token file for automatic startup (BROKER_INSTANCE_CONFLICT)`,
     'BROKER_INSTANCE_CONFLICT',
+  );
+}
+
+// The selected-file failure observed by this attempt's own child. It is a fixed
+// classification with no path, value or child text; the callers supply the
+// operator repair wording for their own entry point.
+export function credentialStartupFailure() {
+  return blockedPrerequisite(
+    'the selected automatic-startup Telegram credential is missing or unusable (TELEGRAM_CREDENTIAL_UNAVAILABLE)',
+    'TELEGRAM_CREDENTIAL_UNAVAILABLE',
   );
 }
 
@@ -152,16 +166,59 @@ export function spawnDetachedBroker({
   if (typeof deadlineAt === 'number' && Number.isFinite(deadlineAt)) {
     childEnvironment[STARTUP_DEADLINE_ENV] = String(Math.round(deadlineAt));
   }
+  // stdout, stderr and stdin stay ignored: only one extra private IPC channel is
+  // added so the child can report one fixed classification. The child reports
+  // nothing else and never receives input on it.
   const child = spawn(process.execPath, [executable, ...args], {
     cwd,
     env: childEnvironment,
     detached: true,
     shell: false,
-    stdio: 'ignore',
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   });
   child.on('error', () => {});
   child.unref();
+  // An IPC channel is a live handle of its own; unref it too so the adapter's
+  // lifetime never outlasts its existing lifecycle because of the report path.
+  child.channel?.unref?.();
   return child;
+}
+
+// Binds the one report path to the child returned by this attempt's file-mode
+// spawn. Only the first message can classify: the exact fixed string is a
+// diagnostic candidate, and a mismatched first message, an exit, a lost channel
+// or a spawn error closes the path with no classification. A close after receipt
+// keeps the accepted report. Releasing never waits for child exit or IPC teardown.
+function bindStartupReport(child) {
+  let report = null;
+  let open = true;
+  const release = () => {
+    if (!open) return;
+    open = false;
+    child.removeListener?.('message', accept);
+    child.removeListener?.('exit', release);
+    child.removeListener?.('error', release);
+    child.removeListener?.('disconnect', release);
+    try {
+      if (child.connected !== false) child.disconnect?.();
+    } catch {
+      /* the existing attempt lifecycle never waits for IPC teardown */
+    }
+  };
+  function accept(message) {
+    if (!open) return;
+    if (report === null && message === STARTUP_CREDENTIAL_REPORT) {
+      report = STARTUP_CREDENTIAL_REPORT;
+    }
+    release();
+  }
+  if (typeof child?.on === 'function') {
+    child.on('message', accept);
+    child.on('exit', release);
+    child.on('error', release);
+    child.on('disconnect', release);
+  }
+  return { report: () => report, release };
 }
 
 // Resolves with the adopted stable record once readiness is authenticated, or
@@ -189,55 +246,73 @@ export async function awaitSecureAvailability({
     if (remaining() <= 0) throw startupTimeout();
   };
   let launched = false;
-  for (;;) {
-    ensureActive();
-    const record = await readSecureOwnership(lockFile);
-    // A record read cannot be cancelled, so its result must not start occupancy
-    // work once the caller has cancelled or the original budget has expired.
-    ensureActive();
-    if (record.absent === true) {
+  let receiver = null;
+  try {
+    for (;;) {
       ensureActive();
-      const probe = await probeOccupancy(port, {
-        timeoutMs: Math.min(PROBE_TIMEOUT_MS, Math.max(1, remaining())),
-      });
+      const record = await readSecureOwnership(lockFile);
+      // A record read cannot be cancelled, so its result must not start occupancy
+      // work once the caller has cancelled or the original budget has expired.
       ensureActive();
-      if (probe === 'occupied') {
-        throw startupConflict(
-          'the configured port is occupied by a listener without a matching ownership record',
-        );
-      }
-      if (probe === 'refused') {
-        // Recheck absence after the probe and before launching; a race after these
-        // observations is expected and the exclusive ownership record still decides.
-        const again = await readSecureOwnership(lockFile);
+      if (record.absent === true) {
         ensureActive();
-        if (again.absent === true && !launched && typeof launch === 'function') {
-          launched = true;
-          logger('starting the broker for this state directory');
-          // The absolute instant travels to the child: process-entry and startup
-          // latency are charged to this attempt, never to a fresh child budget.
-          launch({ deadlineAt: Date.now() + remaining() });
+        const probe = await probeOccupancy(port, {
+          timeoutMs: Math.min(PROBE_TIMEOUT_MS, Math.max(1, remaining())),
+        });
+        ensureActive();
+        if (probe === 'occupied') {
+          throw startupConflict(
+            'the configured port is occupied by a listener without a matching ownership record',
+          );
+        }
+        if (probe === 'refused') {
+          // Recheck absence after the probe and before launching; a race after these
+          // observations is expected and the exclusive ownership record still decides.
+          const again = await readSecureOwnership(lockFile);
+          ensureActive();
+          const unowned = again.absent === true;
+          if (unowned && !launched && typeof launch === 'function') {
+            launched = true;
+            logger('starting the broker for this state directory');
+            // The absolute instant travels to the child: process-entry and startup
+            // latency are charged to this attempt, never to a fresh child budget.
+            const child = launch({ deadlineAt: Date.now() + remaining() });
+            if (child !== null && typeof child?.on === 'function') {
+              receiver = bindStartupReport(child);
+            }
+          }
+          // The report is a diagnostic candidate only: it is consumed on this
+          // absent-record, refused-port path after the absence recheck and the
+          // active-attempt gate. It supplies no readiness or ownership evidence, and
+          // it never interrupts an authenticated exchange against a record.
+          if (unowned && launched && receiver?.report() === STARTUP_CREDENTIAL_REPORT) {
+            throw credentialStartupFailure();
+          }
+        }
+      } else if (record.schemaVersion === 1) {
+        throw upgradeGuidance('the running broker uses the legacy local channel');
+      } else {
+        // The authenticated exchange is the readiness proof itself, so it receives
+        // the remaining original startup budget. Only credential-free occupancy and
+        // TLS establishment keep the shorter probe cap, each clipped to this time.
+        const result = await attemptReadiness(record, token, Math.max(1, remaining()), signal);
+        // Adoption is authority, not an observation: cancellation or expiry while
+        // readiness was pending is refused before the record is reused.
+        ensureActive();
+        if (result.state === 'ready') {
+          return result.record;
         }
       }
-    } else if (record.schemaVersion === 1) {
-      throw upgradeGuidance('the running broker uses the legacy local channel');
-    } else {
-      // The authenticated exchange is the readiness proof itself, so it receives
-      // the remaining original startup budget. Only credential-free occupancy and
-      // TLS establishment keep the shorter probe cap, each clipped to this time.
-      const result = await attemptReadiness(record, token, Math.max(1, remaining()), signal);
-      // Adoption is authority, not an observation: cancellation or expiry while
-      // readiness was pending is refused before the record is reused.
       ensureActive();
-      if (result.state === 'ready') {
-        return result.record;
+      try {
+        await delay(Math.min(PROBE_SPACING_MS, remaining()), { signal });
+      } catch {
+        throw blockedPrerequisite('the startup attempt was cancelled', 'BROKER_UNAVAILABLE');
       }
     }
-    ensureActive();
-    try {
-      await delay(Math.min(PROBE_SPACING_MS, remaining()), { signal });
-    } catch {
-      throw blockedPrerequisite('the startup attempt was cancelled', 'BROKER_UNAVAILABLE');
-    }
+  } finally {
+    // Settlement, cancellation and expiry all release the receiver and channel; a
+    // child that is still starting keeps its own finite startup responsibility.
+    receiver?.release();
   }
 }
