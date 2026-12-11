@@ -21,10 +21,16 @@ import {
   startupTimeout,
   PROBE_TIMEOUT_MS,
   STARTUP_BUDGET_MS,
+  STARTUP_CREDENTIAL_REPORT,
   STARTUP_DEADLINE_ENV,
 } from '../broker/availability.js';
 import { lifecycleEnvelopeProblem } from '../broker/lifecycle-envelope.js';
-import { startupToolFailure } from '../broker/startup-failure.js';
+import {
+  credentialRepairGuidance,
+  environmentCredentialGuidance,
+  startupToolFailure,
+  ENVIRONMENT_CREDENTIAL_PROVENANCE,
+} from '../broker/startup-failure.js';
 import {
   createSecureLocalClient,
   secureExchange,
@@ -135,6 +141,40 @@ function startupDeadlineFrom(env) {
   return Number.isFinite(value) && value > 0 ? value : null;
 }
 
+// The child reports at most one fixed classification over its private IPC
+// channel, and only when this is an automatic launch attempt: the propagated
+// deadline, a connected channel and time remaining must all be present. It never
+// reports storage, path, environment, runtime or ownership failures, never
+// includes values or paths, and never retries. Closing the channel is best effort:
+// the parent may already be gone.
+function closeStartupReportChannel() {
+  if (process.connected !== true) return;
+  try {
+    process.disconnect();
+  } catch {
+    /* the parent is already gone; the existing error and exit behavior stays */
+  }
+}
+
+function reportStartupCredentialFailure(error, deadlineAt) {
+  const reportable =
+    error?.code === 'TELEGRAM_CREDENTIAL_UNAVAILABLE' &&
+    deadlineAt !== null &&
+    Date.now() < deadlineAt &&
+    process.connected === true &&
+    typeof process.send === 'function';
+  if (!reportable) {
+    closeStartupReportChannel();
+    return;
+  }
+  try {
+    process.send(STARTUP_CREDENTIAL_REPORT, () => closeStartupReportChannel());
+  } catch {
+    // A failed send neither changes the error nor triggers a retry.
+    closeStartupReportChannel();
+  }
+}
+
 // One budget: every prerequisite awaited after this point is charged to the same
 // original attempt, never to a fresh child or probe.
 function remainingStartupBudget(startedAt) {
@@ -229,8 +269,10 @@ async function secureRecordOrThrow(lockFile) {
 // attempt becomes the documented tool-level prerequisite rather than an approval
 // or a fabricated outcome. The CLI classification is kept on the local error so
 // the adapter's fixed mapping still publishes the safe command template; the
-// underlying exception, child or TLS text is never forwarded.
-function gateClient(client, availability) {
+// underlying exception, child or TLS text is never forwarded. The parent's own
+// explicit-file selection travels on the error, so the fixed credential guidance
+// is conditional without the adapter inspecting the file.
+function gateClient(client, availability, { explicitFile = false } = {}) {
   return {
     async request(...args) {
       try {
@@ -238,7 +280,8 @@ function gateClient(client, availability) {
       } catch (error) {
         throw new LocalRequestError(
           error?.code ?? 'BROKER_UNAVAILABLE',
-          startupToolFailure(error).message,
+          startupToolFailure(error, { explicitFile }).message,
+          { explicitFile, credentialProvenance: error?.credentialProvenance ?? null },
         );
       }
       return client.request(...args);
@@ -438,13 +481,30 @@ async function runServe(argv, { stdout, stderr, env }) {
   // needs no token file and keeps its own environment input. An automatic child
   // also refuses to begin when its caller's original budget has already expired.
   const startupDeadlineAt = startupDeadlineFrom(env);
-  if (startupDeadlineAt !== null && Date.now() >= startupDeadlineAt) throw startupTimeout();
-  const token =
-    file === undefined
-      ? env[TELEGRAM_TOKEN_ENV] === undefined || env[TELEGRAM_TOKEN_ENV] === ''
+  if (startupDeadlineAt !== null && Date.now() >= startupDeadlineAt) {
+    closeStartupReportChannel();
+    throw startupTimeout();
+  }
+  let token;
+  if (file === undefined) {
+    token =
+      env[TELEGRAM_TOKEN_ENV] === undefined || env[TELEGRAM_TOKEN_ENV] === ''
         ? null
-        : env[TELEGRAM_TOKEN_ENV]
-      : await loadCredentialFile({ file, stateDir: paths.stateDir });
+        : env[TELEGRAM_TOKEN_ENV];
+  } else {
+    try {
+      token = await loadCredentialFile({ file, stateDir: paths.stateDir });
+    } catch (error) {
+      // Only the selected-file credential classification is reported, and only to
+      // this attempt's launching parent. The existing error and exit behavior is
+      // unchanged: the report is a diagnostic, not a recovery path.
+      reportStartupCredentialFailure(error, startupDeadlineAt);
+      throw error;
+    }
+  }
+  // No report is due once the credential is usable: close the channel before the
+  // runtime starts so it never keeps the broker alive.
+  closeStartupReportChannel();
   const telegram = token === null ? null : createTelegramClient({ token });
   const runtime = await startPortableRuntime({
     paths,
@@ -581,10 +641,16 @@ async function runHarnessCommand(argv, context) {
 // Automatic startup selects a source only for an admitted cold launch: an absent
 // or exactly empty environment value is not a source and leaves the default file.
 function environmentTokenProblem() {
-  return blockedPrerequisite(
-    `the ${TELEGRAM_TOKEN_ENV} value is not a usable Telegram token; supply 1-4096 private non-whitespace ASCII bytes in ${TELEGRAM_TOKEN_ENV} for the next launch, or select the provisioned token file (TELEGRAM_CREDENTIAL_UNAVAILABLE)`,
+  const error = blockedPrerequisite(
+    environmentCredentialGuidance(),
     'TELEGRAM_CREDENTIAL_UNAVAILABLE',
   );
+  // Private provenance only: this is the parent's own environment input, rejected
+  // before any child exists. No accepted report can exist for this attempt, so the
+  // public classification stays the same while callers keep this message instead of
+  // the selected-file repair wording.
+  error.credentialProvenance = ENVIRONMENT_CREDENTIAL_PROVENANCE;
+  return error;
 }
 
 function environmentTokenFrom(env) {
@@ -613,7 +679,7 @@ function launchAutomaticBroker({ paths, file, env, deadlineAt }) {
     file ??
     (environmentToken === null ? defaultCredentialFile({ stateDir: paths.stateDir }) : null);
   try {
-    spawnDetachedBroker({
+    return spawnDetachedBroker({
       executable: packageEntryPoint(),
       args:
         environmentToken === null
@@ -656,13 +722,28 @@ async function runPair(argv, { stdout, env }) {
   // before the control-authenticated challenge, so an initial pairing needs no
   // manual broker terminal. A secure foreground broker is reused without a token
   // file, and a launch candidate still races on the exclusive ownership record.
-  const record = await awaitSecureAvailability({
-    lockFile: paths.brokerLockFile,
-    port: config.broker.port,
-    token: control,
-    budgetMs: remainingStartupBudget(attemptStart),
-    launch: ({ deadlineAt }) => launchAutomaticBroker({ paths, file, env, deadlineAt }),
-  });
+  let record;
+  try {
+    record = await awaitSecureAvailability({
+      lockFile: paths.brokerLockFile,
+      port: config.broker.port,
+      token: control,
+      budgetMs: remainingStartupBudget(attemptStart),
+      launch: ({ deadlineAt }) => launchAutomaticBroker({ paths, file, env, deadlineAt }),
+    });
+  } catch (error) {
+    // The parent's own environment input is its own classification: no child ran and
+    // no report exists, so the environment-specific message travels unchanged.
+    if (error?.credentialProvenance === ENVIRONMENT_CREDENTIAL_PROVENANCE) throw error;
+    // This entry point renders the shared credential repair wording itself, so an
+    // accepted child report and a selected-source failure use the same guidance.
+    // Nothing is inspected, retried or switched before that diagnostic.
+    if (error?.code !== 'TELEGRAM_CREDENTIAL_UNAVAILABLE') throw error;
+    throw blockedPrerequisite(
+      credentialRepairGuidance({ explicitFile: file !== undefined }),
+      'TELEGRAM_CREDENTIAL_UNAVAILABLE',
+    );
+  }
 
   let response;
   try {
@@ -759,6 +840,7 @@ async function runMcp(argv, { env }) {
       timeoutMs: remainingStartupBudget(attemptStart),
     }),
     availability,
+    { explicitFile: file !== undefined },
   );
   // The waiting call is caller-bounded: it installs no product-internal exchange
   // deadline, because one broker poll turnover is slower than an ordinary management
@@ -771,6 +853,7 @@ async function runMcp(argv, { env }) {
       mode: 'caller',
     }),
     availability,
+    { explicitFile: file !== undefined },
   );
 
   // The executor owns this adapter's private registration: it is created lazily by
