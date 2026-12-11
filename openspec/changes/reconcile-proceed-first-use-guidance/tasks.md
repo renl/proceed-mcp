@@ -6,7 +6,7 @@ Change: `reconcile-proceed-first-use-guidance` on `implement/reconcile-proceed-f
 Baseline: plan merge `2a29ff437829ff39bce041e5fa84371d135b4046` on `main`, reviewed plan head `a6b0cb9621106700eaf02485f994a455288d6de8`.
 Authorized implementation files: `README.md` and `skills/proceed/SKILL.md`, plus this checklist and the separately authorized CLI archive result. No runtime, credential, configuration, test or harness change.
 
-Total numbered steps: 14 (11 required, plus conditional steps 6, 7 and 11 recorded as no-ops when not triggered). Current step: 5. Steps 11 through 14 complete after the archive, so their evidence is recorded on the PR and exact handback, not backfilled into the archived snapshot.
+Total numbered steps: 14 (11 required, plus conditional steps 6, 7 and 11 recorded as no-ops when not triggered). Current step: 7. Steps 11 through 14 complete after the archive, so their evidence is recorded on the PR and exact handback, not backfilled into the archived snapshot.
 
 ## Delivery checklist
 
@@ -26,15 +26,15 @@ Total numbered steps: 14 (11 required, plus conditional steps 6, 7 and 11 record
   - Owner: Software Engineer. Prerequisite: steps 2 and 3.
   - Evidence: Both guides use one order. Setup and skill loading send no question. The operator authorizes the test separately. Prepare keeps the handle, request ID and capability privately. The original call must return the matching `approved` result. Acknowledgement uses the matching `decision_id`, and a capability-free receipt follows confirmation. Both guides keep one request after a lost wait, block on missing authority, and deny decision status to a read or to agent text. Both state automatic startup or healthy reuse and separate readiness milestones. Both name the optional trusted enrolled operator as non-prerequisite. `git diff --name-only 2a29ff4` lists only `README.md`, `skills/proceed/SKILL.md` and this checklist. `openspec validate reconcile-proceed-first-use-guidance --strict` exits 0. Step commits: `af48ac1` and `83decfe`. The PR #25 `### One bot per broker` text is unchanged.
 
-- [ ] 5. Obtain independent exact docs-to-contract review of the candidate commit (**Current**). Compare both guides with the delta, `proceed-agent-guidance`, `npm-distribution`, `opencode-session-continuation` and `telegram-approval` contracts. Check consistency, private authority, the harmless action, and accurate expected and observed labels.
+- [x] 5. Obtain independent exact docs-to-contract review of the candidate commit (Done). Compare both guides with the delta, `proceed-agent-guidance`, `npm-distribution`, `opencode-session-continuation` and `telegram-approval` contracts. Check consistency, private authority, the harmless action, and accurate expected and observed labels.
   - Owner: independent reviewer, dispatched by CoS. Prerequisite: step 4.
-  - Evidence: review receipt naming the reviewed candidate commit and its findings. Receipt states guide consistency only, not runtime proof, and no live Telegram, skill loading or cold start.
+  - Evidence: independent review of candidate `8c114674e583112fb8fef78d00fcc87de06d2b91` completed with 2 findings and not a pass. The receipt raised no scope or link issue and reported PR #25 untouched. It named `tests/proceed-agent-guidance.test.mjs` as stale and not a maintained target, so that file stays unrun. Guide consistency only, not runtime proof: no live Telegram, skill loading or cold start.
 
-- [ ] 6. Correct the accepted review findings in the authorized files only (Not started). Conditional: record the step 5 no-findings receipt and continue as a no-op when the review reports none.
+- [x] 6. Correct the accepted review findings in the authorized files only (Done). Conditional: record the step 5 no-findings receipt and continue as a no-op when the review reports none.
   - Owner: Software Engineer. Prerequisite: step 5.
-  - Evidence: finding-to-correction list, or the recorded no-findings receipt that closes this step without an edit.
+  - Evidence: finding-to-correction list committed at `bf85b25`. Finding 1, unqualified adapter reuse in `## Connect an MCP client`: the paragraph now says the configured adapter starts the broker when the configured state is safely unowned, or reuses a matching healthy secure broker, with no separate `serve` terminal (delta `Explain startup, reuse and readiness`, lines 135 to 141). Finding 2, missing empty-state distinction in `### Persisted first use after a fresh launch`: the closing paragraph now states that a cold launch with configuration that already exists can show persisted startup and does not prove installation or supported setup from empty state, and keeps warm reuse, timeout and retrieval unproven (delta `Distinguish existing-config cold startup from full persisted first use`, lines 45 to 54). `git diff --name-only 8c11467` lists only `README.md` and this checklist. `openspec validate reconcile-proceed-first-use-guidance --strict` exits 0. No link was added or removed and the referenced anchors are unchanged. `prettier --check` stays not run and advisory, because `node_modules` is absent (see Checks).
 
-- [ ] 7. Obtain a separate independent recheck of the corrected text (Not started). Conditional: only when step 6 changed authorized text; otherwise record the step 5 receipt and skip as a no-op. This recheck covers the corrected text only and is not a second full review.
+- [ ] 7. Obtain a separate independent recheck of the corrected text (**Current**). Conditional: only when step 6 changed authorized text; otherwise record the step 5 receipt and skip as a no-op. This recheck covers the corrected text only and is not a second full review.
   - Owner: independent reviewer, dispatched by CoS. Prerequisite: step 6.
   - Evidence: reviewer receipt on the updated candidate naming the corrected text and confirming the unchanged scope.
 
