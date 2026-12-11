@@ -337,7 +337,11 @@ proceed-mcp serve --secure-local --telegram-token-file <absolute-token-file> --s
 
 ## Common errors
 
-- `TELEGRAM_CREDENTIAL_UNAVAILABLE`: the selected token source is missing, empty or unusable. Supply the token privately at launch or choose a valid selected file. The chosen source does not fall back.
+- `TELEGRAM_CREDENTIAL_UNAVAILABLE`: the selected token source is missing, empty or unusable. For automatic startup, `--telegram-token-file` takes precedence over the launch environment. Proceed does not fall back to another source.
+  - To provision a file, use the normal private prompt in `proceed-mcp telegram provision` in a trusted, unrecorded terminal.
+  - If the selected file is missing, provision it at the selected destination. For an explicit path, pass that same path to provisioning with `--telegram-token-file`.
+  - If the selected file exists but is empty or invalid, leave it untouched. Provisioning creates files and never overwrites them. Provision to a new absolute path outside repositories, product state, package directories and harness configuration. Use `--telegram-token-file` for provisioning and explicitly select the same path for the next MCP launch or `pair` attempt.
+  - If no explicit file was selected, you can use [launch environment mode](#optional-launch-environment) instead. Supply `PROCEED_TELEGRAM_BOT_TOKEN` privately through the trusted launch environment on the next attempt.
 - `TELEGRAM_CREDENTIAL_EXISTS`: provisioning never overwrites. Choose another destination.
 - `BROKER_UNAVAILABLE`: check initialized state, owner setup, the selected token source and a matching `--state-dir`, then start a new adapter.
 - `STATE_NOT_INITIALIZED`: run `init` first.
