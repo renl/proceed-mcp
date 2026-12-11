@@ -1,0 +1,142 @@
+## MODIFIED Requirements
+
+### Requirement: Supported first use from empty state
+
+The README MUST connect skill installation and loading to the supported empty-state Proceed setup. The README and skill MUST guide the same harmless first-use procedure and require separate operator authorization to send its test question. The README MUST identify required broker, owner, credential, private pairing, and MCP prerequisites without embedding secrets or requiring manual edits to stored product data. Expected results MUST remain distinct from observed proof. The README MUST retain separate manual Reject and exact Respond procedures under `Complete first useful action from empty state` in `openspec/specs/npm-distribution/spec.md`.
+
+#### Scenario: Complete the first useful interaction
+
+- **GIVEN** no installed skill, Proceed configuration, credentials, owner, pairing, requests, or decisions, and operator access to the external prerequisites
+- **WHEN** the operator follows the linked supported setup, installs and loads the skill, and separately authorizes the harmless test question
+- **THEN** the procedure directs `prepare_approval` to reserve one request identity without sending a question
+- **AND** it directs private retention of the returned `request_handle`, `request_id`, and `request_capability` before `request_approval` sends the question and starts waiting
+- **AND** it asks the paired human to select Approve in Telegram for that one clearly labeled test while the original waiting call and transport remain active
+- **AND** it checks that the original call returns the matching request and `approved` outcome, directs `acknowledge_approval` with the matching `decision_id`, and reports the request ID and outcome in a capability-free receipt after acknowledgement is confirmed
+- **AND** it does not claim confirmation if acknowledgement fails
+- **AND** the proposed action requires no shell command or file modification, and the procedure performs no consequential action.
+
+#### Scenario: Keep separate manual decision checks
+
+- **GIVEN** an operator reading the README's verification guidance
+- **WHEN** the operator looks for decision checks beyond the first Approve
+- **THEN** the README gives separate manual procedures for Reject and Respond on their own requests
+- **AND** the Reject procedure checks the matching `rejected` outcome and no authorization
+- **AND** the Respond procedure checks the matching `responded` outcome and exact submitted text, and treats even approval-like text as instructions only
+- **AND** the procedures direct matching acknowledgement and capability-free receipts without making those checks part of the one-approval first-use proof.
+
+#### Scenario: Setup does not authorize a test question
+
+- **GIVEN** the operator has installed, configured, or connected Proceed but has not authorized a test question
+- **WHEN** the agent follows the first-use guidance
+- **THEN** the guidance does not direct the agent to send an approval question as a side effect of setup, connection or skill loading.
+
+### Requirement: First-use acceptance order
+
+The operator's hands-on demonstration is scheduled after deployment of the complete program preview, not as a prerequisite to developing subsequent program outcomes. This changes acceptance order, not the required first-use result or independent boundary-proof obligations. The change proposal's Acceptance and Delivery Order section governs any still-unmet landing or exposure check. The guidance MUST preserve this acceptance order and distinguish cold persisted first-use evidence from warm reuse.
+
+#### Scenario: Schedule the operator demonstration
+
+- **GIVEN** the complete program preview has not yet been deployed
+- **WHEN** the operator's hands-on demonstration is scheduled
+- **THEN** it is scheduled after deployment of the complete program preview, not as a prerequisite to developing subsequent program outcomes
+- **AND** the required first-use result and independent boundary-proof obligations remain unchanged
+- **AND** the proposal's delivery and acceptance order governs any still-unmet landing or exposure check.
+
+#### Scenario: Distinguish existing-config cold startup from full persisted first use
+
+- **GIVEN** an operator assessing persisted first-use evidence against `Complete installed persisted setup and fresh-launch approval` in `openspec/specs/npm-distribution/spec.md`
+- **WHEN** the operator follows the README's persisted first-use procedure
+- **THEN** it directs a normal npm installation from the baseline empty state, followed by supported setup to initialize state, add a transport principal, privately provision the separate credential, and authorize private-chat pairing
+- **AND** it directs a clean stop of that broker through the supported path, then a fresh supported harness launch with no Telegram token in the actual launch environment or configuration
+- **AND** it directs normal MCP startup with the newly configured state unchanged and the default credential file or the same explicit file path used in setup, without token re-entry or a separate broker terminal
+- **AND** it directs loading the installed skill and expects the original active call to return the matching `approved` result for the first separately authorized, harmless Telegram Approve, followed by confirmed matching acknowledgement and a capability-free receipt
+- **AND** it states that a cold launch with pre-existing configuration can show persisted startup but does not prove installation and supported setup from empty state
+- **AND** it does not count warm reuse as proof of cold startup, provisioning, pairing or local readiness alone as proof of a completed approval, or late retrieval as proof of original-call receipt.
+
+#### Scenario: Report deferred first-use evidence
+
+- **GIVEN** the project unit-only hold prevents live first-use checks on the candidate
+- **WHEN** guidance or readiness evidence is reviewed
+- **THEN** the expected first-use procedure is documented, and unrun real-host, cold-start and approval checks remain deferred and unverified
+- **AND** source review, unit coverage and historical observations are not reported as proof of those checks on the candidate
+- **AND** independent review and any applicable candidate-specific landing or exposure decision remain separate.
+
+### Requirement: Human decisions do not widen permissions
+
+The skill MUST state that only an explicit Approve from the paired Telegram human or a trusted enrolled local operator through the authorized interaction for that request can produce `approved`. That outcome authorizes only the identified action within existing permissions. The skill MUST distinguish every non-approval outcome and preserve Respond text as instructions, never authorization. It MUST NOT claim Proceed executes actions or replaces native permission controls.
+
+#### Scenario: Respond contains approval-like wording
+
+- **GIVEN** a recorded `responded` outcome containing text such as "yes" or "approved"
+- **WHEN** the skill's handling instructions are inspected
+- **THEN** they require preserving the response text and treating it as instructions only
+- **AND** an action that still requires approval requires a separate explicit approval, not reinterpretation of Respond or automatic resubmission.
+
+#### Scenario: Non-approval and native restrictions
+
+- **GIVEN** rejection, expiry, cancellation, silence, an error, or a native permission restriction
+- **WHEN** the skill's decision rules and examples are inspected
+- **THEN** none treats those conditions as authorization
+- **AND** the guidance does not direct an agent to approve its own request, manufacture a human outcome, bypass a permission, or automate answering a native permission prompt
+- **AND** even an `approved` result does not widen the agent's existing permissions.
+
+#### Scenario: Explain the optional trusted decision source
+
+- **GIVEN** an operator or agent reading the first-use guidance
+- **WHEN** the additional local decision path is described
+- **THEN** the README and skill distinguish the optional trusted, enrolled operator's request-bound choice from ordinary client responses and agent text
+- **AND** neither makes the optional path a prerequisite for baseline Telegram first use
+- **AND** neither treats setup, enrollment or routing eligibility as a decision, proof of delivery, or evidence of client qualification.
+
+### Requirement: Retained request recovery without duplicate questions
+
+The README and skill MUST explain that timeout or loss of a waiting call alone does not close the request. They MUST direct later explicit `get_approval` retrieval of that same request using retained private authority under the same transport principal, not a duplicate question. They MUST state that retrieval does not wake or automatically resume an agent.
+
+#### Scenario: Waiting call is lost
+
+- **GIVEN** a waiting call ends before its result is received and the caller retains the request identity and private capability
+- **WHEN** recovery guidance is followed in a later authorized turn
+- **THEN** it directs retrieval of the same request without preparing a replacement merely because of the lost call
+- **AND** pending status is not approval and neither timeout nor retrieval is described as automatic cancellation, expiry, resumption, or successful delivery.
+
+#### Scenario: Retained authority is unavailable
+
+- **GIVEN** the request capability is lost or the matching principal is unavailable
+- **WHEN** recovery instructions are inspected
+- **THEN** they require reporting blocked retrieval and the missing prerequisite without claiming ID-only recovery, reading credential stores, or substituting another session
+- **AND** they do not direct automatic duplicate submission or claim that a replacement would recover the earlier request.
+
+#### Scenario: Retrieve and acknowledge a recorded decision
+
+- **GIVEN** the waiting call was lost and an authorized read returns a terminal result with a `decision_id` for that same request
+- **WHEN** the caller follows the recovery guidance
+- **THEN** it directs acknowledgement with the retained request ID and capability and that exact decision ID
+- **AND** it directs a capability-free receipt identifying the request and recovered outcome after confirmation, without claiming the original wait completed
+- **AND** it does not treat retrieval or repeated acknowledgement as another decision or authorization to repeat the action.
+
+### Requirement: Actionable failures without unsupported promises
+
+The skill and README MUST identify actionable next steps for missing skill access, missing Proceed tools, incomplete setup, and tool errors while requiring truthful blocked or uncertain status. They MUST describe automatic startup or secure reuse after supported setup and distinguish local readiness from completed pairing, human receipt, or confirmed outcome delivery. They MUST describe the current Telegram waiting-call baseline without promising native permission answers, Events, post-timeout continuation, completed `doctor`, or delivery `retry`.
+
+#### Scenario: Missing skill or tools
+
+- **GIVEN** the skill cannot be discovered or loaded, or the Proceed tools are absent
+- **WHEN** troubleshooting guidance is consulted
+- **THEN** it directs checking the skill path, ID, description, permissions, or conflicting definition as applicable, and checking the MCP connection and existing setup for absent tools
+- **AND** it does not weaken permissions or claim connection or successful skill loading before confirmation.
+
+#### Scenario: Setup or tool failure
+
+- **GIVEN** incomplete broker or pairing setup, denied access, or a failed tool call
+- **WHEN** failure guidance is inspected
+- **THEN** it directs reporting the safe diagnostic and applicable supported setup or operator action without disclosing secrets or claiming approval or delivery
+- **AND** uncertain request creation is handled through retained identity and authorized retrieval rather than blind duplicate submission.
+
+#### Scenario: Explain startup, reuse and readiness
+
+- **GIVEN** an operator or agent consulting the README or skill before the first request
+- **WHEN** normal MCP startup and readiness are explained
+- **THEN** both guides explain that the configured adapter starts the broker when the configured state is safely unowned, or reuses a matching healthy secure broker without a separate operator-maintained `serve` terminal
+- **AND** they direct the reader to supported setup when a prerequisite is missing and do not direct manual stored-data edits or recurring manual startup
+- **AND** they explain that installation, skill loading, token provisioning, pairing and a local connection are distinct milestones, none of which alone proves a working approval or confirms receipt of a decision
+- **AND** startup failure is not a human decision.
