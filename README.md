@@ -247,9 +247,9 @@ Follow this order to check persisted startup and one approval for an installed v
 1. Start from [Install](#install) with no earlier state.
 2. Complete [First-time setup](#first-time-setup) to create state, an owner, the token file and private pairing.
 3. Stop the broker through the supported path: `proceed-mcp stop --state-dir <absolute-state-dir>`. Only a clean `stop` prepares this check.
-4. Load the skill, as described in [Load the Proceed skill](#load-the-proceed-skill).
-5. Start a fresh client session with no `PROCEED_TELEGRAM_BOT_TOKEN` or other Telegram token in the launch environment or configuration. Keep the configured state unchanged. Use the default token file or the same explicit `--telegram-token-file` path from setup.
-6. Expect normal MCP startup without token re-entry and without a separate broker terminal. Run [First harmless approval](#first-harmless-approval) and expect the original call to return `approved`.
+4. Start a fresh client session with no `PROCEED_TELEGRAM_BOT_TOKEN` or other Telegram token in the launch environment or configuration. Keep the configured state unchanged. Use the default token file or the same explicit `--telegram-token-file` path from setup.
+5. Expect normal MCP startup without token re-entry and without a separate broker terminal. Confirm the client connection before you continue.
+6. Load the installed skill, as described in [Load the Proceed skill](#load-the-proceed-skill). Then run [First harmless approval](#first-harmless-approval) and expect the original call to return `approved`.
 
 A cold launch with configuration that already exists can show persisted startup. It does not prove installation or supported setup from empty state. A warm reuse does not prove a cold start. A timeout or a later retrieval does not prove that the original call received the decision.
 
@@ -261,7 +261,7 @@ In a later authorized turn, read the same request with `get_approval` using the 
 
 Do not prepare a replacement or ask a duplicate question only because the call was lost. If the capability is lost or the owner differs, retrieval is blocked. Report the missing prerequisite and stop. Do not use ID-only recovery, read a credential store or switch sessions.
 
-When a read returns a terminal result with a `decision_id`, acknowledge that exact decision with `acknowledge_approval`. Then report a receipt with the request ID and the recovered outcome. Do not claim that the original call completed. A read or a repeated acknowledgement is not another decision and authorizes no repeated action.
+When a read returns a terminal result with a `decision_id`, acknowledge that exact decision with `acknowledge_approval`. The retrieved outcome is known, but the receipt is unconfirmed until the matching acknowledgement succeeds. After confirmation, report a receipt with the request ID and the recovered outcome. If acknowledgement fails, report the known outcome as unconfirmed and do not claim confirmation. Do not claim that the original call completed. A read or a repeated acknowledgement is not another decision and authorizes no repeated action.
 
 ### Manual Reject and Respond checks
 

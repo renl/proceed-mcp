@@ -6,7 +6,7 @@ Change: `reconcile-proceed-first-use-guidance` on `implement/reconcile-proceed-f
 Baseline: plan merge `2a29ff437829ff39bce041e5fa84371d135b4046` on `main`, reviewed plan head `a6b0cb9621106700eaf02485f994a455288d6de8`.
 Authorized implementation files: `README.md` and `skills/proceed/SKILL.md`, plus this checklist and the separately authorized CLI archive result. No runtime, credential, configuration, test or harness change.
 
-Total numbered steps: 14 main steps (11 required, plus conditional steps 6, 7 and 11 recorded as no-ops when not triggered). Step 8 has sub-steps 8a to 8c after its first attempt failed. Current step: 8a. Steps 11 through 14 complete after the archive, so their evidence is recorded on the PR and exact handback, not backfilled into the archived snapshot.
+Total numbered steps: 14 main steps (11 required, plus conditional steps 6, 7 and 11 recorded as no-ops when not triggered). Step 8 has sub-steps 8a to 8c after its first attempt failed. Current step: 8b. Steps 11 through 14 complete after the archive, so their evidence is recorded on the PR and exact handback, not backfilled into the archived snapshot.
 
 ## Delivery checklist
 
@@ -47,11 +47,11 @@ Total numbered steps: 14 main steps (11 required, plus conditional steps 6, 7 an
     4. README `### If the wait is lost` and skill `## Lost waiting call or uncertain creation` do not require successful acknowledgement before the confirmation receipt or distinguish a known outcome from an unconfirmed receipt.
   - No delta edit, contract reinterpretation, scope change, or new test.
 
-- [ ] 8a. Correct the four author findings in the authorized guides only (Current).
+- [x] 8a. Correct the four author findings in the authorized guides only (Done).
   - Owner: Software Engineer. Prerequisite: step 8 first attempt.
-  - Evidence: correction commit on this branch. Finding 1 is corrected in README `### Persisted first use after a fresh launch`. Findings 2, 3 and 4 are corrected in skill `## Failures and setup`, the skill opening and current limits, and README `### If the wait is lost` plus skill `## Lost waiting call or uncertain creation`. Exact diff and check results reported at handback.
+  - Evidence: receipt commit `9c0aaec`. The correction commit on this branch changes only `README.md`, `skills/proceed/SKILL.md` and this checklist. Finding 1: README `### Persisted first use after a fresh launch` now stops the broker, starts the fresh token-free client, confirms normal startup, then loads the skill and runs the harmless approval. Finding 2: skill `## Failures and setup` requires a successful cold launch after a clean stop and no Telegram token in the launch environment or configuration for persisted-startup evidence. Finding 3: the skill opening and current limits separate the baseline Telegram path from the optional trusted enrolled request-bound operator and deny support for native permission prompts. Finding 4: README `### If the wait is lost` and skill `## Lost waiting call or uncertain creation` require a successful matching acknowledgement before the confirmation receipt and distinguish a known outcome from an unconfirmed receipt. `git diff --name-only 9f413d4` lists only the three authorized files. `git diff --check` is clean and `openspec validate reconcile-proceed-first-use-guidance --strict` exits 0. No delta, proposal, design, baseline or PR #25 wording changed. `prettier --check` stays not run and advisory, because `node_modules` is absent.
 
-- [ ] 8b. Obtain an affected-only independent recheck of the corrected guide text (Not started).
+- [ ] 8b. Obtain an affected-only independent recheck of the corrected guide text (**Current**).
   - Owner: independent reviewer, dispatched by CoS. Prerequisite: step 8a.
   - Evidence: PASS at the exact corrected candidate covering only the four corrected passages. It is not a second full review.
 

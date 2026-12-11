@@ -5,11 +5,13 @@ description: Request Telegram human approval or request-specific instructions fo
 
 # Proceed approval guidance
 
-Proceed asks the paired human, over Telegram, to approve, reject, or respond to one
-stated action, and returns the recorded outcome to the waiting tool call. Use this
-skill for the current Telegram workflow only. It explains the exposed tools. Proceed
-records decisions. It does not execute the proposed action, add approval authority,
-replace native permission controls, or bypass permissions.
+Proceed asks the paired Telegram human to approve, reject, or respond to one stated
+action, and returns the recorded outcome to the waiting tool call. This skill covers
+the baseline Telegram path. A supported harness may also offer an optional trusted,
+enrolled local operator choice that is bound to that exact request. That path is
+optional and is not a prerequisite for Telegram first use. Proceed records decisions.
+It does not execute the proposed action, add approval authority, answer native
+permission prompts, replace native permission controls, or bypass permissions.
 
 ## When to use Proceed
 
@@ -96,9 +98,12 @@ replace native permission controls, or bypass permissions.
   agent.
 - When a read returns a terminal result with a `decision_id`, call
   `acknowledge_approval` with the retained request identity and capability and that
-  exact decision. Then give a capability-free receipt with the request and the
-  recovered outcome. Do not claim the original wait completed. A read or a repeated
-  acknowledgement is not another decision and authorizes no repeated action.
+  exact decision. The retrieved outcome is known, but the receipt is unconfirmed until
+  the matching acknowledgement succeeds. After confirmation, give a capability-free
+  receipt with the request and the recovered outcome. If acknowledgement fails, report
+  the known outcome as unconfirmed and do not claim confirmation. Do not claim the
+  original wait completed. A read or a repeated acknowledgement is not another decision
+  and authorizes no repeated action.
 - Missing capability or a different principal blocks retrieval. Report the blocked
   prerequisite and stop. Do not try ID-only recovery, switch sessions, inspect
   protected state, or claim the earlier request was recovered.
@@ -125,12 +130,15 @@ replace native permission controls, or bypass permissions.
   human decision. Do not direct manual stored-data edits or recurring manual startup.
 - Installation, skill loading, token provisioning, pairing and a local connection are
   separate milestones. None of them alone proves a working approval, human receipt or
-  confirmed outcome delivery. A launch with existing state shows persisted startup. A
-  reused broker shows reuse. Neither alone proves installation and setup from empty
-  state or a completed approval.
-- Current limits: no native-channel answers or automated native permission replies,
-  no Events delivery, no automatic post-timeout continuation, no completed `doctor`
-  guarantee, and no delivery `retry`. Do not promise them.
+  confirmed outcome delivery. A successful cold launch with existing state after a
+  clean stop and no Telegram token in the launch environment or configuration shows
+  persisted startup. A reused broker shows reuse only. Neither alone proves
+  installation and setup from empty state or a completed approval.
+- Current limits: no native permission answers or automated native permission replies.
+  The optional trusted enrolled operator choice is request-bound and is not support for
+  native permission prompts. There is no Events delivery, no automatic post-timeout
+  continuation, no completed `doctor` guarantee, and no delivery `retry`. Do not
+  promise them.
 
 ## First harmless use
 
