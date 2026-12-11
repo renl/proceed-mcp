@@ -1,0 +1,99 @@
+# Tasks: reconcile-proceed-first-use-guidance
+
+Finish line: the README and the packaged `proceed` skill teach one supported first-use, decision and recovery path. Independent exact docs-to-contract review and the declared spec author's delta review accept that wording. The single implementation PR into `main` carries the verified delta, the CLI archive and reconciled baseline, and live link repairs, ready for merge under separate authority.
+
+Change: `reconcile-proceed-first-use-guidance` on `implement/reconcile-proceed-first-use-guidance` at `.worktree/implement-reconcile-proceed-first-use-guidance`.
+Baseline: plan merge `2a29ff437829ff39bce041e5fa84371d135b4046` on `main`, reviewed plan head `a6b0cb9621106700eaf02485f994a455288d6de8`.
+Authorized implementation files: `README.md` and `skills/proceed/SKILL.md`, plus this checklist and the separately authorized CLI archive result. No runtime, credential, configuration, test or harness change.
+
+Total executable steps: 12. Current step: 2. Steps 11 and 12 complete after the archive, so their evidence is recorded on the PR and not backfilled into the archived snapshot.
+
+## Delivery checklist
+
+- [x] 1. Verify pickup and the worktree at the agreed revision (Done). Fetch and prune, confirm PR #26 is merged at `2a29ff4` with plan head `a6b0cb96`, confirm no newer `main` changes the accepted scope, check branch refs, exact paths, the register reservation and PR #25 overlap.
+  - Owner: Software Engineer. Prerequisite: dispatch `PROCEED-FIRST-USE-PICKUP-DEC11`.
+  - Evidence: worktree on `implement/reconcile-proceed-first-use-guidance` at `2a29ff437829ff39bce041e5fa84371d135b4046`. Plan-only diff `83081a9..2a29ff4` is 4 files. No `implement/` ref or path existed. Register row was `reserved` at the same path and base. PR #25 is an open README-only insertion outside the targeted sections.
+
+- [ ] 2. Author the README guidance candidate in `README.md` (**Current**). Connect skill installation and loading to empty-state setup, state one harmless first approval that needs separate operator authorization, require private retention of handle, request ID and capability before waiting, separate expected results from observed proof, explain startup and secure reuse against local readiness milestones, explain retained-request recovery, and keep separate manual Reject and exact Respond procedures.
+  - Owner: Software Engineer. Prerequisite: step 1 and the CoS sizing check at this handback.
+  - Evidence: README diff limited to targeted setup, skill, check, state and limits sections. Each delta scenario traceable to exact README text. No secrets, no stored-data edit, no new promise. PR #25 wording untouched.
+
+- [ ] 3. Author the skill guidance candidate in `skills/proceed/SKILL.md` (Not started). Replace the stale no-automatic-startup limit with automatic startup and secure reuse, teach the same harmless first use and the same recovery and acknowledgement path, distinguish the optional trusted enrolled local operator from agent text, and keep failures truthful and blocked.
+  - Owner: Software Engineer. Prerequisite: step 1.
+  - Evidence: skill diff. No claim of `doctor`, delivery `retry`, Events, native permission answers or post-timeout continuation. No capability or token echo. Stale startup statement gone.
+
+- [ ] 4. Reconcile both candidates and complete the requirement mapping below (Not started). Check that the two guides agree, that scope is only `README.md`, `skills/proceed/SKILL.md` and this checklist, and that no unrelated wording changed.
+  - Owner: Software Engineer. Prerequisite: steps 2 and 3.
+  - Evidence: filled mapping table. `git diff --name-only 2a29ff4` shows only the authorized paths. `openspec validate reconcile-proceed-first-use-guidance` exits 0.
+
+- [ ] 5. Obtain independent exact docs-to-contract review of the candidate commit (Not started). Compare both guides with the delta, `proceed-agent-guidance`, `npm-distribution`, `opencode-session-continuation` and `telegram-approval` contracts. Check consistency, private authority, the harmless action, and accurate expected and observed labels.
+  - Owner: independent reviewer, dispatched by CoS. Prerequisite: step 4.
+  - Evidence: review receipt naming the reviewed candidate commit and its findings. Receipt states guide consistency only, not runtime proof, and no live Telegram, skill loading or cold start.
+
+- [ ] 6. Correct the accepted review findings in the authorized files only and request a recheck of the changed text (Not started).
+  - Owner: Software Engineer. Prerequisite: step 5.
+  - Evidence: finding-to-correction list. Reviewer receipt on the updated candidate covering the corrected text and the unchanged scope.
+
+- [ ] 7. Obtain the declared spec author's delta review of `specs/proceed-agent-guidance/spec.md` against the current baseline and the final guide wording (Not started).
+  - Owner: `@product-manager`, routed by CoS. Prerequisite: steps 5 and 6.
+  - Evidence: author confirmation naming the reviewed revision. It states the delta matches the baseline and the guidance, with no scope change. Any material scope change returns to CoS before step 9.
+
+- [ ] 8. Finish in-folder content before archive (Not started). Update checkboxes, evidence references and links using the post-archive path or a move-stable target. Do not edit baseline or archived files.
+  - Owner: Software Engineer. Prerequisite: steps 6 and 7.
+  - Evidence: final `tasks.md` diff. Every step through step 10 carries its evidence reference. Links resolve from the change folder.
+
+- [ ] 9. Run the authorized CLI archive and baseline reconciliation on the implementation branch, once per change (Not started).
+  - Owner: Software Engineer, after CoS authorizes the archive. Prerequisite: steps 5, 7 and 8.
+  - Evidence: `openspec archive reconcile-proceed-first-use-guidance --yes` exits 0. `openspec/specs/proceed-agent-guidance/spec.md` gains the reviewed delta exactly once. The change folder moves to `openspec/changes/archive/YYYY-MM-DD-reconcile-proceed-first-use-guidance` with unchanged content. `git diff` shows no unrelated baseline edit.
+
+- [ ] 10. Repair links in live referring documents outside the archive, then verify the post-archive candidate (Not started). Confirm the delta beyond the reviewed candidate is docs-only. Recheck the changed paths, the archive location and the unchanged archived content. Record deferred and unverified first-use checks here and, where a landing or exposure decision is needed, request it from the project owner through CoS for `docs/status_log.md`.
+  - Owner: Software Engineer. Prerequisite: step 9.
+  - Evidence: link diff in live files only. Archived folder content check unchanged. Exact scope check of the docs-only delta. Deferred-check list with owner and trigger. CoS or owner decision reference when one is required.
+
+- [ ] 11. Raise the single implementation PR into `main` from this worktree at the final approved handoff, with the review guide, verification evidence and archive result in the description (Not started).
+  - Owner: Software Engineer. Prerequisite: step 10 and final handoff authorization.
+  - Evidence: PR URL, title, target `main` and exact head SHA. PR body states the reviewed candidate revision, the docs-only finalization delta, the check results and the deferred evidence. One PR only.
+
+- [ ] 12. Report readiness for the merge ask (Not started). Verify the live pushed head equals the reported head, the required checks pass or an eligible decision covers the step, and no condition is unmet. Merge only under separate CoS or user authorization.
+  - Owner: Software Engineer. Prerequisite: step 11.
+  - Evidence: readiness report with URL, target, exact head, check results, independent review and spec-author review links, unresolved conditions and the bounded continuation. Merge and cleanup evidence later recorded on the PR.
+
+## Requirement mapping
+
+Delta: `openspec/changes/reconcile-proceed-first-use-guidance/specs/proceed-agent-guidance/spec.md`. It has 5 modified requirements and 15 scenarios.
+
+| Governing requirement | Baseline authority | Steps | Acceptance evidence |
+|---|---|---|---|
+| Supported first use from empty state | `npm-distribution` `Complete first useful action from empty state` | 2, 3, 4, 5, 7 | README links setup and skill loading to one authorized harmless approval with private retention and a capability-free receipt. Separate manual Reject and exact Respond procedures stay in the README. Setup alone never sends a question. |
+| First-use acceptance order | `npm-distribution` first-use scenarios and the proposal Acceptance and Delivery Order | 2, 4, 5, 10 | Wording schedules the hands-on demonstration after deployment of the complete preview and separates cold persisted first use from warm reuse and late retrieval. Deferred live checks are recorded as unverified. |
+| Human decisions do not widen permissions | `telegram-approval` explicit approval, rejection and instruct-only responses | 2, 3, 5 | Both guides state that only an explicit Approve from the paired human or the trusted enrolled operator produces `approved`, within existing permissions. Respond stays instructions. The optional path is not a prerequisite. |
+| Retained request recovery without duplicate questions | `opencode-session-continuation` portable waiting-call outcome and recovery | 2, 3, 5 | Both guides keep the same request after a lost wait, require explicit `get_approval` under the same principal, and state that retrieval does not resume the agent. Missing authority is a reported blocker. |
+| Actionable failures without unsupported promises | `opencode-session-continuation` automatic startup and readiness, `npm-distribution` prerequisites | 2, 3, 5 | Both guides give next steps for missing skill, missing tools, incomplete setup and tool errors. They describe automatic startup or secure reuse and keep installation, skill loading, provisioning, pairing and local connection separate from a confirmed decision. |
+
+## Checks
+
+Pre-merge, required for this change.
+- `openspec validate reconcile-proceed-first-use-guidance` before archive, plus the archived form after it when the CLI supports that form. Structural only.
+- Independent exact docs review receipt, steps 5 and 6.
+- Declared spec author delta confirmation, step 7.
+- PR CI `ci` on Ubuntu 24.04 with Node 24.22.2 on the exact head. The unit suite is unchanged runtime evidence and supporting only for this docs change. Reuse the existing workflow result and do not add a runner.
+- Generated or archived content unchanged except the CLI archive result. Scope delta is docs-only.
+
+Advisory and unavailable without a dependency install, which this change does not authorize.
+- `prettier --check README.md skills/proceed/SKILL.md` needs `node_modules`. CI does not format-check these files. Record it as not run and not gating.
+
+Pre-exposure, deferred and unverified under the project unit-only hold.
+- Installed persisted first use from empty state, cold startup after a supported stop, skill discovery and loading on a real host, Telegram delivery of a question, live Reject and exact Respond, Windows storage path and multi-harness behavior.
+
+Post-deploy.
+- Operator hands-on demonstration after deployment of the complete preview, per the proposal Acceptance and Delivery Order step 3. The owner records the result within its observed scope.
+
+Deferred outside this change.
+- Integration, renderer, end-to-end, preflight and calibration checks under the unit-only hold. Not prerequisites for this guidance change.
+
+## Execution notes
+
+- Work only in `.worktree/implement-reconcile-proceed-first-use-guidance` on `implement/reconcile-proceed-first-use-guidance`. Do not switch or edit the shared root checkout.
+- No install, provider or Telegram call, credential or configuration edit, newly authored test, or ad hoc harness.
+- On a failed review or check, correct the affected guide text, rerun only the affected review or check, and keep earlier valid evidence for unchanged text.
+- Steps 11 and 12 are delivery evidence reported on the PR, per the merge terminal rule. Their executed state stays out of the archived snapshot.
