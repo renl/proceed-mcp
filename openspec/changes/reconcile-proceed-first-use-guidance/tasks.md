@@ -6,7 +6,7 @@ Change: `reconcile-proceed-first-use-guidance` on `implement/reconcile-proceed-f
 Baseline: plan merge `2a29ff437829ff39bce041e5fa84371d135b4046` on `main`, reviewed plan head `a6b0cb9621106700eaf02485f994a455288d6de8`.
 Authorized implementation files: `README.md` and `skills/proceed/SKILL.md`, plus this checklist and the separately authorized CLI archive result. No runtime, credential, configuration, test or harness change.
 
-Total executable steps: 12. Current step: 2. Steps 11 and 12 complete after the archive, so their evidence is recorded on the PR and not backfilled into the archived snapshot.
+Total numbered steps: 14 (11 required, plus conditional steps 6, 7 and 11 recorded as no-ops when not triggered). Current step: 2. Steps 11 through 14 complete after the archive, so their evidence is recorded on the PR and exact handback, not backfilled into the archived snapshot.
 
 ## Delivery checklist
 
@@ -19,7 +19,7 @@ Total executable steps: 12. Current step: 2. Steps 11 and 12 complete after the 
   - Evidence: README diff limited to targeted setup, skill, check, state and limits sections. Each delta scenario traceable to exact README text. No secrets, no stored-data edit, no new promise. PR #25 wording untouched.
 
 - [ ] 3. Author the skill guidance candidate in `skills/proceed/SKILL.md` (Not started). Replace the stale no-automatic-startup limit with automatic startup and secure reuse, teach the same harmless first use and the same recovery and acknowledgement path, distinguish the optional trusted enrolled local operator from agent text, and keep failures truthful and blocked.
-  - Owner: Software Engineer. Prerequisite: step 1.
+  - Owner: Software Engineer. Prerequisite: steps 1 and 2.
   - Evidence: skill diff. No claim of `doctor`, delivery `retry`, Events, native permission answers or post-timeout continuation. No capability or token echo. Stale startup statement gone.
 
 - [ ] 4. Reconcile both candidates and complete the requirement mapping below (Not started). Check that the two guides agree, that scope is only `README.md`, `skills/proceed/SKILL.md` and this checklist, and that no unrelated wording changed.
@@ -30,32 +30,40 @@ Total executable steps: 12. Current step: 2. Steps 11 and 12 complete after the 
   - Owner: independent reviewer, dispatched by CoS. Prerequisite: step 4.
   - Evidence: review receipt naming the reviewed candidate commit and its findings. Receipt states guide consistency only, not runtime proof, and no live Telegram, skill loading or cold start.
 
-- [ ] 6. Correct the accepted review findings in the authorized files only and request a recheck of the changed text (Not started).
+- [ ] 6. Correct the accepted review findings in the authorized files only (Not started). Conditional: record the step 5 no-findings receipt and continue as a no-op when the review reports none.
   - Owner: Software Engineer. Prerequisite: step 5.
-  - Evidence: finding-to-correction list. Reviewer receipt on the updated candidate covering the corrected text and the unchanged scope.
+  - Evidence: finding-to-correction list, or the recorded no-findings receipt that closes this step without an edit.
 
-- [ ] 7. Obtain the declared spec author's delta review of `specs/proceed-agent-guidance/spec.md` against the current baseline and the final guide wording (Not started).
-  - Owner: `@product-manager`, routed by CoS. Prerequisite: steps 5 and 6.
-  - Evidence: author confirmation naming the reviewed revision. It states the delta matches the baseline and the guidance, with no scope change. Any material scope change returns to CoS before step 9.
+- [ ] 7. Obtain a separate independent recheck of the corrected text (Not started). Conditional: only when step 6 changed authorized text; otherwise record the step 5 receipt and skip as a no-op. This recheck covers the corrected text only and is not a second full review.
+  - Owner: independent reviewer, dispatched by CoS. Prerequisite: step 6.
+  - Evidence: reviewer receipt on the updated candidate naming the corrected text and confirming the unchanged scope.
 
-- [ ] 8. Finish in-folder content before archive (Not started). Update checkboxes, evidence references and links using the post-archive path or a move-stable target. Do not edit baseline or archived files.
-  - Owner: Software Engineer. Prerequisite: steps 6 and 7.
-  - Evidence: final `tasks.md` diff. Every step through step 10 carries its evidence reference. Links resolve from the change folder.
+- [ ] 8. Obtain the declared spec author's delta review of `specs/proceed-agent-guidance/spec.md` against the current baseline and the final guide wording (Not started).
+  - Owner: `@product-manager`, routed by CoS. Prerequisite: steps 5 through 7.
+  - Evidence: author confirmation naming the reviewed revision. It states the delta matches the baseline and the guidance, with no scope change. Any material scope change returns to CoS before step 10.
 
-- [ ] 9. Run the authorized CLI archive and baseline reconciliation on the implementation branch, once per change (Not started).
-  - Owner: Software Engineer, after CoS authorizes the archive. Prerequisite: steps 5, 7 and 8.
+- [ ] 9. Finish in-folder content before archive (Not started). Update checkboxes, evidence references and links using the post-archive path or a move-stable target. Do not edit baseline or archived files.
+  - Owner: Software Engineer. Prerequisite: steps 5 through 8.
+  - Evidence: final `tasks.md` diff. Every completed step through step 9 carries its evidence reference. Step 10 and later are reported on the PR and exact handback, not backfilled here. Links resolve from the change folder.
+
+- [ ] 10. Run the authorized CLI archive and baseline reconciliation on the implementation branch, once per change (Not started).
+  - Owner: Software Engineer, after CoS authorizes the archive. Prerequisite: steps 5 through 9.
   - Evidence: `openspec archive reconcile-proceed-first-use-guidance --yes` exits 0. `openspec/specs/proceed-agent-guidance/spec.md` gains the reviewed delta exactly once. The change folder moves to `openspec/changes/archive/YYYY-MM-DD-reconcile-proceed-first-use-guidance` with unchanged content. `git diff` shows no unrelated baseline edit.
 
-- [ ] 10. Repair links in live referring documents outside the archive, then verify the post-archive candidate (Not started). Confirm the delta beyond the reviewed candidate is docs-only. Recheck the changed paths, the archive location and the unchanged archived content. Record deferred and unverified first-use checks here and, where a landing or exposure decision is needed, request it from the project owner through CoS for `docs/status_log.md`.
-  - Owner: Software Engineer. Prerequisite: step 9.
-  - Evidence: link diff in live files only. Archived folder content check unchanged. Exact scope check of the docs-only delta. Deferred-check list with owner and trigger. CoS or owner decision reference when one is required.
+- [ ] 11. Repair links in live referring documents outside the archive only when the archive move breaks one (Not started). Conditional: record "no live link repairs" and skip as a no-op when no live referring link breaks. This is a separately fallible repair step, not part of the post-archive verification result.
+  - Owner: Software Engineer. Prerequisite: step 10.
+  - Evidence: link diff in live files only, or the recorded no-repair result.
 
-- [ ] 11. Raise the single implementation PR into `main` from this worktree at the final approved handoff, with the review guide, verification evidence and archive result in the description (Not started).
-  - Owner: Software Engineer. Prerequisite: step 10 and final handoff authorization.
+- [ ] 12. Verify the post-archive candidate (Not started). Confirm the delta beyond the reviewed candidate is docs-only. Recheck the changed paths, the archive location and the unchanged archived content. Record deferred and unverified first-use checks here and, where a landing or exposure decision is needed, request it from the project owner through CoS for `docs/status_log.md`.
+  - Owner: Software Engineer. Prerequisite: step 10, plus step 11 when link repairs were needed.
+  - Evidence: exact scope check of the docs-only delta. Archived folder content check unchanged. Deferred-check list with owner and trigger. CoS or owner decision reference when one is required.
+
+- [ ] 13. Raise the single implementation PR into `main` from this worktree at the final approved handoff, with the review guide, verification evidence and archive result in the description (Not started). Opening this PR does not require a merge-readiness ask.
+  - Owner: Software Engineer. Prerequisite: step 12 and final handoff authorization.
   - Evidence: PR URL, title, target `main` and exact head SHA. PR body states the reviewed candidate revision, the docs-only finalization delta, the check results and the deferred evidence. One PR only.
 
-- [ ] 12. Report readiness for the merge ask (Not started). Verify the live pushed head equals the reported head, the required checks pass or an eligible decision covers the step, and no condition is unmet. Merge only under separate CoS or user authorization.
-  - Owner: Software Engineer. Prerequisite: step 11.
+- [ ] 14. Report readiness for the merge ask (Not started). Verify the live pushed head equals the reported head, the required checks pass or an eligible decision covers the step, and no condition is unmet. Merge only under separate CoS or user authorization.
+  - Owner: Software Engineer. Prerequisite: step 13.
   - Evidence: readiness report with URL, target, exact head, check results, independent review and spec-author review links, unresolved conditions and the bounded continuation. Merge and cleanup evidence later recorded on the PR.
 
 ## Requirement mapping
@@ -64,8 +72,8 @@ Delta: `openspec/changes/reconcile-proceed-first-use-guidance/specs/proceed-agen
 
 | Governing requirement | Baseline authority | Steps | Acceptance evidence |
 |---|---|---|---|
-| Supported first use from empty state | `npm-distribution` `Complete first useful action from empty state` | 2, 3, 4, 5, 7 | README links setup and skill loading to one authorized harmless approval with private retention and a capability-free receipt. Separate manual Reject and exact Respond procedures stay in the README. Setup alone never sends a question. |
-| First-use acceptance order | `npm-distribution` first-use scenarios and the proposal Acceptance and Delivery Order | 2, 4, 5, 10 | Wording schedules the hands-on demonstration after deployment of the complete preview and separates cold persisted first use from warm reuse and late retrieval. Deferred live checks are recorded as unverified. |
+| Supported first use from empty state | `npm-distribution` `Complete first useful action from empty state` | 2, 3, 4, 5, 8 | README links setup and skill loading to one authorized harmless approval with private retention and a capability-free receipt. Separate manual Reject and exact Respond procedures stay in the README. Setup alone never sends a question. |
+| First-use acceptance order | `npm-distribution` first-use scenarios and the proposal Acceptance and Delivery Order | 2, 4, 5, 12 | Wording schedules the hands-on demonstration after deployment of the complete preview and separates cold persisted first use from warm reuse and late retrieval. Deferred live checks are recorded as unverified. |
 | Human decisions do not widen permissions | `telegram-approval` explicit approval, rejection and instruct-only responses | 2, 3, 5 | Both guides state that only an explicit Approve from the paired human or the trusted enrolled operator produces `approved`, within existing permissions. Respond stays instructions. The optional path is not a prerequisite. |
 | Retained request recovery without duplicate questions | `opencode-session-continuation` portable waiting-call outcome and recovery | 2, 3, 5 | Both guides keep the same request after a lost wait, require explicit `get_approval` under the same principal, and state that retrieval does not resume the agent. Missing authority is a reported blocker. |
 | Actionable failures without unsupported promises | `opencode-session-continuation` automatic startup and readiness, `npm-distribution` prerequisites | 2, 3, 5 | Both guides give next steps for missing skill, missing tools, incomplete setup and tool errors. They describe automatic startup or secure reuse and keep installation, skill loading, provisioning, pairing and local connection separate from a confirmed decision. |
@@ -74,9 +82,9 @@ Delta: `openspec/changes/reconcile-proceed-first-use-guidance/specs/proceed-agen
 
 Pre-merge, required for this change.
 - `openspec validate reconcile-proceed-first-use-guidance` before archive, plus the archived form after it when the CLI supports that form. Structural only.
-- Independent exact docs review receipt, steps 5 and 6.
-- Declared spec author delta confirmation, step 7.
-- PR CI `ci` on Ubuntu 24.04 with Node 24.22.2 on the exact head. The unit suite is unchanged runtime evidence and supporting only for this docs change. Reuse the existing workflow result and do not add a runner.
+- Independent exact docs review receipt, step 5. Step 7 recheck applies only when corrections were made.
+- Declared spec author delta confirmation, step 8.
+- PR CI `ci` on Ubuntu 24.04 with Node 24.22.2 on the exact head. The maintained unit suite stays allowed and meaningful where it covers maintained behavior; this docs-only change does not alter runtime code, so reuse the existing workflow result and do not add a runner or replay unrelated suites.
 - Generated or archived content unchanged except the CLI archive result. Scope delta is docs-only.
 
 Advisory and unavailable without a dependency install, which this change does not authorize.
@@ -96,4 +104,4 @@ Deferred outside this change.
 - Work only in `.worktree/implement-reconcile-proceed-first-use-guidance` on `implement/reconcile-proceed-first-use-guidance`. Do not switch or edit the shared root checkout.
 - No install, provider or Telegram call, credential or configuration edit, newly authored test, or ad hoc harness.
 - On a failed review or check, correct the affected guide text, rerun only the affected review or check, and keep earlier valid evidence for unchanged text.
-- Steps 11 and 12 are delivery evidence reported on the PR, per the merge terminal rule. Their executed state stays out of the archived snapshot.
+- Steps 11 through 14 are delivery evidence reported on the PR and exact handback, per the merge terminal rule. Their executed state stays out of the archived snapshot.
