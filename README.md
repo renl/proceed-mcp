@@ -63,6 +63,8 @@ To replace the token, stop the broker, provision a new file at a new path, and u
 
 Do this once for a new installation, with the same absolute state directory in every command. Keep state and keys outside the repository and npm installation.
 
+These steps create the prerequisites for a request. They send no approval question and prove no Telegram delivery.
+
 If a working setup already exists, skip these steps. `init`, `owner add` and `pair` create state and pairing, so rerunning them is not a repair. Existing state, keys and pairing remain usable after an upgrade on either platform, with no migration, reset or re-pairing.
 
 ### 1. Create state
@@ -103,7 +105,7 @@ The command starts or reuses the secure broker and prints a one-use code that ex
 
 ## Connect an MCP client
 
-Proceed is one local stdio server. Each client below launches the same executable against the same state directory, so installation, `init`, `telegram provision` and `pair` stay one-time steps. The adapter starts a broker when the state is safely unowned, or reuses a matching running broker, so no separate broker terminal is needed. Startup waits up to 150 seconds for local readiness, and your client may time out sooner. A startup error is never a human decision.
+Proceed is one local stdio server. Each client below launches the same executable against the same state directory, so installation, `init`, `telegram provision` and `pair` stay one-time steps. The configured adapter starts the broker when the configured state is safely unowned, or reuses a matching healthy secure broker, so no separate `serve` terminal is needed. Startup waits up to 150 seconds for local readiness, and your client may time out sooner. A startup error is never a human decision.
 
 If `proceed-mcp` is not on `PATH`, use `node` plus the absolute entry point from [Install](#install) in place of the single `proceed-mcp` command.
 
@@ -198,6 +200,8 @@ The npm package and the MCP entry above install the Proceed tools only. They do 
 
 Source: [skills/proceed/SKILL.md](https://github.com/renl/proceed-mcp/blob/main/skills/proceed/SKILL.md) on `main`.
 
+Installation and loading are separate from MCP server installation and connection. Load the skill after [First-time setup](#first-time-setup) and a working client connection. Then follow [First harmless approval](#first-harmless-approval) for one test request.
+
 If your client already lists a suitable `proceed` skill, use it and skip this step. Otherwise install one copy in the scope that fits your setup: user or global for every project on the machine, or project-local for one repository.
 
 | Client | User or global | Project-local | Official reference |
@@ -212,8 +216,6 @@ OpenCode V2 also reads the Claude Code and Codex paths in both scopes, so one co
 
 Precedence is client-specific. OpenCode V2 loads a project `.opencode/skills` copy over a global `~/.config/opencode/skills` copy with the same ID, while Claude Code prefers a personal copy over a project copy with the same name. Codex CLI loads user and repository copies together and does not merge same-name skills. Confirm the copy a client lists instead of assuming it prefers the global one.
 
-Known stale guidance: the repository `SKILL.md` on `main` still lists "no automatic broker startup", which contradicts the automatic startup described above. Keep a corrected copy if you have one, and do not treat installing this repository copy as a prerequisite for the MCP server.
-
 Each client reads its own locations, so install the skill where that client looks, then load it once explicitly to confirm the selected copy is found:
 
 - OpenCode V2: ask the agent to load the `proceed` skill, or mention `@proceed` in your prompt.
@@ -222,11 +224,53 @@ Each client reads its own locations, so install the skill where that client look
 
 The skill is guidance, not enforcement. It restates the approval flow and safety rules for the agent, while the five tools still come from the MCP server. Neither the skill nor Proceed enforces your client's permission rules, and installing the skill is not a guarantee that the model follows it. Approval remains cooperative.
 
-### Check the connection
+### First harmless approval
 
-Ask the agent to call `prepare_approval`, then `request_approval` with an `action` such as `Connection test - no action will be taken`. Approve that question in Telegram. The `approved` resolution returns to the original waiting call, and its `decision_id` is the one to pass to `acknowledge_approval`. OpenCode's `/mcps` and Claude Code's `/mcp` show the server and its connection state.
+Complete [First-time setup](#first-time-setup), connect your client and load the skill first. Those steps create the prerequisites: initialized state, an owner for your client, the provisioned token file, completed private pairing and a connected MCP client that starts or reuses the local broker. Installation, skill loading, token provisioning, pairing and a local connection are separate steps. None of them alone proves a working approval or confirms that a decision reached you.
 
-If the test times out first, that call received no approval. A timeout does not cancel the request, so a later decision is recorded and can be read only with the same private authority: keep the request id and capability from the result and read the outcome later with `get_approval`. Answering later does not wake the agent or resume the call.
+Send the test question only when you authorize it, separately from setup. Setup and skill loading never send a question.
+
+1. Ask the agent to call `prepare_approval` with a short `session_label`. It reserves one request identity and returns `request_handle`, `request_id` and a private `request_capability`. It sends no Telegram question. Keep all three values in permitted private state before the next call.
+2. Ask the agent to call `request_approval` with that handle and capability, a `client_request_id`, the action `Connection test - no action will be taken` and a distinguishing `context`. This call sends one question and waits.
+3. In Telegram, select Approve for that labeled test request while the original call and the transport stay active.
+4. Expect the original call to return the matching request and the `approved` resolution. Ask the agent to call `acknowledge_approval` with the `request_id`, the kept capability and the matching `decision_id`. After the confirmation, ask for a receipt with the request ID and the outcome. The receipt must not include the capability.
+5. If acknowledgement fails, do not claim confirmation.
+
+The test needs no shell command and changes no file. The steps above are expected results. You have observed proof only when the call returns them. If the five tools are absent, check the MCP entry and the client's server list first.
+
+A timed-out wait is not an approval.
+
+### Persisted first use after a fresh launch
+
+Follow this order to check persisted startup and one approval for an installed version:
+
+1. Start from [Install](#install) with no earlier state.
+2. Complete [First-time setup](#first-time-setup) to create state, an owner, the token file and private pairing.
+3. Stop the broker through the supported path: `proceed-mcp stop --state-dir <absolute-state-dir>`. Only a clean `stop` prepares this check.
+4. Start a fresh client session with no `PROCEED_TELEGRAM_BOT_TOKEN` or other Telegram token in the launch environment or configuration. Keep the configured state unchanged. Use the default token file or the same explicit `--telegram-token-file` path from setup.
+5. Expect normal MCP startup without token re-entry and without a separate broker terminal. Confirm the client connection before you continue.
+6. Load the installed skill, as described in [Load the Proceed skill](#load-the-proceed-skill). Then run [First harmless approval](#first-harmless-approval) and expect the original call to return `approved`.
+
+A cold launch with configuration that already exists can show persisted startup. It does not prove installation or supported setup from empty state. A warm reuse does not prove a cold start. A timeout or a later retrieval does not prove that the original call received the decision.
+
+### If the wait is lost
+
+A client or transport timeout does not cancel the request. A timeout alone does not expire it either. The request stays open, and the recorded outcome remains retrievable.
+
+In a later authorized turn, read the same request with `get_approval` using the kept `request_id` and `request_capability` under the same owner. The read applies expiry first and reports an expired request as expired. It does not wake, resume or continue the agent.
+
+Do not prepare a replacement or ask a duplicate question only because the call was lost. If the capability is lost or the owner differs, retrieval is blocked. Report the missing prerequisite and stop. Do not use ID-only recovery, read a credential store or switch sessions.
+
+When a read returns a terminal result with a `decision_id`, acknowledge that exact decision with `acknowledge_approval`. The retrieved outcome is known, but the receipt is unconfirmed until the matching acknowledgement succeeds. After confirmation, report a receipt with the request ID and the recovered outcome. If acknowledgement fails, report the known outcome as unconfirmed and do not claim confirmation. Do not claim that the original call completed. A read or a repeated acknowledgement is not another decision and authorizes no repeated action.
+
+### Manual Reject and Respond checks
+
+These checks use their own requests. They are not part of the one-approval first-use test.
+
+- **Reject:** prepare and send one labeled test request, then select Reject in Telegram. Expect the matching request and the `rejected` resolution. Rejection does not authorize the action. Acknowledge the matching `decision_id` and give a capability-free receipt.
+- **Exact Respond:** prepare and send one labeled test request, then select Respond, or send exactly `/respond <request_id> <text>`. Expect the matching request and the `responded` resolution with the exact submitted text. Text such as "yes" stays instructions only. Acknowledge the matching `decision_id` and give a capability-free receipt.
+
+An action that still needs approval needs a new explicit approval. Respond text cannot supply it.
 
 ## Approval tools
 
@@ -246,9 +290,11 @@ Normal flow: call `prepare_approval`, call `request_approval` with the returned 
 
 In Telegram, Approve grants approval, Reject records rejection, and Respond opens a text prompt for instructions, or send exactly `/respond <request_id> <text>`. Approval-like words in Respond text stay instructions.
 
+An optional trusted local operator can also decide that request. When a supported harness offers its genuine request-bound local operator interaction and that operator is enrolled, an explicit Approve, Reject or Respond from that operator resolves the request under the same rules. The path is optional and is not a prerequisite for Telegram first use. An ordinary client response, agent text, setup, enrollment or a reported channel or route eligibility is not a decision, proof of delivery or evidence of client qualification.
+
 Keep `request_capability` private. Under the same owner, it authorizes later `get_approval`, `cancel_approval` and `acknowledge_approval` calls for that one request. Never put it in Telegram, assistant messages, logs, `session_label`, `action` or `context`, because those text fields are shown in the Telegram question.
 
-A client or transport timeout does not cancel the request. Keep the `request_id` and capability, then read the same outcome later with `get_approval`. `delivery_state` describes reporting, not the decision. `proceed-mcp status` shows the current state.
+A client or transport timeout does not cancel the request. `delivery_state` describes reporting, not the decision. `proceed-mcp status` shows the current state. Follow [If the wait is lost](#if-the-wait-is-lost) to read the same outcome later.
 
 ## State and privacy
 
@@ -299,6 +345,7 @@ Exit codes are `0` for completion, `2` for invalid arguments or configuration, `
 ## Limits
 
 - Normal MCP startup and a Telegram Approve returning to the waiting call were exercised once on Windows with OpenCode before this version changed Windows storage to ordinary OS access. That run does not verify this version's Windows storage path, which has portable unit-test coverage only. Native Windows first use, crash and reboot recovery, other platforms and other clients remain unverified. Optional TUI operation remains unverified.
+- Expected results in this guide are not observed proof. Installation, provisioning, pairing or a local connection alone does not prove a completed approval. A later retrieval with the retained capability can recover an outcome, but it does not prove that the original call received it. The hands-on first-use demonstration for this guide is scheduled after deployment of the complete program preview.
 - Automated coverage is unit-level. Native filesystem behavior, POSIX enforcement, terminal privacy and general platform compatibility remain unqualified. Other decision paths and failure cases are not covered by these checks.
 - One paired Telegram human and one bot token per broker, and one broker per state directory. A separate owner is a separate transport principal, not another human or bot.
 - The product does not execute actions and does not enforce your client's permission rules. Approval is cooperative.

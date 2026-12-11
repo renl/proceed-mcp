@@ -5,11 +5,13 @@ description: Request Telegram human approval or request-specific instructions fo
 
 # Proceed approval guidance
 
-Proceed asks the paired human, over Telegram, to approve, reject, or respond to one
-stated action, and returns the recorded outcome to the waiting tool call. Use this
-skill for the current Telegram workflow only. It explains the exposed tools. Proceed
-records decisions. It does not execute the proposed action, add approval authority,
-replace native permission controls, or bypass permissions.
+Proceed asks the paired Telegram human to approve, reject, or respond to one stated
+action, and returns the recorded outcome to the waiting tool call. This skill covers
+the baseline Telegram path. A supported harness may also offer an optional trusted,
+enrolled local operator choice that is bound to that exact request. That path is
+optional and is not a prerequisite for Telegram first use. Proceed records decisions.
+It does not execute the proposed action, add approval authority, answer native
+permission prompts, replace native permission controls, or bypass permissions.
 
 ## When to use Proceed
 
@@ -52,8 +54,14 @@ replace native permission controls, or bypass permissions.
 
 ## Outcome handling
 
-- Only the paired human's explicit Approve produces `approved`. Proceed never
-  approves its own request or manufactures a human decision.
+- Only an explicit Approve from the paired Telegram human, or from a trusted enrolled
+  local operator through the genuine request-bound interaction for that request,
+  produces `approved`. Proceed never approves its own request or manufactures a human
+  decision.
+- The local operator path is optional and is not a prerequisite for Telegram first
+  use. Setup, enrollment or a reported eligible channel is not a decision, proof of
+  delivery or evidence of client qualification. An ordinary client response or agent
+  text is not a decision either.
 - `approved`: the identified action is permitted only within existing permissions.
   Approval never widens them.
 - `responded`: request-specific instructions only. Preserve the text exactly.
@@ -88,6 +96,14 @@ replace native permission controls, or bypass permissions.
   principal. It applies expiry before the read and reports an expired request as
   expired. Retrieval is observation only. It does not wake, resume, or continue an
   agent.
+- When a read returns a terminal result with a `decision_id`, call
+  `acknowledge_approval` with the retained request identity and capability and that
+  exact decision. The retrieved outcome is known, but the receipt is unconfirmed until
+  the matching acknowledgement succeeds. After confirmation, give a capability-free
+  receipt with the request and the recovered outcome. If acknowledgement fails, report
+  the known outcome as unconfirmed and do not claim confirmation. Do not claim the
+  original wait completed. A read or a repeated acknowledgement is not another decision
+  and authorizes no repeated action.
 - Missing capability or a different principal blocks retrieval. Report the blocked
   prerequisite and stop. Do not try ID-only recovery, switch sessions, inspect
   protected state, or claim the earlier request was recovered.
@@ -108,20 +124,38 @@ replace native permission controls, or bypass permissions.
   not claim approval, delivery, or connection before confirmation.
 - Incomplete pairing or denied access: direct the operator to supported setup. Never
   disclose secrets or manufacture a human answer.
-- Current limits: no automatic broker startup, no native-channel answers or
-  automated native permission replies, no Events delivery, no automatic
-  post-timeout continuation, no completed doctor guarantee, and no delivery retry.
-  Do not promise them.
+- Normal MCP startup makes the broker available after supported setup. The adapter
+  starts it when the configured state is safely unowned, or reuses a matching healthy
+  secure broker, without a separate `serve` terminal. A startup failure is not a
+  human decision. Do not direct manual stored-data edits or recurring manual startup.
+- Installation, skill loading, token provisioning, pairing and a local connection are
+  separate milestones. None of them alone proves a working approval, human receipt or
+  confirmed outcome delivery. A successful cold launch with existing state after a
+  clean stop and no Telegram token in the launch environment or configuration shows
+  persisted startup. A reused broker shows reuse only. Neither alone proves
+  installation and setup from empty state or a completed approval.
+- Current limits: no native permission answers or automated native permission replies.
+  The optional trusted enrolled operator choice is request-bound and is not support for
+  native permission prompts. There is no Events delivery, no automatic post-timeout
+  continuation, no completed `doctor` guarantee, and no delivery `retry`. Do not
+  promise them.
 
 ## First harmless use
 
-- To demonstrate, propose a clearly labeled test that performs no consequential
-  action, no shell command, and no file modification.
+- The operator completes supported setup first. Setup, skill loading, token
+  provisioning, pairing and a local connection never send an approval question.
+- Propose a clearly labeled test that performs no consequential action, no shell
+  command, and no file modification. Send the test question only after the operator
+  authorizes it separately from setup.
+- Prepare the request, retain `request_handle`, `request_id` and `request_capability`
+  privately before `request_approval`, and keep that call and its transport active.
 - Ask the paired human to select Approve in Telegram while the waiting call is
-  active, check that the matching request is approved, acknowledge the returned
-  `decision_id`, and give a capability-free receipt.
-- A timeout is not a successful active-wait demonstration. Follow the recovery
-  guidance above instead of repeating the question.
+  active. Check that the original call returns the matching request and `approved`
+  outcome, acknowledge the matching `decision_id`, and, after the confirmation, give
+  a capability-free receipt with the request ID and outcome.
+- If acknowledgement fails, do not claim confirmation. A timeout is not a successful
+  active-wait demonstration. Follow the recovery guidance above instead of repeating
+  the question.
 
 ## Truthful reporting
 
