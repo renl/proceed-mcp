@@ -71,8 +71,11 @@ If unit evidence shows that the child-to-parent report cannot be observed throug
 - `node --experimental-test-module-mocks --test tests/startup-token-environment.test.mjs`
 - `node --test tests/authenticated-readiness-deadline.test.mjs`
 - `openspec validate fix-cold-start-credential-diagnostic --strict`
-- Format: `npm run format:check` only if Prettier 3.9.10 is installed and executable in this worktree. Otherwise record the exact missing tool, run `git diff --check`, and use the eligible CI format job. Do not install or make missing unrelated formatting a merge gate.
 - Independent exact-candidate review and owner delta review receipts.
+
+**Conditional format check (not a merge gate when unavailable)**
+
+- `npm run format:check` only if Prettier 3.9.10 is installed and executable in this worktree. Otherwise record the exact missing tool, run `git diff --check`, and use the eligible CI format job. Do not install or make missing unrelated formatting a merge gate.
 
 **Pre-exposure**
 
