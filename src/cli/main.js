@@ -23,6 +23,8 @@ import {
   STARTUP_BUDGET_MS,
   STARTUP_CREDENTIAL_REPORT,
   STARTUP_DEADLINE_ENV,
+  STARTUP_RECOVERY_OBSERVATION_ENV,
+  RECOVERY_OBSERVATION_PATTERN,
 } from '../broker/availability.js';
 import { lifecycleEnvelopeProblem } from '../broker/lifecycle-envelope.js';
 import {
@@ -140,6 +142,22 @@ function startupDeadlineFrom(env) {
   if (typeof raw !== 'string' || raw === '') return null;
   const value = Number(raw);
   return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+// The automatic launcher binds one recovery attempt to the exact retained record
+// it observed. Only that record's lowercase SHA-256 digest travels: no record
+// bytes, channel key, pid or path. A missing or malformed value is a malformed
+// private input and refuses instead of falling back to ordinary startup.
+function recoveryObservationFrom(env) {
+  const raw = env[STARTUP_RECOVERY_OBSERVATION_ENV];
+  if (raw === undefined || raw === '') return null;
+  if (typeof raw !== 'string' || !RECOVERY_OBSERVATION_PATTERN.test(raw)) {
+    throw blockedPrerequisite(
+      'the private recovery attempt context is malformed; enrolled recovery is refused and ownership is left untouched (BROKER_INSTANCE_CONFLICT)',
+      'BROKER_INSTANCE_CONFLICT',
+    );
+  }
+  return raw;
 }
 
 // The child reports at most one fixed classification over its private IPC
@@ -467,11 +485,21 @@ async function runServe(argv, { stdout, stderr, env }) {
   const paths = commandStatePaths(options, env);
   const config = await loadPortableConfiguration(paths);
   const logger = (message) => stderr.write(`proceed-mcp: ${message}\n`);
+  // Retained-record recovery is admitted only through the private context the
+  // normal MCP startup path binds to this child. A malformed or inconsistent
+  // context refuses before any state is read as recovery authority.
+  const recoveryObservation = recoveryObservationFrom(env);
 
   // Without either new option this remains the legacy foreground HTTP listener
   // with schema-1 ownership and environment-only token input. It gains neither a
-  // secure channel nor a lifecycle route.
+  // secure channel nor a lifecycle route, and it never performs recovery.
   if (file === undefined && !flags.has('secure-local')) {
+    if (recoveryObservation !== null) {
+      throw blockedPrerequisite(
+        'a private recovery attempt requires the guarded secure local channel; this startup is refused (BROKER_INSTANCE_CONFLICT)',
+        'BROKER_INSTANCE_CONFLICT',
+      );
+    }
     const token = env[TELEGRAM_TOKEN_ENV];
     const telegram = token === undefined || token === '' ? null : createTelegramClient({ token });
     const runtime = await startPortableRuntime({
@@ -504,6 +532,15 @@ async function runServe(argv, { stdout, stderr, env }) {
     closeStartupReportChannel();
     throw startupTimeout();
   }
+  // A recovery attempt is one bounded attempt: it cannot act without the absolute
+  // instant its caller already holds.
+  if (recoveryObservation !== null && startupDeadlineAt === null) {
+    closeStartupReportChannel();
+    throw blockedPrerequisite(
+      'the private recovery attempt carries no startup deadline; enrolled recovery is refused (BROKER_INSTANCE_CONFLICT)',
+      'BROKER_INSTANCE_CONFLICT',
+    );
+  }
   let token;
   if (file === undefined) {
     token =
@@ -533,6 +570,16 @@ async function runServe(argv, { stdout, stderr, env }) {
     secure: true,
     startupDeadlineAt,
     loadEnrollmentAdapter: enrollmentAdapterLoader,
+    // The successor is admitted only through the same bound native replacement that
+    // enrolled startup already requires. The child re-reads the retained record and
+    // matches the digest bound by its launching attempt before any commit.
+    recovery:
+      recoveryObservation === null
+        ? null
+        : {
+            observation: recoveryObservation,
+            replacement: enrollmentAdapterLoader(),
+          },
   });
 
   stdout.write(`proceed-mcp: broker ready on https://127.0.0.1:${runtime.port}\n`);
@@ -693,7 +740,7 @@ function environmentTokenFrom(env) {
 // environment value, then the existing default file. A selected-source failure
 // never falls back, and only the selected environment value travels to the child,
 // never into arguments or a serialized launch description.
-function launchAutomaticBroker({ paths, file, env, deadlineAt }) {
+function launchAutomaticBroker({ paths, file, env, deadlineAt, recovery = null }) {
   const environmentToken = file === undefined ? environmentTokenFrom(env) : null;
   const selectedFile =
     file ??
@@ -709,6 +756,7 @@ function launchAutomaticBroker({ paths, file, env, deadlineAt }) {
       environment: env,
       environmentToken,
       deadlineAt,
+      recovery,
     });
   } catch {
     // A synchronous launch failure becomes a fixed availability classification,
@@ -749,7 +797,8 @@ async function runPair(argv, { stdout, env }) {
       port: config.broker.port,
       token: control,
       budgetMs: remainingStartupBudget(attemptStart),
-      launch: ({ deadlineAt }) => launchAutomaticBroker({ paths, file, env, deadlineAt }),
+      launch: ({ deadlineAt, recovery }) =>
+        launchAutomaticBroker({ paths, file, env, deadlineAt, recovery }),
     });
   } catch (error) {
     // The parent's own environment input is its own classification: no child ran and
@@ -854,7 +903,8 @@ async function runMcp(argv, { env }) {
       budgetMs: attemptBudget,
       signal: controller.signal,
       admitRetainedRecovery: true,
-      launch: ({ deadlineAt }) => launchAutomaticBroker({ paths, file, env, deadlineAt }),
+      launch: ({ deadlineAt, recovery }) =>
+        launchAutomaticBroker({ paths, file, env, deadlineAt, recovery }),
     });
   const acquireAvailability = () => {
     if (adoptedAvailability !== null) return Promise.resolve(adoptedAvailability);

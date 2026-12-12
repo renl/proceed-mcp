@@ -48,6 +48,14 @@ const FAILURES = new Map([
         'the broker did not become ready within the startup deadline; inspect "proceed-mcp status" before a new attempt',
     },
   ],
+  [
+    'BROKER_RECOVERY_UNCERTAIN',
+    {
+      code: 'BROKER_UNAVAILABLE',
+      message:
+        'a recovery candidate was launched for the retained ownership record and its outcome could not be confirmed. Leave the ownership record and state untouched, inspect "proceed-mcp status", and make a new attempt only after that check.',
+    },
+  ],
 ]);
 
 const FALLBACK = {

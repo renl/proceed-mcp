@@ -6,6 +6,7 @@
 // normal MCP startup". Mock transports do not prove real TLS, a native lock or a
 // real Windows recovery.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { registerHooks } from 'node:module';
 import { after, afterEach, beforeEach, test } from 'node:test';
@@ -51,6 +52,8 @@ const fake = {
   exchanges: [],
   probes: [],
   participating: [],
+  participatingCosts: [],
+  afterParticipating: null,
   launches: [],
   reads: [],
   delays: [],
@@ -60,6 +63,9 @@ const fake = {
     return this.records.length > 1 ? this.records.shift() : this.records[0];
   },
   readParticipating(path, options) {
+    this.participatingReads = (this.participatingReads ?? 0) + 1;
+    const cost = this.participatingCosts.shift() ?? 0;
+    if (cost > 0) advance(cost);
     const outcome =
       this.participating.length > 1 ? this.participating.shift() : this.participating[0];
     if (outcome === 'conflict') {
@@ -70,6 +76,7 @@ const fake = {
     }
     const current = this.records[0];
     assert.equal(Buffer.from(options.expected.bytes).equals(current.bytes), true);
+    this.afterParticipating?.();
     return current;
   },
   exchange(args) {
@@ -168,6 +175,9 @@ beforeEach(() => {
   fake.exchanges = [];
   fake.probes = [];
   fake.participating = [];
+  fake.participatingCosts = [];
+  fake.afterParticipating = null;
+  fake.participatingReads = 0;
   fake.launches = [];
   fake.reads = [];
   fake.delays = [];
@@ -195,9 +205,10 @@ after(() => {
   delete globalThis.__recoveryAdmission;
 });
 
-const launchRecorder = () => {
-  return ({ deadlineAt }) => {
-    fake.launches.push({ deadlineAt });
+const launchRecorder = (onLaunch = null) => {
+  return ({ deadlineAt, recovery }) => {
+    fake.launches.push({ deadlineAt, recovery });
+    onLaunch?.();
     return null;
   };
 };
@@ -219,19 +230,113 @@ test('reuses an authenticated matching broker before any recovery launch', async
   assert.equal(fake.probes.length, 0, 'reuse-first needs no occupancy probe');
 });
 
-test('admits one bounded recovery candidate for definite refusal', async () => {
+test('admits one bounded recovery candidate bound to the exact observed record', async () => {
   fake.exchanges = ['unreachable'];
   fake.probes = ['refused'];
   await assert.rejects(
     call({ admitRetainedRecovery: true, launch: launchRecorder() }),
-    (error) => error.code === 'BROKER_STARTUP_TIMEOUT',
+    (error) => {
+      assert.equal(
+        error.code,
+        'BROKER_RECOVERY_UNCERTAIN',
+        'settlement after a submitted replacement reports uncertainty',
+      );
+      assert.equal(/rollback|unchanged state|no effect/i.test(error.message), false);
+      assert.equal(error.message.includes(token), false);
+      return true;
+    },
   );
   assert.equal(fake.launches.length, 1, 'one launch per bounded attempt');
   assert.equal(Number.isFinite(fake.launches[0].deadlineAt), true);
   assert.equal(
+    fake.launches[0].recovery.observation,
+    createHash('sha256').update(record.bytes).digest('hex'),
+    'the child is bound to the digest of the exact observed record',
+  );
+  assert.equal(
     fake.logs.some((line) => line.includes('recovery candidate')),
     true,
   );
+});
+
+test('settlement after a submitted recovery never relaunches or adopts in the background', async () => {
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  await assert.rejects(
+    call({ admitRetainedRecovery: true, launch: launchRecorder() }),
+    (error) => error.code === 'BROKER_RECOVERY_UNCERTAIN',
+  );
+  const launches = fake.launches.length;
+  const reads = fake.reads.length;
+  const exchanges = fake.exchanges.length;
+  // No timer, queued launch or follow-up observation belongs to the settled attempt.
+  assert.equal(timers.size, 0, 'the settled attempt owns no timer');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(fake.launches.length, launches, 'no background relaunch');
+  assert.equal(fake.reads.length, reads, 'no follow-up ownership observation');
+  assert.equal(fake.exchanges.length, exchanges, 'no follow-up readiness exchange');
+});
+
+test('cancellation before submission admits no recovery candidate', async () => {
+  const controller = new AbortController();
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  fake.afterParticipating = () => controller.abort();
+  await assert.rejects(
+    call({ admitRetainedRecovery: true, signal: controller.signal, launch: launchRecorder() }),
+    (error) => error.code === 'BROKER_UNAVAILABLE',
+  );
+  assert.equal(fake.launches.length, 0, 'cancellation wins before the submission');
+});
+
+test('cancellation after submission reports an unknown replacement outcome', async () => {
+  const controller = new AbortController();
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  await assert.rejects(
+    call({
+      admitRetainedRecovery: true,
+      signal: controller.signal,
+      launch: launchRecorder(() => controller.abort()),
+    }),
+    (error) => {
+      assert.equal(error.code, 'BROKER_RECOVERY_UNCERTAIN');
+      assert.equal(/rollback/i.test(error.message), false, 'no rollback is claimed');
+      return true;
+    },
+  );
+  assert.equal(fake.launches.length, 1, 'exactly one candidate was submitted');
+});
+
+test('a cancelled caller cannot authorize continuation, but another caller uses its own admission', async () => {
+  const controller = new AbortController();
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  fake.afterParticipating = () => controller.abort();
+  await assert.rejects(
+    call({ admitRetainedRecovery: true, signal: controller.signal, launch: launchRecorder() }),
+    (error) => error.code === 'BROKER_UNAVAILABLE',
+  );
+  assert.equal(fake.launches.length, 0);
+  // A different caller of the same entry point keeps its own live attempt and only
+  // adopts the authenticated matching broker.
+  fake.afterParticipating = null;
+  fake.exchanges = ['ready'];
+  const adopted = await call({ admitRetainedRecovery: true, launch: launchRecorder() });
+  assert.equal(adopted, record, 'the second caller adopts only the authenticated record');
+  assert.equal(fake.launches.length, 0, 'the live broker needs no candidate');
+});
+
+test('the original deadline wins over a late admission prerequisite', async () => {
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  fake.participatingCosts = [300];
+  await assert.rejects(
+    call({ admitRetainedRecovery: true, launch: launchRecorder() }),
+    (error) => error.code === 'BROKER_STARTUP_TIMEOUT',
+  );
+  assert.equal(fake.launches.length, 0, 'a late prerequisite admits no replacement');
+  assert.equal(fake.participatingReads, 1, 'the late prerequisite was observed once');
 });
 
 test('never admits a recovery candidate without the normal-MCP admission flag', async () => {

@@ -441,10 +441,16 @@ export async function replaceExactOwnershipRecord({
     return prior;
   };
 
-  // Admission is checked before staging and again at the commit boundary, so a
-  // caller that expires or is cancelled cannot publish a successor afterwards.
+  // Admission is checked before staging, so a caller that already expired or was
+  // cancelled does no staging work. This gate may be asynchronous because it
+  // precedes the commit and never stands in for the commit decision.
   await verifyPrior();
-  if (typeof assertAdmitted === 'function') await assertAdmitted();
+  if (typeof assertAdmitted === 'function') {
+    const stagingAdmission = assertAdmitted();
+    if (stagingAdmission !== null && typeof stagingAdmission?.then === 'function') {
+      await stagingAdmission;
+    }
+  }
 
   const instance = randomBytes(16).toString('hex');
   const contents = formatOwnershipRecord({
@@ -460,11 +466,21 @@ export async function replaceExactOwnershipRecord({
 
   let committed = false;
   try {
-    // Commit-boundary admission and re-verification run while the exclusion
-    // handle is held. A record that changed after admission is never overwritten
+    // Commit boundary while the exclusion handle is held. The exact prior record is
+    // re-read first, then the admission decision is synchronous and is the last
+    // step before the one submitted rename: no awaited prerequisite can separate a
+    // late completion from the commit. A record that changed is never overwritten
     // and its newer bytes are never adopted.
-    if (typeof assertAdmitted === 'function') await assertAdmitted();
     await verifyPrior();
+    if (typeof assertAdmitted === 'function') {
+      const admission = assertAdmitted();
+      if (admission !== null && typeof admission?.then === 'function') {
+        throw storageFailure(
+          'the ownership replacement admission boundary did not decide synchronously at the commit; the commit is refused',
+          'STORAGE_FAILURE',
+        );
+      }
+    }
     let receipt;
     try {
       receipt = await replacement.replace({

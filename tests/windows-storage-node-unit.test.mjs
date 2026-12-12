@@ -2,6 +2,7 @@
 // Contract: simplify-windows-storage-admission/design.md decisions 1-5.
 // All storage, platform and child-process observations below are synthetic.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mock, test } from 'node:test';
 import { win32, posix } from 'node:path';
 import { Readable } from 'node:stream';
@@ -900,12 +901,7 @@ test('WIN-RECOVERY-REPLACE: a verified retained participating record is replaced
       telegram: null,
       loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
       recovery: {
-        expected: {
-          bytes: priorBytes,
-          generation: 'a1'.repeat(16),
-          state_identity: LIFETIME_DIRECTORY,
-          lock_identity: LIFETIME_LOCK,
-        },
+        observation: createHash('sha256').update(priorBytes).digest('hex'),
         replacement,
       },
     });
@@ -974,13 +970,15 @@ test('WIN-RECOVERY-REPLACE: a changed, non-participating or unbound record refus
         const before = Buffer.from(entry(paths.brokerLockFile).bytes);
         runtimeEvents = [];
         const replacement = syntheticOwnershipReplacement();
+        // The child binds to the digest of the exact record its launching attempt
+        // observed. The `changed` fault binds a different digest, so the child's
+        // re-read refuses instead of retargeting to the recorded bytes. The
+        // `legacy` fault is refused as a non-participating record before matching.
+        const observation = createHash('sha256')
+          .update(fault === 'changed' ? Buffer.from('a different prior record') : prior.bytes)
+          .digest('hex');
         const recovery = {
-          expected: {
-            bytes: fault === 'changed' ? Buffer.from('a different prior record') : prior.bytes,
-            generation: 'a1'.repeat(16),
-            state_identity: LIFETIME_DIRECTORY,
-            lock_identity: LIFETIME_LOCK,
-          },
+          observation,
           // The unbound fault supplies no bound replacement boundary at all.
           ...(fault === 'unbound' ? {} : { replacement }),
         };
@@ -1018,6 +1016,131 @@ test('WIN-RECOVERY-REPLACE: a changed, non-participating or unbound record refus
         noWindowsPolicy();
       }),
     );
+});
+
+test('WIN-ADMISSION: a delayed credential prerequisite past the deadline cannot admit journal access or polling', async () => {
+  await unit(async (paths) => {
+    existing(paths);
+    runtimeEvents = [];
+    const deadline = 10_000;
+    let clock = deadline - 1;
+    // The credential read is a delayed prerequisite: it settles after the original
+    // deadline has already expired.
+    hooks.before = async (name, args) => {
+      if (args?.[0] === paths.controlCredentialFile) clock = deadline;
+    };
+    await assert.rejects(
+      startPortableRuntime({
+        paths,
+        config: { broker: { port: 43189 }, owners: [] },
+        secure: true,
+        telegram: { getUpdates: async () => [] },
+        startupDeadlineAt: deadline,
+        startupNow: () => clock,
+        loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+      }),
+      (error) => secretFree(error) && error.code === 'BROKER_STARTUP_TIMEOUT',
+    );
+    assert.equal(runtimeEvents.includes('recover'), false, 'no journal recovery runs');
+    assert.equal(runtimeEvents.includes('ready'), false, 'readiness is never published');
+    assert.equal(runtimeEvents.includes('telegram-start'), false, 'no poller starts');
+    assert.equal(
+      effects.some(
+        ([effectName, target]) =>
+          target === paths.journalFile &&
+          ['open', 'readFile', 'handle.readFile'].includes(effectName),
+      ),
+      false,
+      'a late prerequisite cannot open the journal',
+    );
+    noWindowsPolicy();
+  });
+});
+
+test('WIN-ADMISSION: a delayed retained observation past the deadline cannot submit a replacement', async () => {
+  await unit(async (paths) => {
+    existing(paths);
+    put(paths.enrollmentFile, enrolledRecord(paths));
+    put(paths.lifetimeLockFile, `${'a1'.repeat(16)}\n`);
+    const prior = await ownership.acquireStateOwnership({
+      lockFile: paths.brokerLockFile,
+      port: 43189,
+      channel,
+      participation: {
+        state_identity: LIFETIME_DIRECTORY,
+        lock_identity: LIFETIME_LOCK,
+        generation: 'a1'.repeat(16),
+      },
+    });
+    const priorBytes = Buffer.from(prior.bytes);
+    runtimeEvents = [];
+    const deadline = 10_000;
+    let clock = deadline - 1;
+    // The exact-observation re-read is the last prerequisite before the successor
+    // submission; it settles after the original deadline.
+    hooks.after = async (name, args) => {
+      if (args?.[0] === paths.brokerLockFile) clock = deadline;
+    };
+    const replacement = syntheticOwnershipReplacement();
+    await assert.rejects(
+      startPortableRuntime({
+        paths,
+        config: { broker: { port: 43189 }, owners: [] },
+        secure: true,
+        telegram: null,
+        startupDeadlineAt: deadline,
+        startupNow: () => clock,
+        loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+        recovery: {
+          observation: createHash('sha256').update(priorBytes).digest('hex'),
+          replacement,
+        },
+      }),
+      (error) => secretFree(error) && error.code === 'BROKER_STARTUP_TIMEOUT',
+    );
+    assert.equal(replacement.requests.length, 0, 'no successor is submitted');
+    assert.deepEqual(
+      entry(paths.brokerLockFile).bytes,
+      priorBytes,
+      'the retained record is untouched',
+    );
+    assert.equal(runtimeEvents.includes('recover'), false, 'no journal recovery runs');
+    assert.equal(runtimeEvents.includes('ready'), false, 'readiness is never published');
+    noWindowsPolicy();
+  });
+});
+
+test('WIN-ADMISSION: a late listener completion past the deadline cannot publish readiness or polling', async () => {
+  await unit(async (paths) => {
+    existing(paths);
+    runtimeEvents = [];
+    const deadline = 10_000;
+    let clock = deadline - 1;
+    onBind = () => {
+      clock = deadline;
+    };
+    try {
+      await assert.rejects(
+        startPortableRuntime({
+          paths,
+          config: { broker: { port: 43189 }, owners: [] },
+          secure: true,
+          telegram: { getUpdates: async () => [] },
+          startupDeadlineAt: deadline,
+          startupNow: () => clock,
+          loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+        }),
+        (error) => secretFree(error) && error.code === 'BROKER_STARTUP_TIMEOUT',
+      );
+    } finally {
+      onBind = null;
+      assert.equal(runtimeEvents.includes('bind'), true, 'the listener was attempted');
+      assert.equal(runtimeEvents.includes('ready'), false, 'readiness is never published');
+      assert.equal(runtimeEvents.includes('telegram-start'), false, 'no poller starts');
+      assert.equal(memory.has(paths.brokerLockFile), false, 'the failed attempt releases its record');
+      noWindowsPolicy();
+    }
+  });
 });
 
 test('WIN-KEY: create-only operator key and subsequent load retain fingerprint and no secret result', async () => {

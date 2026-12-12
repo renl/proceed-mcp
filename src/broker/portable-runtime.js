@@ -6,16 +6,20 @@
 // becomes ready, so no public mutation is exposed from a partially recovered
 // state. A partial start closes its own listener, journal and ownership record;
 // a graceful stop drains accepted commits before releasing that record.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { blockedPrerequisite, storageFailure } from '../errors.js';
 import { Journal } from '../journal/journal.js';
 import { readLocalCredential } from '../state/credentials.js';
 import { admitBrokerEnrollment } from '../state/enrollment.js';
 import { readOwnerCredential } from '../state/owner-credentials.js';
-import { acquireStateOwnership, replaceExactOwnershipRecord } from '../state/ownership.js';
+import {
+  acquireStateOwnership,
+  readParticipatingOwnership,
+  replaceExactOwnershipRecord,
+} from '../state/ownership.js';
 import { verifyOwnerOnly } from '../state/protection.js';
-import { startupTimeout } from './availability.js';
+import { startupTimeout, RECOVERY_OBSERVATION_PATTERN } from './availability.js';
 import { startExpirySchedule } from './expiry-schedule.js';
 import { createPortableBroker } from './portable.js';
 import { createPortableServer } from './portable-server.js';
@@ -61,14 +65,20 @@ export async function startPortableRuntime({
   telegram = null,
   secure = false,
   startupDeadlineAt = null,
+  // Admission clock for the propagated absolute deadline. The default is the same
+  // wall clock the launching attempt used; the injection point exists so unit
+  // evidence can settle a delayed prerequisite without real elapsed time.
+  startupNow = () => Date.now(),
   loadEnrollmentAdapter = null,
   recovery = null,
 } = {}) {
   // The automatic child receives the caller's original absolute budget, not a
   // fresh one, so entry and startup-phase latency are charged to the same attempt.
+  // Every side-effect submission (successor commit, journal access, readiness and
+  // worker start) takes this admission decision as its last synchronous step.
   // Expiry while ownership, recovery or final readiness is pending drains only this
   // candidate's own runtime and forbids any late readiness publication.
-  const expired = () => startupDeadlineAt !== null && Date.now() >= startupDeadlineAt;
+  const expired = () => startupDeadlineAt !== null && startupNow() >= startupDeadlineAt;
   const assertNotExpired = () => {
     if (expired()) throw startupTimeout();
   };
@@ -139,13 +149,13 @@ export async function startPortableRuntime({
     const channel =
       channelKey === null ? undefined : { protocol: 'tls-psk-v1', psk: channelKey.toString('hex') };
     if (recovery !== null && recovery !== undefined) {
-      // Private recovery admission seam (row 7.1): only a normal-MCP attempt
-      // that already verified the exact retained record may reach this branch.
-      // Without it the runtime keeps its ordinary behavior and still refuses an
-      // existing record. The successor is staged, re-verified at the commit
-      // boundary, and committed through the bound native replacement that
-      // re-opens the verified directory and target. A missing binding refuses:
-      // there is no pathname rename fallback and no unguarded start.
+      // Private recovery admission seam: only a normal-MCP attempt that already
+      // verified the exact retained record may reach this branch. Without it the
+      // runtime keeps its ordinary behavior and still refuses an existing record.
+      // The successor is staged, re-verified at the commit boundary, and committed
+      // through the bound native replacement that re-opens the verified directory
+      // and target. A missing binding refuses: there is no pathname rename fallback
+      // and no unguarded start.
       if (enrollment === null) {
         throw blockedPrerequisite(
           'retained-record recovery requires verified enrollment for this state (BROKER_INSTANCE_CONFLICT)',
@@ -158,9 +168,48 @@ export async function startPortableRuntime({
           'LIFETIME_LOCK_UNAVAILABLE',
         );
       }
+      if (
+        typeof recovery.observation !== 'string' ||
+        !RECOVERY_OBSERVATION_PATTERN.test(recovery.observation)
+      ) {
+        throw blockedPrerequisite(
+          'the retained-record recovery observation bound to this attempt is missing or malformed; enrolled recovery is refused (BROKER_INSTANCE_CONFLICT)',
+          'BROKER_INSTANCE_CONFLICT',
+        );
+      }
+      // Bind the exact retained observation to this child. The launching attempt
+      // sent only the digest of the record it verified; the child must observe the
+      // same bytes again and never retarget to a changed or newer record.
+      const retained = await readParticipatingOwnership(paths.brokerLockFile, {
+        expected: {
+          generation: enrollment.session.generation,
+          state_identity: enrollment.session.identity.directory,
+          lock_identity: enrollment.session.identity.lock,
+        },
+      });
+      if (retained.absent === true) {
+        throw blockedPrerequisite(
+          'the retained ownership record is absent; recovery never creates a missing record (BROKER_INSTANCE_CONFLICT)',
+          'BROKER_INSTANCE_CONFLICT',
+        );
+      }
+      if (createHash('sha256').update(retained.bytes).digest('hex') !== recovery.observation) {
+        throw blockedPrerequisite(
+          'the retained ownership record changed after this attempt observed it; ownership is left untouched (BROKER_INSTANCE_CONFLICT)',
+          'BROKER_INSTANCE_CONFLICT',
+        );
+      }
+      // The bound read is a delayed prerequisite: expiry that wins this boundary
+      // refuses the successor submission before any commit work begins.
+      assertNotExpired();
       ownership = await replaceExactOwnershipRecord({
         lockFile: paths.brokerLockFile,
-        expected: recovery.expected,
+        expected: {
+          bytes: retained.bytes,
+          generation: retained.participation.generation,
+          state_identity: retained.participation.state_identity,
+          lock_identity: retained.participation.lock_identity,
+        },
         exclusion: enrollment.session,
         successor: {
           pid: process.pid,
@@ -169,7 +218,8 @@ export async function startPortableRuntime({
           participation,
         },
         // The original startup deadline remains an admission gate at the commit
-        // boundary; row 8 extends this to caller cancellation.
+        // boundary; the caller's cancellation stays a parent-side gate because a
+        // detached child is not a revocation protocol.
         assertAdmitted: assertNotExpired,
         replacement: recovery.replacement,
       });
@@ -198,7 +248,11 @@ export async function startPortableRuntime({
     }
 
     // A journal declaring another format is refused by its own reader; nothing
-    // in this path migrates, truncates or resets it.
+    // in this path migrates, truncates or resets it. Opening can also discard an
+    // incomplete tail, so the admission gate is the last step before the access:
+    // a delayed credential or ownership prerequisite cannot open the journal after
+    // the original deadline.
+    assertNotExpired();
     journal = await Journal.open(paths.journalFile);
     assertNotExpired();
     broker = createPortableBroker({
@@ -245,8 +299,10 @@ export async function startPortableRuntime({
       }
       throw storageFailure('the broker could not bind its loopback port', 'STORAGE_FAILURE', cause);
     }
-    // Final readiness is forbidden after the original budget expires: the check
-    // runs before readiness can be observed, and before any publication line.
+    // Final readiness and the worker start that follows are one admission boundary.
+    // The last gate runs after every delayed prerequisite (listener setup and the
+    // final storage verification) and before either side effect, with no await in
+    // between: a late completion cannot publish readiness or start polling.
     assertNotExpired();
     await verifyOwnerOnly([paths.stateDir, paths.credentialsDir, paths.journalFile]);
     assertNotExpired();

@@ -308,9 +308,38 @@ test('file-mode spawn strips Windows token casing without changing caller enviro
   const child = scenario.spawns[0][2].env;
   assert.equal(child.UNIT_UNRELATED, 'retained');
   assert.equal(child[TOKEN], undefined);
+  assert.equal(
+    child.PROCEED_RECOVERY_OBSERVATION,
+    undefined,
+    'an ordinary launch carries no recovery attempt input',
+  );
   if (process.platform === 'win32') {
     assert.ok(!Object.keys(child).some((key) => key.toUpperCase() === TOKEN));
   }
+});
+
+test('a recovery launch binds only the observed digest and replaces stale attempt inputs', () => {
+  scenario = { spawns: [], unrefs: 0 };
+  const observation = 'c'.repeat(64);
+  const environment = {
+    PROCEED_RECOVERY_OBSERVATION: 'd'.repeat(64),
+    PROCEED_STARTUP_DEADLINE_AT: '1',
+    UNIT_UNRELATED: 'retained',
+  };
+  const before = { ...environment };
+  availability.spawnDetachedBroker({
+    executable: resolve('bin/proceed-mcp.js'),
+    args: ['serve', '--telegram-token-file', selectedFile],
+    cwd: resolve('.'),
+    environment,
+    deadlineAt,
+    recovery: { observation },
+  });
+  assert.deepEqual(environment, before, 'the caller environment is never mutated');
+  const child = scenario.spawns[0][2].env;
+  assert.equal(child.PROCEED_RECOVERY_OBSERVATION, observation);
+  assert.equal(child.PROCEED_STARTUP_DEADLINE_AT, String(deadlineAt));
+  assert.equal(child.UNIT_UNRELATED, 'retained');
 });
 
 test('fixed MCP credential guidance ignores arbitrary exception text', () => {

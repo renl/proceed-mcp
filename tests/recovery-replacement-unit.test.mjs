@@ -201,6 +201,35 @@ test('REPLACE-PRIOR: a commit-boundary refusal leaves the prior record and publi
   assert.ok(current.bytes.equals(prior.bytes), 'the prior record survives before commit');
 });
 
+test('REPLACE-LATE: a non-synchronous commit admission cannot submit the replacement', async (t) => {
+  const paths = await freshState(t);
+  const prior = await retainedRecord(paths);
+  const replacement = boundReplacement(paths);
+  let seen = 0;
+
+  await assert.rejects(
+    replaceExactOwnershipRecord({
+      lockFile: paths.brokerLockFile,
+      expected: { ...expected, bytes: prior.bytes },
+      exclusion: heldExclusion(paths),
+      successor: successor(),
+      assertAdmitted: () => {
+        seen += 1;
+        // The staging decision may be awaited, but a commit decision that returns a
+        // promise is not a last synchronous step before the one submitted rename.
+        return seen === 2 ? Promise.resolve() : undefined;
+      },
+      replacement,
+    }),
+    { code: 'STORAGE_FAILURE' },
+  );
+
+  assert.equal(seen, 2, 'both admission gates were reached');
+  assert.equal(replacement.calls.length, 0, 'no submission follows an undecided commit gate');
+  const current = await readSecureOwnership(paths.brokerLockFile);
+  assert.ok(current.bytes.equals(prior.bytes), 'the prior record survives');
+});
+
 test('REPLACE-CHANGE: a record changed after admission is refused and never retargeted', async (t) => {
   const paths = await freshState(t);
   const prior = await retainedRecord(paths);
@@ -218,7 +247,9 @@ test('REPLACE-CHANGE: a record changed after admission is refused and never reta
       successor: successor(),
       assertAdmitted: async () => {
         seen += 1;
-        if (seen === 2) {
+        // The staging gate is asynchronous and precedes the commit: a record it
+        // changes is re-verified at the commit boundary and never retargeted.
+        if (seen === 1) {
           await writeFileAtomically(paths.brokerLockFile, changed.toString('utf8'));
         }
       },
@@ -227,7 +258,7 @@ test('REPLACE-CHANGE: a record changed after admission is refused and never reta
     { code: 'BROKER_INSTANCE_CONFLICT' },
   );
 
-  assert.equal(seen, 2, 'the commit-boundary admission gate was reached');
+  assert.equal(seen, 1, 'the staging admission gate was reached before the commit');
   assert.equal(replacement.calls.length, 0, 'a changed record admits no replacement');
   assert.deepEqual(
     await readFile(paths.brokerLockFile),
@@ -250,14 +281,14 @@ test('REPLACE-ABSENT: a record removed after admission is refused and never recr
       successor: successor(),
       assertAdmitted: async () => {
         seen += 1;
-        if (seen === 2) await unlink(paths.brokerLockFile);
+        if (seen === 1) await unlink(paths.brokerLockFile);
       },
       replacement,
     }),
     { code: 'BROKER_INSTANCE_CONFLICT' },
   );
 
-  assert.equal(seen, 2, 'the commit-boundary admission gate was reached');
+  assert.equal(seen, 1, 'the staging admission gate was reached before the commit');
   assert.equal(replacement.calls.length, 0, 'absence admits no replacement');
   assert.equal(
     (await readSecureOwnership(paths.brokerLockFile)).absent,

@@ -98,6 +98,9 @@ const fake = {
     const request = new EventEmitter();
     request.end = () => queueMicrotask(() => {
       advance(options.httpCost);
+      // A cancelled caller settles the exchange after it started: its late
+      // completion must not authorize adoption.
+      if (options.abortBeforeResponse === true) controller.abort();
       const response = new EventEmitter();
       if ((options.notReadyCount ?? 0) > 0) {
         options.notReadyCount -= 1;
@@ -279,3 +282,21 @@ for (const remaining of [150000, 500]) {
     assert.equal(requests.length, 0);
   });
 }
+
+test('a cancelled caller cannot adopt a readiness result that completes later', async () => {
+  options.readCosts = [10];
+  options.abortBeforeResponse = true;
+  await refuses('BROKER_UNAVAILABLE');
+  assert.equal(requests.length, 1, 'the late readiness result is never adopted');
+});
+
+test('a cancelled caller cannot authorize continuation for a later caller', async () => {
+  options.readCosts = [10];
+  options.abortBeforeResponse = true;
+  await refuses('BROKER_UNAVAILABLE');
+  // A different caller of the same adapter entry point keeps its own live attempt.
+  controller = new AbortController();
+  options.abortBeforeResponse = false;
+  options.readCosts = [10];
+  assert.equal(await call(), record, 'the later caller adopts only the authenticated record');
+});

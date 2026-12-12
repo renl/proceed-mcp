@@ -7,6 +7,7 @@
 // only adopted after the authenticated secure channel and a matching lifecycle
 // envelope; an open port, a record or a successful spawn never stands in for that.
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { connect } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { blockedPrerequisite, storageFailure } from '../errors.js';
@@ -31,6 +32,12 @@ export const STARTUP_DEADLINE_ENV = 'PROCEED_STARTUP_DEADLINE_AT';
 // once after the selected-file load reports the credential classification. It
 // carries no handle, path or value, and nothing else is ever accepted on it.
 export const STARTUP_CREDENTIAL_REPORT = 'TELEGRAM_CREDENTIAL_UNAVAILABLE';
+// Private recovery propagation only: the lowercase SHA-256 digest of the exact
+// retained participating record this attempt observed. The child re-reads the
+// record and refuses unless its bytes match, so a changed record is never
+// retargeted and no record bytes, channel key or path travel in the environment.
+export const STARTUP_RECOVERY_OBSERVATION_ENV = 'PROCEED_RECOVERY_OBSERVATION';
+export const RECOVERY_OBSERVATION_PATTERN = /^[a-f0-9]{64}$/;
 
 export function startupConflict(message) {
   return blockedPrerequisite(`${message} (BROKER_INSTANCE_CONFLICT)`, 'BROKER_INSTANCE_CONFLICT');
@@ -40,6 +47,16 @@ export function startupTimeout() {
   return blockedPrerequisite(
     'the broker did not become ready within the startup deadline; inspect safe status before a new attempt (BROKER_STARTUP_TIMEOUT)',
     'BROKER_STARTUP_TIMEOUT',
+  );
+}
+
+// Settlement after this attempt submitted a recovery candidate whose replacement
+// may already have committed. The caller gets no readiness and no rollback claim:
+// the record is left untouched for a later attempt to verify again.
+export function startupUncertain() {
+  return blockedPrerequisite(
+    'a recovery candidate was launched for the retained ownership record and its outcome could not be confirmed within this attempt; leave the ownership record and state untouched and inspect safe status before a new attempt (BROKER_RECOVERY_UNCERTAIN)',
+    'BROKER_RECOVERY_UNCERTAIN',
   );
 }
 
@@ -143,11 +160,17 @@ async function attemptReadiness(record, token, timeoutMs, signal) {
 // One child environment is constructed, never mutated. Every inherited token
 // spelling is removed first, compared case-insensitively so a Windows casing
 // variant cannot bypass file mode; only the selected environment token is added
-// back. The caller's environment object is left as it was.
+// back. Private attempt inputs are also removed so a stale inherited value cannot
+// turn an ordinary launch into a recovery attempt or reuse another attempt's
+// deadline; this attempt adds its own values afterwards. The caller's environment
+// object is left as it was.
 function launchEnvironment(environment, environmentToken = null) {
   const child = {};
   for (const [key, value] of Object.entries(environment)) {
-    if (key.toUpperCase() === TELEGRAM_TOKEN_ENV) continue;
+    const upper = key.toUpperCase();
+    if (upper === TELEGRAM_TOKEN_ENV) continue;
+    if (upper === STARTUP_DEADLINE_ENV) continue;
+    if (upper === STARTUP_RECOVERY_OBSERVATION_ENV) continue;
     child[key] = value;
   }
   if (typeof environmentToken === 'string' && environmentToken !== '') {
@@ -170,10 +193,17 @@ export function spawnDetachedBroker({
   environmentToken = null,
   cwd,
   deadlineAt = null,
+  recovery = null,
 }) {
   const childEnvironment = launchEnvironment(environment, environmentToken);
   if (typeof deadlineAt === 'number' && Number.isFinite(deadlineAt)) {
     childEnvironment[STARTUP_DEADLINE_ENV] = String(Math.round(deadlineAt));
+  }
+  // An attempt that observed one exact retained record passes only that record's
+  // digest, never its bytes, channel key, pid or path. The child must observe the
+  // same digest again before it may commit a successor.
+  if (recovery !== null && recovery !== undefined) {
+    childEnvironment[STARTUP_RECOVERY_OBSERVATION_ENV] = recovery.observation;
   }
   // stdout, stderr and stdin stay ignored: only one extra private IPC channel is
   // added so the child can report one fixed classification. The child reports
@@ -247,23 +277,37 @@ export async function awaitSecureAvailability({
 } = {}) {
   const deadline = performance.now() + budgetMs;
   const remaining = () => deadline - performance.now();
+  let launched = false;
+  // True only when this attempt submitted the retained-record recovery candidate.
+  // An ordinary absent-record launch creates rather than replaces, so it keeps the
+  // existing timeout classification.
+  let recoverySubmitted = false;
+  let receiver = null;
   // Cancellation and expiry are admission gates, not observations: neither may
-  // admit another read, probe, launch or adoption after any awaited boundary.
+  // admit another read, probe, launch or adoption after any awaited boundary. Once
+  // a recovery candidate was submitted, settlement reports uncertainty instead of
+  // claiming no effect.
   const ensureActive = () => {
-    if (signal?.aborted === true) {
+    const cancelled = signal?.aborted === true;
+    if (!cancelled && remaining() > 0) return;
+    if (recoverySubmitted) throw startupUncertain();
+    if (cancelled) {
       throw blockedPrerequisite('the startup attempt was cancelled', 'BROKER_UNAVAILABLE');
     }
-    if (remaining() <= 0) throw startupTimeout();
+    throw startupTimeout();
   };
-  let launched = false;
-  let receiver = null;
   // One candidate per attempt, whichever path admitted it. The absolute instant
   // travels to the child so process-entry and startup latency are charged to this
-  // attempt, never to a fresh child budget.
-  const startCandidate = (message) => {
+  // attempt, never to a fresh child budget. A recovery candidate also carries the
+  // exact retained-record observation bound to the child.
+  const startCandidate = (message, recovery = null) => {
+    // The launch is a side-effect submission: it is admitted only while this
+    // attempt is still active, with no await between this gate and the launch.
+    ensureActive();
     launched = true;
+    if (recovery !== null) recoverySubmitted = true;
     logger(message);
-    const child = launch({ deadlineAt: Date.now() + remaining() });
+    const child = launch({ deadlineAt: Date.now() + remaining(), recovery });
     if (child !== null && typeof child?.on === 'function') {
       receiver = bindStartupReport(child);
     }
@@ -338,10 +382,17 @@ export async function awaitSecureAvailability({
           record.schemaVersion === 3
         ) {
           // Validate the retained participation and bind the candidate to the exact
-          // observed bytes. A changed, mixed-release or downgraded record refuses
-          // with ownership untouched.
-          await readParticipatingOwnership(lockFile, { expected: { bytes: record.bytes } });
+          // observed bytes. A changed, absent, mixed-release or downgraded record
+          // refuses with ownership untouched.
+          const retained = await readParticipatingOwnership(lockFile, {
+            expected: { bytes: record.bytes },
+          });
           ensureActive();
+          if (retained.absent === true) {
+            throw startupConflict(
+              'the retained ownership record changed during recovery admission; ownership is left untouched',
+            );
+          }
           // A definite transport refusal is the only admission to launch; an
           // occupied or indeterminate port stays an uncertain state with no takeover.
           const probe = await probeOccupancy(port, {
@@ -349,7 +400,11 @@ export async function awaitSecureAvailability({
           });
           ensureActive();
           if (probe === 'refused' && !launched && typeof launch === 'function') {
-            startCandidate('starting one recovery candidate for the retained ownership record');
+            // The child receives only the digest of the exact observed record, so it
+            // must observe the same bytes again before it may commit a successor.
+            startCandidate('starting one recovery candidate for the retained ownership record', {
+              observation: createHash('sha256').update(retained.bytes).digest('hex'),
+            });
           }
           if (probe === 'refused' && launched && receiver?.report() === STARTUP_CREDENTIAL_REPORT) {
             throw credentialStartupFailure();
@@ -360,6 +415,10 @@ export async function awaitSecureAvailability({
       try {
         await delay(Math.min(PROBE_SPACING_MS, remaining()), { signal });
       } catch {
+        // A cancelled delay is settlement through the same admission gates, so an
+        // attempt that already submitted a recovery candidate reports uncertainty
+        // instead of claiming nothing happened.
+        ensureActive();
         throw blockedPrerequisite('the startup attempt was cancelled', 'BROKER_UNAVAILABLE');
       }
     }
