@@ -208,13 +208,18 @@ export async function context(root) {
   const resources = [],
     servers = [],
     secrets = [];
+  // A native host run supplies its own owned evidence directory; the isolated
+  // container keeps the fixed /evidence mount.
+  const evidence = process.env.PROCEED_TEST_EVIDENCE;
+  if (evidence !== undefined) await mkdir(evidence, { recursive: true, mode: 0o700 });
+  const evidenceDirectory = evidence ?? '/evidence';
   const manifest = join(directory, 'owned-processes.jsonl');
   await writeFile(manifest, '', { mode: 0o600 });
   const progress = async (phase) => {
     const value = JSON.stringify({ phase, at: Date.now() });
     await writeFile(join(directory, 'progress.json'), value);
-    await writeFile('/evidence/phase.json', value);
-    await appendFile('/evidence/phase-history.jsonl', `${value}\n`);
+    await writeFile(join(evidenceDirectory, 'phase.json'), value);
+    await appendFile(join(evidenceDirectory, 'phase-history.jsonl'), `${value}\n`);
   };
   const env = {
     PATH: process.env.PATH,
@@ -223,6 +228,20 @@ export async function context(root) {
     TEMP: directory,
     TMPDIR: directory,
   };
+  // The isolated Linux container derives these from its image. A native Windows
+  // run must carry the ordinary system locators explicitly; nothing else from the
+  // host environment is forwarded.
+  if (process.platform === 'win32') {
+    for (const key of [
+      'USERPROFILE',
+      'SystemRoot',
+      'SystemDrive',
+      'WINDIR',
+      'PATHEXT',
+      'NUMBER_OF_PROCESSORS',
+    ])
+      if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
   const executable = process.env.PROCEED_TEST_INSTALLED_BIN ?? resolve('bin/proceed-mcp.js');
   if (process.env.PROCEED_TEST_INSTALLED_BIN)
     assert.ok(executable.startsWith('/fixtures/') && executable.endsWith('/bin/proceed-mcp.js'));
@@ -289,6 +308,7 @@ export async function context(root) {
   };
   return {
     directory,
+    evidence: evidenceDirectory,
     resources,
     secrets,
     manifest,

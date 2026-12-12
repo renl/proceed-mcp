@@ -18,6 +18,7 @@ import {
 } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import net from 'node:net';
 import tls from 'node:tls';
 import http from 'node:http';
@@ -41,29 +42,45 @@ import {
 
 const token = 'SYNTHETIC_CHECKPOINT_NOT_A_TELEGRAM_TOKEN';
 const root = process.env.PROCEED_TEST_FIXTURES;
-assert.equal(
-  process.platform,
-  'linux',
-  'BLOCKED: checkpoint requires isolated Linux, not Windows spawn',
-);
-assert.equal(process.versions.node, '24.22.2', 'BLOCKED: exact Node 24.22.2 runtime required');
-assert.ok(
-  /^ID=ubuntu$/m.test(await readFile('/etc/os-release', 'utf8')) &&
-    /^VERSION_ID="24.04"$/m.test(await readFile('/etc/os-release', 'utf8')),
-  'BLOCKED: Ubuntu 24.04 required',
-);
-assert.equal(
-  root,
-  '/fixtures',
-  'BLOCKED: run-owned /fixtures mount required, no host-home fallback',
-);
-assert.equal(
-  process.env.PROCEED_TEST_ISOLATED_PID_NAMESPACE,
-  '1',
-  'BLOCKED: operations must attest owned disposable PID namespace',
-);
+// One native Windows interruption case runs only on a disposable Windows 11 x64
+// host under the exact pinned runtime. The isolated container path below keeps its
+// unchanged Linux, Ubuntu and PID-namespace gates.
+const windowsInterruption = process.argv.includes('--windows-interruption-only');
+if (windowsInterruption) {
+  assert.equal(process.platform, 'win32', 'BLOCKED: native Windows proof required');
+  assert.equal(process.arch, 'x64', 'BLOCKED: x64 runtime required');
+  assert.equal(process.versions.node, '24.22.2', 'BLOCKED: exact Node 24.22.2 runtime required');
+  assert.ok(
+    typeof root === 'string' && root.length > 0,
+    'BLOCKED: run-owned fixture root required',
+  );
+} else {
+  assert.equal(
+    process.platform,
+    'linux',
+    'BLOCKED: checkpoint requires isolated Linux, not Windows spawn',
+  );
+  assert.equal(process.versions.node, '24.22.2', 'BLOCKED: exact Node 24.22.2 runtime required');
+  assert.ok(
+    /^ID=ubuntu$/m.test(await readFile('/etc/os-release', 'utf8')) &&
+      /^VERSION_ID="24.04"$/m.test(await readFile('/etc/os-release', 'utf8')),
+    'BLOCKED: Ubuntu 24.04 required',
+  );
+  assert.equal(
+    root,
+    '/fixtures',
+    'BLOCKED: run-owned /fixtures mount required, no host-home fallback',
+  );
+  assert.equal(
+    process.env.PROCEED_TEST_ISOLATED_PID_NAMESPACE,
+    '1',
+    'BLOCKED: operations must attest owned disposable PID namespace',
+  );
+}
 const c = await context(root);
-const namespaceBaseline = new Set((await readdir('/proc')).filter((name) => /^\d+$/.test(name)));
+const namespaceBaseline = windowsInterruption
+  ? null
+  : new Set((await readdir('/proc')).filter((name) => /^\d+$/.test(name)));
 c.secrets.push(token);
 const results = [];
 let provisioningExitCodes = [];
@@ -72,7 +89,40 @@ let current = 'setup',
   cleanup = false,
   state;
 let stopped = false;
+let windowsProofDetail = null;
 const outerTimer = setTimeout(() => {
+  if (windowsInterruption) {
+    // No enclosing container removes a namespace here. Kill only processes this
+    // run observed itself launching, then leave the bounded failure evidence.
+    void (async () => {
+      try {
+        const events = (await readFile(c.manifest, 'utf8'))
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map(JSON.parse);
+        for (const pid of new Set(events.filter((e) => e.event === 'start').map((e) => e.pid))) {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            /* already absent */
+          }
+        }
+      } catch {
+        /* no manifest or unreadable run state */
+      }
+      writeFileSync(
+        join(c.evidence, 'phase.json'),
+        JSON.stringify({ phase: current, timeout: true, cleanup: 'UNVERIFIED' }),
+      );
+      writeFileSync(
+        join(c.directory, 'progress.json'),
+        JSON.stringify({ phase: current, assertions: false, cleanup: 'UNVERIFIED', timeout: true }),
+      );
+      process.exit(1);
+    })();
+    return;
+  }
   writeFileSync(
     '/evidence/phase.json',
     JSON.stringify({ phase: current, timeout: true, cleanup: 'UNVERIFIED' }),
@@ -187,6 +237,417 @@ async function scan(path, forbidden) {
         );
     }
   }
+}
+
+async function manifestEvents() {
+  return (await readFile(c.manifest, 'utf8'))
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
+// The participating record is schema 3. Ordinary Windows admission does not use
+// POSIX mode, owner or link-count checks, so this reader validates the published
+// shape and the non-secret identity fields only.
+async function participatingLock(path) {
+  const file = join(path, 'broker.lock');
+  const bytes = await readFile(file);
+  assert.ok(bytes.length <= 4096);
+  const lock = JSON.parse(bytes);
+  assert.equal(lock.schema_version, 3, 'participating record');
+  assert.deepEqual(Object.keys(lock).sort(), [
+    'channel',
+    'instance',
+    'participation',
+    'pid',
+    'port',
+    'schema_version',
+    'started_at',
+  ]);
+  assert.deepEqual(Object.keys(lock.channel).sort(), ['protocol', 'psk']);
+  assert.equal(lock.channel.protocol, 'tls-psk-v1');
+  assert.ok(/^[a-f0-9]{64}$/.test(lock.channel.psk));
+  assert.ok(/^[a-f0-9]{32}$/.test(lock.instance));
+  assert.deepEqual(Object.keys(lock.participation).sort(), [
+    'generation',
+    'lifetime_protocol',
+    'lock_identity',
+    'release',
+    'state_identity',
+  ]);
+  assert.equal(lock.participation.lifetime_protocol, 'ntfs-no-share-handle-v1');
+  for (const label of ['state_identity', 'lock_identity'])
+    assert.deepEqual(Object.keys(lock.participation[label]).sort(), ['fileId', 'volumeSerial']);
+  return { ...lock, bytes, path: file };
+}
+
+async function authenticatedReady(path) {
+  const lock = await participatingLock(path);
+  const control = (await readFile(join(path, 'credentials/control.token'), 'utf8')).trim();
+  const response = await exchange(lock, control);
+  assert.equal(response.status, 200, 'authenticated readiness');
+  assert.deepEqual(Object.keys(response.body).sort(), [
+    'instance',
+    'lifecycle_version',
+    'local_ready',
+    'paired',
+    'pid',
+    'port',
+    'schema_version',
+    'service',
+    'telegram',
+  ]);
+  assert.equal(response.body.instance, lock.instance);
+  assert.equal(response.body.pid, lock.pid);
+  assert.equal(response.body.port, lock.port);
+  assert.equal(response.body.service, 'proceed-mcp');
+  assert.equal(response.body.local_ready, true);
+  return { lock, control, body: response.body };
+}
+
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === 'ESRCH') return false;
+    throw error;
+  }
+}
+
+// The single authorized isolated interruption proof. One adapter is connected
+// before the loss and stays connected across it, so the next ordinary
+// broker-dependent call on that same adapter is the call that must recover. The
+// disposable broker is identified from this test's own launch witness and the
+// authenticated participating record before exactly that process is terminated.
+async function windowsInterruptionProof() {
+  const credentialDirectory = process.env.PROCEED_TEST_CREDENTIAL_DIR;
+  assert.ok(
+    typeof credentialDirectory === 'string' && credentialDirectory.length > 0,
+    'owned credential directory required',
+  );
+  const detail = (windowsProofDetail = {
+    schema: 'windows-interruption-proof-v1',
+    phase: 'setup',
+  });
+  const setup = await setupState('interrupted-state');
+  const statePath = setup.path;
+  const port = setup.config.broker.port;
+  state = statePath;
+  stopped = false;
+
+  const credential = join(credentialDirectory, 'telegram.token');
+  const { telegramFixture } = await import('./support/portable-waiting.mjs');
+  const telegram = await telegramFixture();
+  c.telegram = telegram;
+  await writeFile(join(c.directory, 'telegram-port'), new URL(telegram.address).port);
+
+  const provisioned = await c.cli(
+    ['telegram', 'provision', '--token-stdin', '--telegram-token-file', credential],
+    { state: statePath, input: `${token}\n` },
+  );
+  assert.equal(provisioned.code, 0, 'synthetic credential provision');
+  detail.phase = 'connected-adapter';
+
+  // The recovery child is started by native CreateProcessW, which bypasses the
+  // JavaScript spawn hook. NODE_OPTIONS therefore instruments only the selected
+  // child processes and keeps the synthetic transport and loopback-only rule in
+  // force for any launched successor.
+  const preload = pathToFileURL(resolve('tests/fixtures/automatic-startup-preload.mjs'));
+  preload.searchParams.set('root', c.directory);
+  const childNodeOptions = `--import ${preload.href}`;
+
+  const adapter = c.start(['mcp', '--owner', 'alice', '--telegram-token-file', credential], {
+    state: statePath,
+    moreEnv: { NODE_OPTIONS: childNodeOptions },
+  });
+  const peer = rpcPeer(adapter.child);
+  await peer.handshake();
+  const call = (name, args, ms = 30000) =>
+    peer.call('tools/call', { name, arguments: args }, { ms }).outcome;
+
+  const first = await until(
+    async () => {
+      try {
+        return await authenticatedReady(statePath);
+      } catch {
+        return false;
+      }
+    },
+    150000,
+    'first authenticated participating broker',
+  );
+  const firstLock = first.lock;
+  const adapterPid = adapter.child.pid;
+  assert.ok(Number.isInteger(adapterPid), 'connected adapter identity');
+  assert.equal(first.body.paired, false, 'fresh state is not paired yet');
+  detail.firstSchema = firstLock.schema_version;
+
+  detail.phase = 'pair';
+  const paired = await c.cli(['pair', '--telegram-token-file', credential], { state: statePath });
+  assert.equal(paired.code, 0, 'pair reuses the automatic broker');
+  const pairingCode = /Pairing code: (\S+)/.exec(paired.output)?.[1];
+  assert.match(pairingCode, /^[a-f0-9]{32}$/);
+  telegram.text(`/pair ${pairingCode}`);
+  await until(
+    () => telegram.messages.some((message) => !message.reply_markup),
+    15000,
+    'paired human confirmation',
+  );
+
+  detail.phase = 'committed-decision';
+  const preparedTerminal = success(
+    await call('prepare_approval', { session_label: 'Windows abrupt loss terminal' }),
+  );
+  const terminalAuthority = authority(preparedTerminal);
+  const waiting = call(
+    'request_approval',
+    {
+      ...question(preparedTerminal),
+      client_request_id: 'windows_abrupt_loss_terminal',
+      action: 'Windows abrupt loss terminal',
+      expires_in_seconds: 900,
+    },
+    60000,
+  );
+  waiting.catch(() => {});
+  const terminalPresentation = await until(
+    () =>
+      telegram.messages.find(
+        (message) =>
+          message.text.includes(preparedTerminal.request_id) && message.reply_markup?.inline_keyboard,
+      ),
+    15000,
+    'terminal presentation',
+  );
+  telegram.choose(terminalPresentation, 'a');
+  const terminalBefore = success(await waiting);
+  assert.equal(terminalBefore.resolution, 'approved');
+  assert.equal(terminalBefore.request_id, preparedTerminal.request_id);
+  assert.match(terminalBefore.decision_id, /^dec_[a-f0-9]{32}$/);
+  const precommitted = success(await call('get_approval', terminalAuthority));
+  assert.equal(precommitted.decision_id, terminalBefore.decision_id, 'decision is durable before loss');
+  assert.equal(precommitted.resolution, terminalBefore.resolution);
+
+  detail.phase = 'pending-request';
+  const preparedPending = success(
+    await call('prepare_approval', { session_label: 'Windows abrupt loss pending' }),
+  );
+  const pendingAuthority = authority(preparedPending);
+  const pendingWait = call(
+    'request_approval',
+    {
+      ...question(preparedPending),
+      client_request_id: 'windows_abrupt_loss_pending',
+      action: 'Windows abrupt loss pending',
+      expires_in_seconds: 900,
+    },
+    60000,
+  );
+  pendingWait.catch(() => {});
+  await until(
+    () =>
+      telegram.messages.find(
+        (message) =>
+          message.text.includes(preparedPending.request_id) && message.reply_markup?.inline_keyboard,
+      ),
+    15000,
+    'pending presentation',
+  );
+  const pendingBefore = success(await call('get_approval', pendingAuthority));
+  assert.equal(pendingBefore.resolution, 'pending');
+  assert.ok(
+    Date.parse(pendingBefore.expires_at) > Date.now() + 600000,
+    'pending request is not yet due',
+  );
+
+  detail.phase = 'before-state';
+  const preserved = [
+    'enrollment.json',
+    'lifetime.lock',
+    'config.json',
+    'credentials/control.token',
+    'credentials/owner.alice.token',
+    'journal.log',
+  ];
+  const before = {};
+  for (const name of preserved) before[name] = await readFile(join(statePath, name));
+  const credentialBefore = await readFile(credential);
+  const sendMessageBefore = telegram.calls.filter((entry) => entry.method === 'sendMessage').length;
+  const occurrences = (text) => (text.match(new RegExp(terminalBefore.decision_id, 'g')) ?? []).length;
+  const decisionBefore = occurrences(before['journal.log'].toString('utf8'));
+  assert.ok(decisionBefore > 0, 'committed decision is durable before loss');
+
+  detail.phase = 'exact-identity';
+  const events = await manifestEvents();
+  const firstStart = events.find((event) => event.event === 'start' && event.pid === firstLock.pid);
+  assert.ok(firstStart, 'broker start observed');
+  assert.equal(firstStart.parent, adapterPid, 'broker was launched by this connected adapter');
+  assert.ok(
+    events.some(
+      (event) => event.event === 'launch' && event.pid === adapterPid && event.child === firstLock.pid,
+    ),
+    'the launch witness names the exact broker child',
+  );
+  assert.ok(processAlive(firstLock.pid), 'the exact broker is alive before loss');
+  assert.ok((await readFile(join(statePath, 'broker.lock'))).equals(firstLock.bytes));
+
+  detail.phase = 'abrupt-loss';
+  let sampling = true;
+  let samples = 0;
+  let absentSamples = 0;
+  let samplerError = null;
+  const sampler = (async () => {
+    try {
+      while (sampling) {
+        samples += 1;
+        try {
+          await stat(join(statePath, 'broker.lock'));
+        } catch (error) {
+          if (error.code === 'ENOENT') absentSamples += 1;
+          else throw error;
+        }
+        await new Promise((done) => setTimeout(done, 5));
+      }
+    } catch (error) {
+      samplerError = error.code ?? 'SAMPLER_FAILED';
+    }
+  })();
+  const killedAt = Date.now();
+  process.kill(firstLock.pid, 'SIGKILL');
+  await until(() => !processAlive(firstLock.pid), 30000, 'exact broker process terminated');
+  assert.equal(await absent(join(statePath, 'broker.lock')), false, 'participating record retained');
+  assert.ok(
+    (await readFile(join(statePath, 'broker.lock'))).equals(firstLock.bytes),
+    'record bytes unchanged at loss',
+  );
+  const afterLoss = await manifestEvents();
+  assert.ok(
+    !afterLoss.some((event) => event.event === 'exit' && event.pid === firstLock.pid),
+    'abrupt exit ran no clean handler',
+  );
+  const manifestMark = afterLoss.length;
+
+  detail.phase = 'next-connected-adapter-call';
+  const outcome = await call('get_approval', terminalAuthority, 170000);
+  sampling = false;
+  await sampler;
+  detail.samples = samples;
+  detail.absentSamples = absentSamples;
+  detail.samplerError = samplerError;
+  detail.postKind = outcome.kind;
+  detail.postError =
+    outcome.kind !== 'response'
+      ? outcome.kind
+      : outcome.frame?.result?.isError === true
+        ? (outcome.frame.result.structuredContent?.error?.code ?? 'TOOL_ERROR')
+        : null;
+  detail.phase = 'post-loss-observe';
+  await new Promise((done) => setTimeout(done, 5000));
+  const afterCall = await manifestEvents();
+  detail.recoveryStarts = afterCall.filter(
+    (event) => event.event === 'start' && event.at >= killedAt && event.pid !== adapterPid,
+  ).length;
+  detail.liveOwnedProcesses = new Set(
+    afterCall
+      .filter((event) => event.event === 'start')
+      .map((event) => event.pid)
+      .filter((pid) => processAlive(pid)),
+  ).size;
+  if (detail.recoveryStarts === 0) stopped = true; // no broker exists; the retained record is evidence
+  assert.equal(detail.recoveryStarts, 1, 'exactly one successor broker started');
+  const recovered = success(outcome);
+  assert.equal(recovered.resolution, terminalBefore.resolution, 'same terminal resolution');
+  assert.equal(recovered.decision_id, terminalBefore.decision_id, 'same committed decision');
+  assert.equal(recovered.response_text, terminalBefore.response_text);
+  const pendingAfter = success(await call('get_approval', pendingAuthority));
+  assert.equal(pendingAfter.resolution, 'pending', 'pending request remains pending');
+
+  detail.phase = 'after-state';
+  const postReady = await authenticatedReady(statePath);
+  const postLock = postReady.lock;
+  assert.equal(postReady.body.paired, true, 'pairing retained');
+  assert.equal(
+    postLock.participation.generation,
+    firstLock.participation.generation,
+    'generation retained',
+  );
+  assert.equal(postLock.participation.release, firstLock.participation.release, 'release retained');
+  assert.deepEqual(
+    postLock.participation.state_identity,
+    firstLock.participation.state_identity,
+    'state identity retained',
+  );
+  assert.deepEqual(
+    postLock.participation.lock_identity,
+    firstLock.participation.lock_identity,
+    'lock identity retained',
+  );
+  assert.notEqual(postLock.instance, firstLock.instance, 'successor published a new instance');
+  assert.equal(postLock.port, port, 'same configured port');
+  assert.ok(processAlive(postLock.pid), 'successor is alive');
+  assert.equal(processAlive(firstLock.pid), false, 'prior broker is gone');
+  for (const name of preserved.slice(0, 5))
+    assert.ok(
+      (await readFile(join(statePath, name))).equals(before[name]),
+      `${name} is unchanged`,
+    );
+  assert.ok((await readFile(credential)).equals(credentialBefore), 'credential file unchanged');
+  const journalAfter = await readFile(join(statePath, 'journal.log'), 'utf8');
+  assert.ok(
+    journalAfter.startsWith(before['journal.log'].toString('utf8')),
+    'committed history is preserved as a prefix',
+  );
+  assert.equal(occurrences(journalAfter), decisionBefore, 'no duplicate decision or receipt');
+  assert.equal(
+    telegram.calls.filter((entry) => entry.method === 'sendMessage').length,
+    sendMessageBefore,
+    'the recovering read sent no Telegram question',
+  );
+  const tail = afterCall.slice(manifestMark);
+  assert.ok(
+    tail.some((event) => event.event === 'journal-open' && event.pid === postLock.pid),
+    'successor opened the journal',
+  );
+  assert.ok(
+    tail
+      .filter((event) => event.event === 'journal-open')
+      .every((event) => [firstLock.pid, postLock.pid].includes(event.pid)),
+    'only the prior owner and the successor opened the journal',
+  );
+  const pollers = new Set(
+    tail
+      .filter((event) => event.event === 'telegram' && event.method === 'getUpdates')
+      .map((event) => event.pid),
+  );
+  assert.deepEqual([...pollers], [postLock.pid], 'exactly one successor update poller');
+  assert.ok(
+    tail.some((event) => event.event === 'credential-access' && event.pid === postLock.pid),
+    'successor loaded the selected credential source',
+  );
+  assert.ok(
+    tail.some((event) => event.event === 'ready-publication' && event.pid === postLock.pid),
+    'successor published readiness',
+  );
+  const writerPids = new Set(
+    [...events, ...afterCall]
+      .filter((event) => event.event === 'journal-open')
+      .map((event) => event.pid),
+  );
+  detail.journalWriterPids = writerPids.size;
+  detail.concurrentJournalWriters = [...writerPids].filter((pid) => processAlive(pid)).length;
+  detail.pollers = pollers.size;
+
+  detail.phase = 'cleanup';
+  assert.equal((await c.cli(['stop'], { state: statePath })).code, 0, 'clean stop of the successor');
+  await closed(statePath, port);
+  stopped = true;
+  adapter.child.stdin.end();
+  await c.finish(adapter, 30000);
+  peer.close();
+  await pendingWait.catch(() => {});
+  detail.phase = 'complete';
 }
 
 // Test-only peer for real client capture/relay attacks. It is not an app server
@@ -400,7 +861,10 @@ async function credentialFailureCases() {
 }
 
 try {
-  await check('AUTO-TLS-PLATFORM', async () => {
+  // These two container checks exercise library and observer qualification only.
+  // A native Windows run selects the single abrupt-loss case below instead.
+  if (!windowsInterruption) {
+    await check('AUTO-TLS-PLATFORM', async () => {
     // Library qualification only. This does not exercise or pass application admission.
     const psk = randomBytes(32);
     let serverCalls = 0,
@@ -493,7 +957,16 @@ try {
     assert.equal((await c.finish(foreground, 30000)).code, 0);
     await closed(setup.path, setup.config.broker.port);
   });
-  if (process.argv.includes('--deadline-only')) {
+  }
+  if (process.argv.includes('--windows-interruption-only')) {
+    // The single authorized isolated abrupt-loss proof. The connected adapter
+    // issues the next ordinary broker-dependent call after the exact broker child
+    // is terminated without a clean stop.
+    await check('AUTO-WINDOWS-ABRUPT-LOSS-CONNECTED-ADAPTER', windowsInterruptionProof, {
+      independent: true,
+    });
+    assertions = results.every((result) => result.status === 'PASS');
+  } else if (process.argv.includes('--deadline-only')) {
     await check(
       process.argv.includes('--deadline-stage=prerequisite')
         ? 'AUTO-CALLER-PREREQUISITE-ABSOLUTE-DEADLINE'
@@ -1564,12 +2037,13 @@ try {
       30000,
       'all observed owned processes absent',
     );
-    assert.ok(
-      (await readdir('/proc'))
-        .filter((name) => /^\d+$/.test(name))
-        .every((name) => namespaceBaseline.has(name)),
-      'no unreported helper or detached descendant remains in owned PID namespace',
-    );
+    if (namespaceBaseline !== null)
+      assert.ok(
+        (await readdir('/proc'))
+          .filter((name) => /^\d+$/.test(name))
+          .every((name) => namespaceBaseline.has(name)),
+        'no unreported helper or detached descendant remains in owned PID namespace',
+      );
     c.cleanOutput();
   } catch {
     clean = false;
@@ -1581,9 +2055,24 @@ try {
     assertions: assertions ? 'PASS' : 'FAIL',
     cleanup: cleanup ? 'PASS' : 'UNVERIFIED',
     results,
+    ...(windowsInterruption ? { detail: windowsProofDetail } : {}),
   };
   await writeFile(join(c.directory, 'result.json'), JSON.stringify(summary));
   console.log(JSON.stringify(summary));
-  if (cleanup && assertions) await rm(c.directory, { recursive: true });
+  if (cleanup && assertions) {
+    try {
+      await rm(
+        c.directory,
+        process.platform === 'win32'
+          ? { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }
+          : { recursive: true },
+      );
+    } catch {
+      cleanup = false;
+      const failed = { ...summary, cleanup: 'UNVERIFIED' };
+      await writeFile(join(c.directory, 'result.json'), JSON.stringify(failed));
+      console.log(JSON.stringify(failed));
+    }
+  }
   process.exitCode = assertions && cleanup ? 0 : 1;
 }

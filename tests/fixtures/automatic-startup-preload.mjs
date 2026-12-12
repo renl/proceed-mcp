@@ -12,7 +12,18 @@ import { fileURLToPath } from 'node:url';
 
 const self = new URL(import.meta.url);
 const root = self.searchParams.get('root');
-if (!root || !resolve(root).includes('/fixtures/')) throw Error('isolated fixture root required');
+// Owned roots only: the Linux /fixtures mount, or a native Windows run directory
+// under an ignored .scratch parent. Separators are normalized first so the one
+// guarded precondition holds on both hosts.
+const ownedRoot = typeof root === 'string' ? resolve(root).replaceAll('\\', '/') : '';
+if (
+  !root ||
+  !(ownedRoot.includes('/fixtures/') || /\/\.scratch\/[^/]+\/run-[^/]+$/.test(ownedRoot))
+)
+  throw Error('isolated fixture root required');
+// Product paths are native; journal and record suffixes must match on \ as well
+// as / without changing the recorded values.
+const pathSuffix = (value, suffix) => String(value).replaceAll('\\', '/').endsWith(suffix);
 const installed = self.searchParams.get('installed');
 if (installed) {
   if (resolve(process.argv[1]) !== installed)
@@ -173,12 +184,12 @@ if (fault) {
 // never kills a flushing process or substitutes a successful drain.
 const journalOpen = fsp.open.bind(fsp);
 fsp.open = async (path, ...args) => {
-  if (process.argv[2] === 'serve' && stage === 'ownership' && String(path).endsWith('/broker.lock'))
+  if (process.argv[2] === 'serve' && stage === 'ownership' && pathSuffix(path, '/broker.lock'))
     await delayed('ownership');
-  if (process.argv[2] === 'serve' && stage === 'recovery' && String(path).endsWith('/journal.log'))
+  if (process.argv[2] === 'serve' && stage === 'recovery' && pathSuffix(path, '/journal.log'))
     await delayed('recovery');
   const handle = await journalOpen(path, ...args);
-  if (String(path).endsWith('/journal.log')) {
+  if (pathSuffix(path, '/journal.log')) {
     const close = handle.close.bind(handle);
     handle.close = async () => {
       const gate = join(root, 'hold-journal-close');
@@ -207,7 +218,7 @@ for (const [owner, names] of [
           pid: process.pid,
           adapter: process.argv[2] === 'mcp',
         });
-      if (selected.endsWith('/journal.log') && name.startsWith('open'))
+      if (pathSuffix(selected, '/journal.log') && name.startsWith('open'))
         record({ event: 'journal-open', pid: process.pid });
       return original(path, ...args);
     };
@@ -216,18 +227,24 @@ for (const [owner, names] of [
 const originalSpawn = cp.spawn;
 cp.spawn = (file, args, options) => {
   const forbidden = ['PROCEED_TELEGRAM_BOT_TOKEN'];
+  const requestedArgs = Array.isArray(args) ? args : [];
+  // Observe real production launch/lifetime. Do not change detached/stdio/env.
+  const spawnArgs =
+    file === process.execPath && Array.isArray(args) ? ['--import', self.href, ...args] : args;
+  const child = originalSpawn(file, spawnArgs, options);
+  // The exact child identity is retained here, before the caller can lose it, so
+  // a proof can revalidate the same object instead of guessing by pid or port.
   record({
     event: 'launch',
     pid: process.pid,
+    child: Number.isInteger(child?.pid) ? child.pid : null,
     privateEnvironment: forbidden.some((key) => Boolean(options?.env?.[key])),
-    privateArguments: (Array.isArray(args) ? args : []).some((value) =>
+    privateArguments: requestedArgs.some((value) =>
       /SYNTHETIC_CHECKPOINT|SYNTHETIC_INHERITED|Bearer /.test(String(value)),
     ),
     shell: Boolean(options?.shell),
   });
-  // Observe real production launch/lifetime. Do not change detached/stdio/env.
-  if (file === process.execPath && Array.isArray(args)) args = ['--import', self.href, ...args];
-  return originalSpawn(file, args, options);
+  return child;
 };
 const originalRequest = http.request.bind(http);
 const originalHttpsRequest = https.request.bind(https);
