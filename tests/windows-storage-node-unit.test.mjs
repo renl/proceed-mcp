@@ -374,6 +374,68 @@ function secretFree(error) {
 }
 const mutations = [{ type: 'pairing_set', chat_id: '123', user_id: '456' }];
 const committedAt = '2026-11-15T00:00:00.000Z';
+const LIFETIME_DIRECTORY = Object.freeze({
+  volumeSerial: '0123456789abcdef',
+  fileId: '1'.repeat(32),
+});
+const LIFETIME_LOCK = Object.freeze({
+  volumeSerial: '0123456789abcdef',
+  fileId: '2'.repeat(32),
+});
+
+// Synthetic native boundary: it consults the in-memory stable lock like the
+// Windows addon would, so runtime ordering and refusal are exercised without a
+// native build, load, Windows API or real state.
+function syntheticLifetimeAdapter() {
+  return {
+    async open(request) {
+      effects.push(['lifetime-open', request.lockFile]);
+      if (!memory.has(request.lockFile)) {
+        throw Object.assign(new Error('synthetic missing stable lock'), {
+          code: 'LIFETIME_LOCK_MISSING',
+        });
+      }
+      const generation = entry(request.lockFile).bytes.toString('utf8').trim();
+      if (request.expected?.generation !== undefined && generation !== request.expected.generation) {
+        throw Object.assign(new Error('synthetic generation mismatch'), {
+          code: 'LIFETIME_LOCK_GENERATION_MISMATCH',
+        });
+      }
+      return {
+        handle: 'synthetic-lifetime-handle',
+        identity: { directory: LIFETIME_DIRECTORY, lock: LIFETIME_LOCK },
+        generation,
+      };
+    },
+    close() {
+      runtimeEvents.push('lifetime-close');
+      return true;
+    },
+  };
+}
+
+function enrollmentRecord(paths, extra = {}) {
+  return `${JSON.stringify(
+    {
+      schema_version: 1,
+      state_dir: paths.stateDir,
+      creation_id: 'a'.repeat(32),
+      ...extra,
+    },
+    null,
+    2,
+  )}\n`;
+}
+
+function enrolledRecord(paths) {
+  return enrollmentRecord(paths, {
+    lifetime: {
+      generation: 'a1'.repeat(16),
+      directory_identity: LIFETIME_DIRECTORY,
+      lock_identity: LIFETIME_LOCK,
+    },
+  });
+}
 
 test('WIN-ORDINARY: init then owner creation and unchanged state reuse need no protection query', async () => {
   await unit(async (paths) => {
@@ -508,6 +570,174 @@ test('WIN-RUNTIME: shared initial/final admission and recovery ordering are not 
         }
       }),
     );
+});
+
+test('WIN-ENROLL-FIRST: the first broker start of fresh state enrolls before journal or poll work', async () => {
+  await unit(async (paths) => {
+    existing(paths);
+    put(paths.enrollmentFile, enrollmentRecord(paths));
+    runtimeEvents = [];
+    const runtime = await startPortableRuntime({
+      paths,
+      config: { broker: { port: 43189 }, owners: [] },
+      secure: true,
+      telegram: { getUpdates: async () => [] },
+      loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+    });
+    try {
+      // The dedicated stable lock is created and verified before ownership,
+      // journal recovery and listener readiness.
+      assert.ok(memory.has(paths.lifetimeLockFile), 'the stable lock is created');
+      const persisted = JSON.parse(entry(paths.enrollmentFile).bytes.toString('utf8'));
+      assert.equal(persisted.creation_id, 'a'.repeat(32), 'provenance identity is preserved');
+      assert.deepEqual(persisted.lifetime, {
+        generation: entry(paths.lifetimeLockFile).bytes.toString('utf8').trim(),
+        directory_identity: LIFETIME_DIRECTORY,
+        lock_identity: LIFETIME_LOCK,
+      });
+      const lifetimeIndex = effects.findIndex(([name]) => name === 'lifetime-open');
+      const journalIndex = effects.findIndex(
+        ([name, target]) =>
+          target === paths.journalFile && ['open', 'readFile', 'handle.readFile'].includes(name),
+      );
+      assert.ok(lifetimeIndex >= 0, 'the stable lock is opened');
+      assert.ok(journalIndex === -1 || lifetimeIndex < journalIndex, 'enrollment precedes journal access');
+      assert.ok(runtimeEvents.indexOf('recover') < runtimeEvents.indexOf('ready'));
+      assert.ok(runtimeEvents.includes('telegram-start'), 'the poller starts after readiness');
+    } finally {
+      await runtime.stop();
+    }
+    assert.ok(
+      runtimeEvents.indexOf('server-close') < runtimeEvents.indexOf('lifetime-close'),
+      'the lifetime lock closes last',
+    );
+    assert.ok(memory.has(paths.lifetimeLockFile), 'the stable lock is never unlinked');
+    noWindowsPolicy();
+  });
+});
+
+test('WIN-ENROLL-RESTART: a cleanly stopped enrolled state verifies without enrolling again', async () => {
+  await unit(async (paths) => {
+    existing(paths);
+    const record = enrolledRecord(paths);
+    put(paths.enrollmentFile, record);
+    put(paths.lifetimeLockFile, `${'a1'.repeat(16)}\n`);
+    runtimeEvents = [];
+    const runtime = await startPortableRuntime({
+      paths,
+      config: { broker: { port: 43189 }, owners: [] },
+      secure: true,
+      telegram: null,
+      loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+    });
+    try {
+      assert.equal(entry(paths.enrollmentFile).bytes.toString('utf8'), record, 'the record is unchanged');
+      assert.equal(entry(paths.lifetimeLockFile).bytes.toString('utf8'), `${'a1'.repeat(16)}\n`);
+      assert.ok(runtimeEvents.includes('recover'), 'ordinary enrolled startup proceeds');
+    } finally {
+      await runtime.stop();
+    }
+    noWindowsPolicy();
+  });
+});
+
+test('WIN-ENROLL-LEGACY: state without provenance keeps ordinary startup and never enrolls', async () => {
+  await unit(async (paths) => {
+    existing(paths);
+    runtimeEvents = [];
+    const runtime = await startPortableRuntime({
+      paths,
+      config: { broker: { port: 43189 }, owners: [] },
+      secure: true,
+      telegram: null,
+      loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+    });
+    try {
+      assert.equal(memory.has(paths.lifetimeLockFile), false, 'no stable lock is created');
+      assert.equal(memory.has(paths.enrollmentFile), false, 'no enrollment is written');
+      assert.ok(runtimeEvents.includes('recover'), 'ordinary startup still runs');
+    } finally {
+      await runtime.stop();
+    }
+    noWindowsPolicy();
+  });
+});
+
+test('WIN-ENROLL-REFUSE: non-fresh classes refuse before journal or poller work', async (t) => {
+  const cases = [
+    ['record-absent', (paths) => put(paths.enrollmentFile, enrolledRecord(paths))],
+    [
+      'interrupted',
+      (paths) => {
+        put(paths.enrollmentFile, enrollmentRecord(paths));
+        put(paths.lifetimeLockFile, 'existing-generation\n');
+      },
+    ],
+    [
+      'inconsistent',
+      (paths) =>
+        put(
+          paths.enrollmentFile,
+          enrollmentRecord(paths, { state_dir: 'C:\\Synthetic\\other-state' }),
+        ),
+    ],
+    ['downgraded', (paths) => put(paths.enrollmentFile, enrollmentRecord(paths, { schema_version: 2 }))],
+    [
+      'incomplete',
+      (paths) =>
+        put(paths.enrollmentFile, enrollmentRecord(paths, { creation_id: 'not-a-creation-id' })),
+    ],
+    ['malformed', (paths) => put(paths.enrollmentFile, '{not json')],
+  ];
+  for (const [name, seed] of cases) {
+    await t.test(name, () =>
+      unit(async (paths) => {
+        existing(paths);
+        runtimeEvents = [];
+        seed(paths);
+        const enrollmentBefore = memory.get(paths.enrollmentFile)?.bytes.toString('utf8');
+        const lockBefore = memory.get(paths.lifetimeLockFile)?.bytes.toString('utf8');
+        await assert.rejects(
+          startPortableRuntime({
+            paths,
+            config: { broker: { port: 43189 }, owners: [] },
+            secure: true,
+            telegram: { getUpdates: async () => [] },
+            loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+          }),
+          secretFree,
+        );
+        assert.equal(runtimeEvents.includes('recover'), false, 'no journal recovery runs');
+        assert.equal(runtimeEvents.includes('ready'), false, 'readiness is never published');
+        assert.equal(runtimeEvents.includes('telegram-start'), false, 'no poller starts');
+        assert.equal(
+          effects.some(
+            ([effectName, target]) =>
+              target === paths.journalFile &&
+              ['open', 'readFile', 'handle.readFile'].includes(effectName),
+          ),
+          false,
+          'no journal content is accessed',
+        );
+        assert.equal(memory.has(paths.brokerLockFile), false, 'no ownership record is published');
+        if (enrollmentBefore !== undefined) {
+          assert.equal(
+            entry(paths.enrollmentFile).bytes.toString('utf8'),
+            enrollmentBefore,
+            'the enrollment record is unchanged',
+          );
+        }
+        if (lockBefore !== undefined) {
+          assert.equal(
+            entry(paths.lifetimeLockFile).bytes.toString('utf8'),
+            lockBefore,
+            'the stable lock object is unchanged',
+          );
+        }
+        noWindowsPolicy();
+      }),
+    );
+  }
 });
 
 test('WIN-OWNERSHIP: acquire, secure read and exact-instance release without protection admission', async () => {

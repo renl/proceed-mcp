@@ -53,6 +53,7 @@ import {
 } from '../state/credential-file.js';
 import { PROVISION_PROMPT, readTokenFromTerminal } from './terminal-input.js';
 import { readLocalCredential } from '../state/credentials.js';
+import { loadNativeOwnershipAdapter } from '../state/native-ownership.js';
 import { readOwnerCredential } from '../state/owner-credentials.js';
 import { readSecureOwnership } from '../state/ownership.js';
 import { resolveStateDir, statePaths } from '../state/paths.js';
@@ -443,6 +444,15 @@ function waitForSignal() {
   });
 }
 
+// The guarded broker start loads the admitted native lifetime lock only when
+// enrollment evidence exists; `admitBrokerEnrollment` calls this loader after it
+// has read valid provenance. Unsupported platforms keep ordinary non-enrolled
+// startup, and a legacy state never loads the native package.
+function enrollmentAdapterLoader() {
+  if (process.platform !== 'win32' || process.arch !== 'x64') return null;
+  return loadNativeOwnershipAdapter();
+}
+
 async function runServe(argv, { stdout, stderr, env }) {
   const { positionals, options, flags } = parseArguments(argv, {
     valueOptions: ['state-dir', TOKEN_FILE_OPTION],
@@ -461,7 +471,13 @@ async function runServe(argv, { stdout, stderr, env }) {
   if (file === undefined && !flags.has('secure-local')) {
     const token = env[TELEGRAM_TOKEN_ENV];
     const telegram = token === undefined || token === '' ? null : createTelegramClient({ token });
-    const runtime = await startPortableRuntime({ paths, config, telegram, logger });
+    const runtime = await startPortableRuntime({
+      paths,
+      config,
+      telegram,
+      logger,
+      loadEnrollmentAdapter: enrollmentAdapterLoader,
+    });
     stdout.write(`proceed-mcp: broker ready on http://127.0.0.1:${runtime.port}\n`);
     stdout.write(`proceed-mcp: state directory ${paths.stateDir}\n`);
     // Local readiness does not depend on the token: one diagnostic after success only.
@@ -513,6 +529,7 @@ async function runServe(argv, { stdout, stderr, env }) {
     logger,
     secure: true,
     startupDeadlineAt,
+    loadEnrollmentAdapter: enrollmentAdapterLoader,
   });
 
   stdout.write(`proceed-mcp: broker ready on https://127.0.0.1:${runtime.port}\n`);

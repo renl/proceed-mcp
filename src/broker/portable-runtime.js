@@ -11,6 +11,7 @@ import { stat } from 'node:fs/promises';
 import { blockedPrerequisite, storageFailure } from '../errors.js';
 import { Journal } from '../journal/journal.js';
 import { readLocalCredential } from '../state/credentials.js';
+import { admitBrokerEnrollment } from '../state/enrollment.js';
 import { readOwnerCredential } from '../state/owner-credentials.js';
 import { acquireStateOwnership } from '../state/ownership.js';
 import { verifyOwnerOnly } from '../state/protection.js';
@@ -60,6 +61,7 @@ export async function startPortableRuntime({
   telegram = null,
   secure = false,
   startupDeadlineAt = null,
+  loadEnrollmentAdapter = null,
 } = {}) {
   // The automatic child receives the caller's original absolute budget, not a
   // fresh one, so entry and startup-phase latency are charged to the same attempt.
@@ -92,6 +94,7 @@ export async function startPortableRuntime({
   // memory and that protected record; no endpoint or key is learned from the
   // network, and legacy serving publishes nothing.
   const channelKey = secure ? randomBytes(32) : null;
+  let enrollment = null;
   let ownership = null;
   let journal = null;
   let broker = null;
@@ -102,6 +105,17 @@ export async function startPortableRuntime({
   let prompt = null;
   let requestStop = () => {};
   try {
+    // Enrollment is verified before ownership is published and before the journal
+    // is opened. The first start of fresh state establishes the dedicated stable
+    // lock and persists its generation; later starts verify that evidence and
+    // never enroll again. Non-enrolled state returns null and keeps its ordinary
+    // path. The loader is supplied by the guarded entry point and is called only
+    // when enrollment evidence exists.
+    if (loadEnrollmentAdapter !== null) {
+      enrollment = await admitBrokerEnrollment({ paths, loadAdapter: loadEnrollmentAdapter });
+      assertNotExpired();
+    }
+
     ownership = await acquireStateOwnership({
       lockFile: paths.brokerLockFile,
       port: config.broker.port,
@@ -237,6 +251,12 @@ export async function startPortableRuntime({
     await broker?.close().catch(() => {});
     await journal?.close().catch(() => {});
     await ownership?.release().catch(() => {});
+    try {
+      enrollment?.session?.close();
+    } catch {
+      // The failed start still reports its original refusal. The stable lock
+      // object is never removed, so the next attempt verifies it again.
+    }
     throw error;
   }
 
@@ -296,6 +316,16 @@ export async function startPortableRuntime({
             `the ownership record was not released: ${error?.message ?? 'unknown error'}; remove it only after verifying this broker has stopped`,
           );
         });
+        // The stable lifetime lock closes last, after the journal and ownership
+        // record are released. It is never unlinked; process exit also releases the
+        // OS handle.
+        try {
+          enrollment?.session?.close();
+        } catch (error) {
+          logger(
+            `the stable lifetime lock was not released: ${error?.message ?? 'unknown error'}; the lock object is left in place`,
+          );
+        }
         resolveStopped();
       })();
       return stopPromise;

@@ -11,7 +11,7 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 4 of 22 - Current (`4.1`).** Rows 1-3 Done. Row 4 Current. Rows 5-22 Not started.
+**Status: Step 5 of 22 - Current (`5.1`).** Rows 1-4 Done. Row 5 Current. Rows 6-22 Not started.
 
 After `19.1` archives this change, this file moves into the archive and becomes read-only. Receipts
 for `19.2`, `20.1` and `21.1` are recorded on the PR or status log, never by editing archived
@@ -128,8 +128,8 @@ content.
 
 ## 4. First broker and pair enrollment verification
 
-- [ ] 4.1 Verify exact enrollment at the first broker start, including the `pair` launch path.
-  **Current.** Owner: SE. Work: `runPair` can launch the broker through `awaitSecureAvailability` and
+- [x] 4.1 Verify exact enrollment at the first broker start, including the `pair` launch path.
+  **Done.** Owner: SE. Work: `runPair` can launch the broker through `awaitSecureAvailability` and
   `launchAutomaticBroker` before the pairing challenge. Verify enrollment from the row 2 provenance
   before journal access or polling on that first start. Create or verify the stable lock only for the
   first verified enrollment of fresh state. Require the row 3 binding, trusted state and lock
@@ -141,11 +141,35 @@ content.
   first-start admission passes. Each non-fresh class refuses without mutation, journal access or
   poller start. `node --test` passes. Covers R3, R5 and the legacy-upgrade boundary. Prerequisites:
   2.1 (provenance) and 3.1 (native binding). This ordering is the real prerequisite order.
+  Evidence: `admitBrokerEnrollment` reads the provenance record through ordinary storage admission,
+  refuses malformed, unknown-version, mismatched-directory and incomplete evidence, and returns
+  `null` only for genuine non-enrolled state. A valid provenance-only record creates the dedicated
+  stable lock create-only with a flushed random generation, opens it through the injected row 3
+  binding, and persists the generation plus directory/lock identity in `enrollment.json` before
+  returning. Enrolled records verify the persisted generation and identities and never re-enroll. A
+  stable lock without provenance, a missing lock on enrolled state, an interrupted first enrollment,
+  and a changed generation or identity each refuse without mutation. `startPortableRuntime` runs the
+  gate after storage admission and before ownership publication, journal open and poller start, holds
+  the lifetime handle through the runtime, and closes it last. `runServe` supplies the loader, so the
+  broker that `pair` launches uses the same gate and loads the native package only when enrollment
+  evidence exists; unsupported platforms keep ordinary startup. `node --test
+  tests/enrollment-unit.test.mjs` -> 18/18 pass. `node --experimental-test-module-mocks --test
+  tests/windows-storage-node-unit.test.mjs` -> 93/93 pass, including first-start admission, clean
+  restart verification, legacy ordinary startup, and six refusal classes with no journal read,
+  ownership record or poller. Adjacent `node --experimental-test-module-mocks --test
+  tests/startup-token-environment.test.mjs tests/cold-start-credential-diagnostic.test.mjs` ->
+  69/69 pass. `node scripts/build.mjs` -> 62 production modules parse. Local Node v26.13.0,
+  development feedback only; the pinned Node 24.22.2 runtime is not used or qualified. No native
+  build/load, spawned pair, real state, broker, bot, Telegram or credentials. Prettier is not run in
+  this row because this worktree has no installed dev dependencies and no install is authorized; row
+  12 covers the maintained format check. Covers the R3/R5 source gate and the legacy-upgrade
+  boundary. It does not prove native load, a spawned pair, abrupt interruption or restart; those are
+  rows 13-16.
 
 ## 5. Participating ownership record version
 
-- [ ] 5.1 Publish and read the participating ownership record that binds the exact state. Owner: SE.
-  Work: add the participating record version binding release, lifetime protocol, state identity,
+- [ ] 5.1 Publish and read the participating ownership record that binds the exact state.
+  **Current.** Owner: SE. Work: add the participating record version binding release, lifetime protocol, state identity,
   lock identity, generation, instance and secure channel. Update participating readers together.
   Refuse schema 1 (legacy), schema 2 (earlier release, not enrolled), malformed, changed or uncertain
   records. Record absence after clean stop never admits enrolled startup. Ordinary non-enrolled
@@ -433,8 +457,10 @@ credential admission (3, 9).
 
 ## Actual and anticipated blockers
 
-- Actual blocker for the current row: none. Row 4.1 is executable with the existing checkout and
-  unit tooling. Its injected-adapter units and source parse need no compiler or pinned runtime.
+- Actual blocker for the current row: none. Row 5.1 is executable with the existing checkout and
+  unit tooling. Its record and refusal units need no compiler or pinned runtime.
+- Recorded prerequisite correction: none. Row 2 provenance and row 3 binding were sufficient for row
+  4.1; no upstream defect or reorder was found.
 - Anticipated blocker for rows 13-16: the qualified Node 24.22.2 runtime and headers are absent.
   Resolution owner: CoS with user scoped authorization. Resume trigger: the pinned runtime and
   headers are installed under that authorization.
