@@ -485,21 +485,23 @@ async function runServe(argv, { stdout, stderr, env }) {
   const paths = commandStatePaths(options, env);
   const config = await loadPortableConfiguration(paths);
   const logger = (message) => stderr.write(`proceed-mcp: ${message}\n`);
-  // Retained-record recovery is admitted only through the private context the
-  // normal MCP startup path binds to this child. A malformed or inconsistent
-  // context refuses before any state is read as recovery authority.
+  // Retained-record recovery is not admitted from an environment-only context.
+  // The first-pass wiring is withdrawn: an environment digest plus the deadline is
+  // not a call-bound admission boundary and cannot serialize caller cancellation
+  // against the replacement, journal or poller. Recovery stays unavailable until
+  // the private attempt-bound boundary is wired.
   const recoveryObservation = recoveryObservationFrom(env);
+  if (recoveryObservation !== null) {
+    throw blockedPrerequisite(
+      'the private recovery attempt is not bound to a call-bound admission boundary; enrolled recovery is refused and ownership is left untouched (BROKER_INSTANCE_CONFLICT)',
+      'BROKER_INSTANCE_CONFLICT',
+    );
+  }
 
   // Without either new option this remains the legacy foreground HTTP listener
   // with schema-1 ownership and environment-only token input. It gains neither a
   // secure channel nor a lifecycle route, and it never performs recovery.
   if (file === undefined && !flags.has('secure-local')) {
-    if (recoveryObservation !== null) {
-      throw blockedPrerequisite(
-        'a private recovery attempt requires the guarded secure local channel; this startup is refused (BROKER_INSTANCE_CONFLICT)',
-        'BROKER_INSTANCE_CONFLICT',
-      );
-    }
     const token = env[TELEGRAM_TOKEN_ENV];
     const telegram = token === undefined || token === '' ? null : createTelegramClient({ token });
     const runtime = await startPortableRuntime({
@@ -532,15 +534,6 @@ async function runServe(argv, { stdout, stderr, env }) {
     closeStartupReportChannel();
     throw startupTimeout();
   }
-  // A recovery attempt is one bounded attempt: it cannot act without the absolute
-  // instant its caller already holds.
-  if (recoveryObservation !== null && startupDeadlineAt === null) {
-    closeStartupReportChannel();
-    throw blockedPrerequisite(
-      'the private recovery attempt carries no startup deadline; enrolled recovery is refused (BROKER_INSTANCE_CONFLICT)',
-      'BROKER_INSTANCE_CONFLICT',
-    );
-  }
   let token;
   if (file === undefined) {
     token =
@@ -570,16 +563,6 @@ async function runServe(argv, { stdout, stderr, env }) {
     secure: true,
     startupDeadlineAt,
     loadEnrollmentAdapter: enrollmentAdapterLoader,
-    // The successor is admitted only through the same bound native replacement that
-    // enrolled startup already requires. The child re-reads the retained record and
-    // matches the digest bound by its launching attempt before any commit.
-    recovery:
-      recoveryObservation === null
-        ? null
-        : {
-            observation: recoveryObservation,
-            replacement: enrollmentAdapterLoader(),
-          },
   });
 
   stdout.write(`proceed-mcp: broker ready on https://127.0.0.1:${runtime.port}\n`);
