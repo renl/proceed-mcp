@@ -11,7 +11,8 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 19 of 25 - Current (`16.1`) - blocked after the single authorized crash run.**
+**Status: Step 19 of 25 - Current (`16.1`) - blocked after the authorized crash run and one
+diagnostic repetition.**
 Rows 1-7, 8.1, 8.2, 8.3, 9.1, 10.1, 11.1, 12.1, 13.1, 14.1, 15.1 and 16.0 Done. The test-only
 `lifetime.lock` observer defect was corrected in `3104ffb`, and the one authorized crash case then ran
 once on that clean candidate. The run reached and passed `before-state`, `exact-identity`,
@@ -20,7 +21,10 @@ one successor start was observed, and the changed state survived. The successor 
 `journal-open`, readiness publication or polling, and the same connected adapter's post-loss
 `get_approval` returned a `BROKER_UNAVAILABLE` tool error instead of the committed decision. No
 after-state identity equality, recovered decision, or single-successor readiness/poller evidence
-exists. No rerun was made; `17.1` and later rows are not advanced.
+exists. One separately authorized diagnostic repetition then ran once on the test-only instrumentation
+commit `0816e03`: the successor exited with fixed code 3 (`BLOCKED`), no fixed uncaught code was
+observed, and the adapter tool reason stayed `BROKER_UNAVAILABLE`. The exact blocked prerequisite is
+still not proven, so `16.1` stays blocked. No rerun was made; `17.1` and later rows are not advanced.
 
 Section 8 is split into three independently finishable source results in real prerequisite order:
 the shared effect-claim cell and its synchronous claim protocol (8.1), the exact-child native launch
@@ -33,7 +37,9 @@ blockers section). The test-only observer defect was corrected in `3104ffb`, and
 crash case then ran once on that clean candidate: the abrupt loss executed and exactly one successor
 started, but the successor exited before journal-open and the post-loss call returned
 `BROKER_UNAVAILABLE` (see row 16.1). The crash check has executed; the recovery result failed and
-remains blocked. Rows 17.1-21.1 are Not started. Row 11.1 recorded the maintained CI selection
+remains blocked. One authorized diagnostic repetition on `0816e03` observed fixed successor exit code
+3 and no uncaught code. It added no recovery evidence and did not change the blocked state. Rows
+17.1-21.1 are Not started. Row 11.1 recorded the maintained CI selection
 decision: the changed existing affected files are already CI-selected, the new units stay local-only
 under the recorded workflow-push denial, and no binding contract requires new CI registration.
 
@@ -1048,6 +1054,58 @@ before the claim invariants exist.
   post-loss call returned `BROKER_UNAVAILABLE`. No recovered decision, after-state equality, or
   single-successor readiness/poller evidence exists. No rerun was made. Rows 17.1-21.1 are not
   advanced.
+  **Authorized diagnostic repetition (one run, no rerun; `16.1` stays blocked).** The dispatch
+  authorized exactly one diagnostic crash repetition to observe only fixed successor error and exit
+  codes plus the adapter end-of-call reason, with no runtime behavior change. The test-only
+  instrumentation commit is `0816e032f6d4ce23c964aa86d52f06537d9cb9cc` (parent `7078437b`). It
+  changes only `tests/fixtures/automatic-startup-preload.mjs` and
+  `tests/automatic-startup-checkpoint.mjs`: the preload records the fixed numeric process exit code
+  and a fixed allowlisted uncaught code (or `UNKNOWN`), and the checkpoint records the successor exit
+  and uncaught codes and filters the adapter tool code through a fixed allowlist. No message, stack,
+  stderr content, path, identifier or credential is captured. Product bytes (`src`, `bin`,
+  `prebuilds`, `package.json`) are unchanged over `7078437b`, and the admitted prebuilt is still
+  78,336 bytes SHA-256
+  `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d`. Both files pass `node --check`
+  under the pinned runtime. The worktree was clean at run start.
+  Environment: Windows 11 Pro x64, local non-redirected NTFS `C:`, staged official portable Node
+  `v24.22.2 win32 x64`. Exact command from the clean worktree root:
+  `.scratch\node-v24.22.2-win-x64-inputs\node-v24.22.2-win-x64\node.exe tests\run-automatic-startup.mjs windows-interruption`.
+  Result: exit 1 in 8,329 ms. Runner summary `assertions FAIL`, `cleanup UNVERIFIED`,
+  `checkpointExitCode 1`, `stderrBytes 0`, `worktreeCleanAfter true`. Case
+  `AUTO-WINDOWS-ABRUPT-LOSS-CONNECTED-ADAPTER` `FAIL` with `detail.schema
+  windows-interruption-proof-v1`, `detail.phase post-loss-observe`, `detail.firstSchema 3`,
+  `detail.postKind response`, `detail.postError BROKER_UNAVAILABLE`, `detail.recoveryStarts 1`,
+  `detail.successorExitCodes [3]`, `detail.successorUncaughtCodes []`, `detail.samples 2`,
+  `detail.absentSamples 0`, `detail.liveOwnedProcesses 1`. The exact broker was killed abruptly. The
+  participating record was retained. Exactly one successor started, recorded `credential-access`,
+  and exited with fixed exit code 3 (`EXIT_CODE.BLOCKED`). It recorded no `journal-open`,
+  `ready-publication` or `getUpdates` poller, and no fixed uncaught code was observed. The same
+  connected adapter's `get_approval` returned the fixed tool reason `BROKER_UNAVAILABLE` rather than
+  the committed decision. No after-state equality, recovered decision or readiness/poller evidence
+  exists.
+  **What this distinguishes.** The run reproduces the prior result and adds the successor's fixed
+  outcome class. Exit code 3 is the CLI `BLOCKED` class. With no uncaught code, the failure is a
+  handled `blockedPrerequisite` outcome, not an unexpected crash or a storage-class exit. Source
+  order places the failure inside the guarded runtime admission after the credential load and before
+  journal open. The evidence does **not** uniquely identify which blocked prerequisite fired. The
+  successor handles the failure as a `CliError`, so no uncaught code exists to observe, and the
+  permitted observation set does not include the handled error's code. No product stderr, message or
+  identifier was read. No production change, extra attempt or rerun was made.
+  **Next smallest step (not authorized or performed here).** A test-only fixed stage observation of
+  the successor's fixed state-file boundaries (`enrollment.json`, `lifetime.lock`, `broker.lock`,
+  `journal.log`) would show which boundary it reached without retaining a path or product text.
+  Alternatively, an authorized fixed-code-only report from the native recovery child would give the
+  exact blocked classification. Either needs a separate CoS authorization before a new run. This
+  receipt does not claim a specific product cause.
+  Cleanup (separate from proof): every observed pid from `owned-processes.jsonl` (`33984`, `38368`,
+  `7508`, `37752`, `30420`, `32096`, `30548`, `28132`, `40512`) is absent. Port `5527` has no
+  listener. No `proceed-restart-proof-*` directory remains under the approved temp path. The
+  disposable run directory `.scratch/restart-proof/run-6naevz/` was removed. Only the sanitized
+  runner summary `.scratch/restart-proof/evidence-run-6naevz/summary.json` is retained, plus the
+  earlier evidence artifacts. The runner reports `cleanup UNVERIFIED` because the authenticated
+  `stop` exited 3 and the retained record of the dead broker was not removed. No live installation,
+  real state, real credential, bot, Telegram account, provider egress, reboot, PR, archive, merge or
+  publish was used.
 
 ## 17. Independent candidate review
 
@@ -1135,7 +1193,10 @@ Deferred / unrun (never counted as passed):
   test-only pre-loss `lifetime.lock` snapshot, and the corrected `3104ffb` run executed the actual
   abrupt loss but its recovery successor exited before journal-open and the post-loss call returned
   `BROKER_UNAVAILABLE`. The recovery result is never counted as passed. No crash substitute, waiver,
-  skip or permission bypass is recorded, and the failed run was not replayed.
+  skip or permission bypass is recorded, and the failed run was not replayed. One separately
+  authorized diagnostic repetition on `0816e03` observed fixed successor exit code 3 with no
+  uncaught code and did not change the blocked result. It is diagnostic evidence only, not
+  acceptance or release proof.
 - A real OpenCode client and the user's installed package.
 - Recovery on other Windows or Node versions, emulation, redirected storage, or other platforms.
 - Reproducing the native prebuilt on a second host or toolchain, and npm publish or package
@@ -1206,8 +1267,14 @@ credential admission (3, 9).
   same connected adapter's post-loss `get_approval` returned `BROKER_UNAVAILABLE` instead of the
   committed decision. The retained record was not replaced. The internal reason for the successor's
   early exit is not proven by the retained evidence; no production change, extra attempt or rerun was
-  made. Resolution owner: CoS (disposition of the single failed crash result). Resume trigger: an
-  authorized corrective scope that preserves the actual crash proof. Evidence:
+  made. One separately authorized diagnostic repetition then ran once on test-only instrumentation
+  commit `0816e03`. The successor exited with fixed code 3 (`BLOCKED`), no fixed uncaught code was
+  observed, and the adapter tool reason stayed `BROKER_UNAVAILABLE`. The exact blocked prerequisite
+  is still not proven, and the evidence does not uniquely distinguish the cause. The smallest next
+  step is a separately authorized test-only fixed stage observation or an authorized fixed-code-only
+  report before any new run. Resolution owner: CoS (disposition of the failed crash result).
+  Resume trigger: an authorized corrective scope that preserves the actual crash proof. Evidence:
+  `.scratch/restart-proof/evidence-run-6naevz/summary.json` (diagnostic repetition),
   `.scratch/restart-proof/evidence-run-XrUMwY/summary.json` and
   `.scratch/restart-proof/run-XrUMwY/run-D7CNg0/`. The earlier `c53e1ba` pre-loss evidence remains
   retained at `.scratch/restart-proof/evidence-run-BzKmXV/` and
