@@ -11,7 +11,11 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 2 of 21 - Current (`2.1`).** Row 1 Done. Row 2 Current. Rows 3-21 Not started.
+**Status: Step 2 of 22 - Current (`2.1`).** Row 1 Done. Row 2 Current. Rows 3-22 Not started.
+
+After `19.1` archives this change, this file moves into the archive and becomes read-only. Receipts
+for `19.2`, `20.1` and `21.1` are recorded on the PR or status log, never by editing archived
+content.
 
 ## Verified baseline at pickup
 
@@ -49,7 +53,7 @@ task.
 - The change keeps the unit-only restriction, the Windows ordinary-access policy and the
   npm-distribution contract unchanged.
 - `.github/workflows/ci.yml` triggers only on `pull_request`. It has no `push` trigger. The one PR
-  opens in row 19, so the workflow can run only after that PR exists and never gates opening it. CI
+  opens in row 19.2, so the workflow can run only after that PR exists and never gates opening it. CI
   registration is row 11.
 - Recorded constraint: a prior workflow push was denied. Do not bypass it. If the branch push that
   includes `.github/workflows/ci.yml` is denied, stop and report the exact error to CoS. Do not use
@@ -208,7 +212,7 @@ task.
   Ubuntu 24.04 with Node 24.22.2. Keep the existing pins, permissions, check identity and
   scripts-disabled dependency install. Add no new harness, PowerShell, Windows API or compiler
   dependency. Confirm the trigger: `ci.yml` has only `on: pull_request` and no `push` trigger, so it
-  runs after the one PR opens in row 19 and cannot gate opening it. Recorded constraint: a prior
+  runs after the one PR opens in row 19.2 and cannot gate opening it. Recorded constraint: a prior
   workflow push was denied. Do not bypass it. If the push that includes this workflow change is
   denied, stop and report the exact error. Do not use another credential or path, and do not open
   the PR with an unregistered CI file. Verify: local YAML and formatting validation passes, and the
@@ -308,23 +312,30 @@ task.
 
 ## 19. Archive, baseline reconciliation and one PR
 
-- [ ] 19.1 Finalize and deliver through one implementation PR. Owner: SE. Prerequisites: 17.1 and
-  18.1. Work: run `openspec archive recover-unreachable-broker-ownership --yes` once on the
-  implementation branch with CLI 1.15.0. Verify the delta specs merged into `openspec/specs/` and
-  the change folder moved to the archive with its content unchanged. Repair links only in live
-  referring documents outside the archive. Update the status log current summary. Commit the
-  docs-only finalization. Then push the branch and open one PR to `main` from the branch, with the
-  internal-commit and file map, evidence, and open gaps in the description. Recorded constraint: a
-  prior workflow push was denied. Do not bypass it. If the push is denied, stop and report the exact
-  error. Never edit archived content after the move. Verify: PR URL, title, target and exact head
-  recorded. The PR contains the verified implementation, baseline specs, moved change folder and
-  link repairs. Canonical post-archive validation and link checks pass. Archived content is not
-  edited.
+- [ ] 19.1 Archive, reconcile the baseline and commit the docs-only finalization. Owner: SE.
+  Prerequisites: 17.1 and 18.1. Work: run
+  `openspec archive recover-unreachable-broker-ownership --yes` once on the implementation branch
+  with CLI 1.15.0. Verify the delta specs merged into `openspec/specs/` and the change folder moved
+  to the archive with its content unchanged. Repair links only in live referring documents outside
+  the archive. Update the status log current summary. Commit the docs-only finalization. Do not push
+  or open the PR in this row. Verify: canonical post-archive validation and link checks pass, the
+  archived folder is unchanged, and code and test bytes are unchanged. Record the finalization commit
+  SHA. After this row the change folder is archived and read-only, so later receipts belong on the PR
+  or status log.
+
+- [ ] 19.2 Open the one implementation PR from the verified candidate. Owner: SE. Prerequisite:
+  19.1. Work: push the branch and open one PR to `main` from the branch, with the internal-commit and
+  file map, evidence, and open gaps in the description. Opening the PR is separately authorized and
+  independently fallible: a successful archive does not imply the PR, and a successful push does not
+  imply the archive. Recorded constraint: a prior workflow push was denied. Do not bypass it. If the
+  push or PR creation is denied, stop and report the exact error. Never edit archived content after
+  the move. Verify: PR URL, title, target and exact head recorded. The PR contains the verified
+  implementation, baseline specs, moved change folder and link repairs.
 
 ## 20. PR-triggered CI gate on the exact head
 
 - [ ] 20.1 Prove the required CI check on the exact pushed PR head. Owner: SE (trigger) with CI.
-  Prerequisite: 19.1. Work: confirm the `ci` workflow, which triggers only on `pull_request`,
+  Prerequisite: 19.2. Work: confirm the `ci` workflow, which triggers only on `pull_request`,
   completes on the exact head of the one opened PR. Do not expect or wait for a push-triggered run.
   Do not use workflow dispatch to bypass the missing push trigger. Verify: the check result and its
   head SHA match the PR head. A failure is corrected inside this sequence and only affected checks
@@ -404,7 +415,7 @@ credential admission (3, 9).
 - Anticipated blocker for rows 13-16: the qualified Node 24.22.2 runtime and headers are absent.
   Resolution owner: CoS with user scoped authorization. Resume trigger: the pinned runtime and
   headers are installed under that authorization.
-- Anticipated blocker for rows 19-20: a workflow push may be denied, as a prior workflow push was.
+- Anticipated blocker for rows 19.2-20: a workflow push may be denied, as a prior workflow push was.
   Do not bypass. Resolution owner: CoS. Resume trigger: the push permission is confirmed.
 - Deferred, never passed here: the ordinary Windows-restart case, a real OpenCode client, the
   installed package, other platforms, a second-host native build, and npm publish or package
