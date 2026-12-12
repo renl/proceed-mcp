@@ -13,7 +13,7 @@ ordinary Windows-restart case, a real OpenCode client and the installed package 
 post-deploy owner obligations and are never counted as passed here. Delivery is one reviewed
 implementation PR containing the CLI archive, with no merge in this task.
 
-**Status: Step 19 of 27 - Current (`16.2`). Total 27 executable rows; last row `21.1`.**
+**Status: Step 19 of 27 - Current (`16.2`) - blocked on native-level diagnosis. Total 27 executable rows; last row `21.1`.**
 Revised governing revision: `9a6c182a0f57175be14b98d80a44dda42f6a2f36` (the three owner edits to
 `proposal.md`, `design.md` and `specs/opencode-session-continuation/spec.md`), on the accepted
 plan-only revision `f788e9a74e836eed32c3d9b832ab96d2a9b7d070` and target ancestor
@@ -897,7 +897,7 @@ before the claim invariants exist.
   unrun, and the ordinary Windows restart, real OpenCode client and installed package stay deferred.
   Blocker: none.
 
-- [ ] 16.1 [Superseded - withdrawn; historical receipt] Run the single authorized retained-result
+- 16.1 [Superseded - withdrawn; historical receipt] Run the single authorized retained-result
   interruption proof. **Not executable and never passed.** The retained-result acceptance is replaced
   by the new-approval outcome, so this row is withdrawn. The observer correction `3104ffb` let the
   run reach and execute the abrupt loss and the post-loss call, but recovery failed: one successor
@@ -1171,7 +1171,7 @@ before the claim invariants exist.
   live installation, real state, real credential, bot, Telegram account, provider egress, reboot, PR,
   archive, merge or publish was used.
 
-- [ ] 16.2 [Current] Trace and correct the enrolled successor admission before readiness. Owner: SE.
+- [ ] 16.2 [Current - blocked] Trace and correct the enrolled successor admission before readiness. Owner: SE.
   Prerequisite: 16.0. The single authorized crash run showed the successor started once and its last
   JS-observed boundary was `enrollment-access` with exit 3, before the JS ownership-record open,
   journal open, readiness publication or polling. Do not rerun the diagnostic. Trace normal `pair`
@@ -1183,6 +1183,33 @@ before the claim invariants exist.
   readiness on the same journal and pairing under focused unit evidence, or the exact unsupported
   prerequisite is reported with its owner. Scope is limited to the successor admission path; rows
   16.3 and 16.4 stay separate.
+  **Source trace (fresh vs resumed at the native and JS state/lock boundary) - bounded hold, no
+  supported portable fix.** Compared the fresh `pair` enrollment inputs to the already-enrolled
+  recovery inputs against the retained enrolled state from the actual abrupt-loss run, with no new
+  run, native load or state. The persisted `enrollment.json` binds the real objects: its
+  `directory_identity.fileId` first 8 bytes decode to `0x000800000058f660` and its
+  `lock_identity.fileId` to `0x000800000058f671`, matching `fs.stat().ino` for the state directory and
+  `lifetime.lock`; both `fileId`s and the recorded `volumeSerial` (low 32 bits equal `fs.stat().dev`)
+  are consistent, and the persisted generation equals the `lifetime.lock` bytes. Therefore the resumed
+  `openLifetimeLock`/`buildSession` identity and generation checks pass on this state and are not the
+  successor failure. The recovery-branch pre-record guards (shared claim, verified enrollment,
+  replacement binding, observation digest) and the JS pre-open `readSecureOwnership` checks also pass.
+  The local `assertNotExpired` gate is clear (the child received roughly the original budget, not a
+  stale deadline). After the JS-observed `enrollment-access` boundary and before the JS ownership
+  record open, the only remaining `blockedPrerequisite` (exit 3) source is the native
+  `openLifetimeLock` refusal (`LIFETIME_LOCK_CONTENDED`/`LIFETIME_LOCK_MISSING`/
+  `LIFETIME_LOCK_UNSUPPORTED`). On the retained state the lock exists, its generation matches, the
+  host is fixed NTFS, and the sampled evidence shows no competing holder after the exact broker
+  terminated, so no portable source fix follows from this boundary. Simplifying the duplicate JS
+  identity/generation re-check would make fresh and resumed symmetric but would neither change a
+  passing check nor keep the bound-identity guarantee (the native open ignores the expected
+  directory/lock identity, so the JS check is the only identity check); it is not applied. Source and
+  binary are aligned: the committed prebuilt is 78,336 bytes SHA-256
+  `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d`, and its build commit
+  `a15ed76` descends from the final native-source change `ccb24fa`. Smallest real resolution: the
+  fixed-code-only report from the native recovery child identified at 16.1, which needs separate
+  explicit authorization, would give the exact handled class the retained evidence cannot preserve.
+  Current stays `16.2` blocked and is not advanced.
 
 - [ ] 16.3 [Not started] Prove native replacement matches the exact observed record identity and
   bytes. Owner: SE. Prerequisite: 16.2. At the replacement commit boundary, trace the observed target
@@ -1380,6 +1407,24 @@ unchanged baseline behavior; they are not the recovery acceptance interaction.
   `.scratch/restart-proof/run-XrUMwY/run-D7CNg0/`. The earlier `c53e1ba` pre-loss evidence remains
   retained at `.scratch/restart-proof/evidence-run-BzKmXV/` and
   `.scratch/restart-proof/run-BzKmXV/run-tb15yg/`.
+- 16.2 source-trace result (bounded hold, no supported portable fix): the fresh and resumed inputs at
+  the native and JS state/lock boundary were compared against the retained enrolled state with no new
+  run, native load or state. The persisted `enrollment.json` `directory_identity.fileId` and
+  `lock_identity.fileId` decode to `0x000800000058f660` and `0x000800000058f671`, matching
+  `fs.stat().ino` for the state directory and `lifetime.lock`; both share the recorded `volumeSerial`
+  (low 32 bits equal `fs.stat().dev`); and the persisted generation equals the `lifetime.lock` bytes.
+  The resumed `openLifetimeLock`/`buildSession` identity and generation checks therefore pass, so they
+  are not the failure; the recovery-branch guards, the JS record pre-open checks and the local
+  `assertNotExpired` gate also pass. After the `enrollment-access` boundary and before the JS
+  ownership-record open, the only remaining exit-3 source is the native `openLifetimeLock` refusal
+  (`LIFETIME_LOCK_CONTENDED`/`LIFETIME_LOCK_MISSING`/`LIFETIME_LOCK_UNSUPPORTED`), and the retained
+  evidence cannot preserve its exact handled code. No portable fix is supported; simplifying the
+  duplicate JS identity/generation check would drop the only bound-identity check (the native open
+  ignores the expected directory/lock identity), so it is not applied. Source and binary are aligned:
+  prebuilt 78,336 bytes SHA-256 `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d`,
+  build commit `a15ed76` descends from the final native-source change `ccb24fa`. Row `16.2` stays
+  Current - blocked and is not advanced; smallest real resolution is the 16.1 fixed-code-only native
+  report under separate explicit authorization.
 - Recorded prerequisite correction (closed): row 8.3 was reopened after its first Done mark because
   `availability.js` called `launchOwnershipChild` synchronously and the addon ran `CreateProcessW`
   inline in the exported N-API call. The correction prepares the closeable claim first and runs the
