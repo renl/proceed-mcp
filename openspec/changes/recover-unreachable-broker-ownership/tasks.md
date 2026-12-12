@@ -843,7 +843,8 @@ before the claim invariants exist.
   clean stop proves neither abrupt loss nor reboot. The other maintained Windows-capable support
   (`tests/support/startup-guards.mjs` with `tests/broker-ownership.test.mjs`) covers legacy record
   refusal and clean-stop ownership only, and `tests/portable-public-restart-retrieval.test.mjs`
-  restarts a gracefully stopped in-process portable broker. None performs the required abrupt
+  restarts a gracefully stopped portable broker through a child `serve` and stdio MCP, without the
+  native Windows lock. None performs the required abrupt
   interruption of a candidate broker that holds the native participating lock.
   **Exact missing observation:** the candidate owns fresh disposable state and is killed without a
   clean stop while the native lifetime lock is held; the unchanged exact candidate then serves the
