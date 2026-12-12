@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { parseWorkflow, WorkflowModelError } from './support/workflow-model.mjs';
-import { mkdir, mkdtemp, writeFile, rm, access, readdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, rm, access, readdir, cp } from 'node:fs/promises';
 import { resolve, join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import * as prettier from 'prettier';
@@ -138,9 +138,10 @@ test('Linux policy calibration reaches actual-file policy after bounded workflow
 // PREVIEW-CI-EOL-001: real Git checkout, not a textual rule-presence proxy.
 // Git semantics: https://git-scm.com/docs/gitattributes (text and eol).
 const lfPolicy = '.github/workflows/*.yml text eol=lf\nbin/**/*.js text eol=lf\nsrc/**/*.js text eol=lf\n/README.md text eol=lf\n/LICENSE text eol=lf\n/package.json text eol=lf\n';
+const shippedBinary = 'prebuilds/win32-x64/proceed-ownership.node';
 async function packageInputs() {
   const metadata = JSON.parse(await readFile('package.json', 'utf8'));
-  assert.deepEqual(metadata.files, ['bin', 'src', 'README.md']);
+  assert.deepEqual(metadata.files, ['bin', 'src', 'README.md', shippedBinary]);
   const paths = ['package.json', 'README.md', 'LICENSE'];
   for (const dir of ['bin', 'src']) {
     for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
@@ -186,9 +187,13 @@ async function checkoutWorkflow(attributes, packaged = false) {
     }
     const workflow = join(fixture, '.github/workflows/ci.yml');
     const binary = Buffer.from([0, 13, 10, 255, 10]);
-    if (packaged) await writeFile(join(fixture, 'bin/control.bin'), binary);
+    if (packaged) {
+      await writeFile(join(fixture, 'bin/control.bin'), binary);
+      await mkdir(dirname(join(fixture, shippedBinary)), { recursive: true });
+      await cp(join(root, shippedBinary), join(fixture, shippedBinary));
+    }
     if (attributes) await writeFile(join(fixture, '.gitattributes'), attributes);
-    const tracked = [...paths, ...(packaged ? ['bin/control.bin'] : [])];
+    const tracked = [...paths, ...(packaged ? ['bin/control.bin', shippedBinary] : [])];
     git('add', '--', ...tracked, ...(attributes ? ['.gitattributes'] : []));
     for (const path of tracked) await rm(join(fixture, path));
     git('checkout-index', '--', ...tracked);
@@ -205,7 +210,13 @@ async function checkoutWorkflow(attributes, packaged = false) {
         if (attrs[2] !== 'set' || attrs[5] !== 'lf') uncovered.push(path);
       }
       assert.deepEqual(await readFile(join(fixture, 'bin/control.bin')), binary);
-      for (const path of ['bin/control.bin', 'tests/control.js', 'openspec/changes/archive/control.md']) {
+      assert.deepEqual(await readFile(join(fixture, shippedBinary)), await readFile(join(root, shippedBinary)));
+      for (const path of [
+        'bin/control.bin',
+        shippedBinary,
+        'tests/control.js',
+        'openspec/changes/archive/control.md',
+      ]) {
         const attrs = git('check-attr', '-z', 'text', 'eol', '--', path).split('\0');
         assert.equal(attrs[2], 'unspecified', path);
         assert.equal(attrs[5], 'unspecified', path);

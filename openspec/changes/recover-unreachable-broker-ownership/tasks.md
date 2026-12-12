@@ -11,12 +11,12 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 16 of 24 - Current (`14.1`).** Rows 1-7, 8.1, 8.2, 8.3, 9.1, 10.1, 11.1, 12.1
-and 13.1 Done.
+**Status: Step 17 of 24 - Current (`15.1`).** Rows 1-7, 8.1, 8.2, 8.3, 9.1, 10.1, 11.1, 12.1,
+13.1 and 14.1 Done.
 Section 8 is split into three independently finishable source results in real prerequisite order:
 the shared effect-claim cell and its synchronous claim protocol (8.1), the exact-child native launch
 that creates and transfers that cell (8.2), and the effect wiring that withdraws the queued IPC grant
-and the safe refusal (8.3). Rows 14.1-24 Not started. Row 11.1 recorded the maintained CI selection
+and the safe refusal (8.3). Rows 15.1-24 Not started. Row 11.1 recorded the maintained CI selection
 decision: the changed existing affected files are already CI-selected, the new units stay local-only
 under the recorded workflow-push denial, and no binding contract requires new CI registration.
 
@@ -733,19 +733,41 @@ before the claim invariants exist.
   `node.exe`, `ntdll.dll` (`NtSetInformationFile`) and the dynamic CRT (`/MD`), with no static CRT.
   Covers the build half of R4 and R5 only. Not claimed here: package admission (14.1), a clean
   prebuilt load (15.1), real state, broker, bot, Telegram, an install, publish, PR, archive or merge.
-  The retained `.scratch` input is needed by rows 14-16; SE is the sole custodian and removes it after
-  the last native row or with the worktree. Blocker: none.
+  The retained `.scratch` input is needed through rows 15-16; SE is the sole custodian and removes it
+  after the last native row or with the worktree. Blocker: none.
 
 ## 14. Package admission
 
-- [ ] 14.1 Admit the prebuilt in the package and digest. Owner: SE. Work: add
+- [x] 14.1 Admit the prebuilt in the package and digest. **Done.** Owner: SE. Work: add
   `prebuilds/win32-x64/proceed-ownership.node` to the exact `package.json` `files` allowlist.
   Confirm the installed-byte package digest includes it. Keep the existing portable `bin`, exports
   and Node engine requirement. Do not set root `os` or `cpu` restrictions. `npm pack --dry-run`
   must list the prebuilt without publishing. Verify: package and files unit checks pass, the
   installed-byte digest unit checks pass, and the dry-run listing includes the prebuilt. No publish.
   Covers R4 and the admitted-package boundary. Prerequisite: 13.1 (built artifact). This row is
-  independent of the verified load in row 15.
+  independent of the verified load in row 15. Evidence: `package.json` `files` is exactly
+  `["bin","src","README.md","prebuilds/win32-x64/proceed-ownership.node"]`. `bin`, `exports` and
+  `engines.node` are unchanged; root `os`/`cpu` and install hooks remain absent.
+  `tests/proceed-setup-package-unit.test.mjs` asserts that exact allowlist, copies the declared
+  installed-byte package shape into `.scratch/package-admission/`, and proves the maintained
+  `computePackedInputs` digest includes exactly one `prebuilds/` entry with the prebuilt's path,
+  SHA-256 and byte length. `node --test tests/proceed-setup-package-unit.test.mjs
+  tests/release-metadata.test.mjs` -> 11/11 pass, exit 0. `node --test
+  tests/release-artifact.test.mjs` -> 1/1 pass, exit 0. `node scripts/build.mjs` -> 65 production
+  modules parse, exit 0. `openspec validate recover-unreachable-broker-ownership --strict` ->
+  valid, exit 0. Offline isolated `npm pack --dry-run --json --offline --ignore-scripts
+  --no-audit --no-fund` with owned `NPM_CONFIG_USERCONFIG`, `NPM_CONFIG_GLOBALCONFIG`, cache and
+  logs under `.scratch/package-admission-14.1/` -> exit 0; 69 shipped files; exactly
+  `prebuilds/win32-x64/proceed-ownership.node` (78,336 bytes) is listed, with no other `prebuilds/`
+  entry and no tarball written. Artifact SHA-256
+  `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d`. `node --check` on the
+  touched test files -> exit 0. Local Node v26.13.0 and npm 11.20.0; development feedback only,
+  not pinned-runtime proof. `tests/release-preview-ci.test.mjs` and `tests/release-ci.test.mjs`
+  remain unrun because `tests/support/workflow-model.mjs` imports the uninstalled `prettier` dev
+  dependency, the same recorded constraint as row 12; their package/digest path expectations were
+  updated narrowly for the exact binary. No publish, tarball upload, install, version bump,
+  platform restriction, real state, broker, bot, Telegram, credentials, PR, archive or merge.
+  Covers R4 and the admitted-package boundary; a clean prebuilt load and restart stay rows 15-16.
 
 ## 15. Verified prebuilt load
 
@@ -895,14 +917,15 @@ credential admission (3, 9).
 | Visual Studio Build Tools 2026, MSVC 14.51.36231 | Present, used by 13.1 |
 | OpenSpec CLI 1.15.0 | Present |
 | Ignored disposable scratch (`.scratch/`) | Present in the worktree |
-| Node.js 24.22.2 x64 (runtime, headers, import library) | **Present as a portable scratch input only.** The official `node-v24.22.2-win-x64.zip` and `node-v24.22.2-headers.tar.gz` are unpacked under the ignored `.scratch/node-v24.22.2-win-x64-inputs/`, and the runtime reports `v24.22.2 x64`. Both archives match the official `SHASUMS256.txt`. Nothing is installed, nvm is unchanged, and no global environment changed. Retained for rows 14-16; SE is the sole custodian and disposes it after the last native row or with the worktree. |
+| Node.js 24.22.2 x64 (runtime, headers, import library) | **Present as a portable scratch input only.** The official `node-v24.22.2-win-x64.zip` and `node-v24.22.2-headers.tar.gz` are unpacked under the ignored `.scratch/node-v24.22.2-win-x64-inputs/`, and the runtime reports `v24.22.2 x64`. Both archives match the official `SHASUMS256.txt`. Nothing is installed, nvm is unchanged, and no global environment changed. Retained through rows 15-16; SE is the sole custodian and disposes it after the last native row or with the worktree. |
 | Real installation, bot, Telegram, credentials | Out of scope and not accessed |
 
 ## Actual and anticipated blockers
 
-- Actual blocker for the current row: none. Row 13.1 is verified above: the Windows x64 prebuilt was
-  built from the verified portable Node 24.22.2 input with MSVC 14.51.36231, exit 0, artifact hash
-  recorded. Row 13.1 is Done, so Current is 14.1. Earlier evidence retained: row 12.1 on the final
+- Actual blocker for the current row: none. Row 13.1 built the Windows x64 prebuilt from the
+  verified portable Node 24.22.2 input with MSVC 14.51.36231, and row 14.1 admitted exactly that
+  artifact in the package `files` allowlist and the installed-byte digest, with the dry-run listing
+  verified. Row 14.1 is Done, so Current is 15.1. Earlier evidence retained: row 12.1 on the final
   pre-archive candidate (`fe6c47b`) passed 473 grouped unit cases, build parse and strict validation,
   all exit 0. The full-repo formatter check is unrun because no dev dependencies are installed and no
   install is authorized; it is not a CI gate (CI checks only `ci.yml`), so it is recorded as unrun,
@@ -921,9 +944,9 @@ credential admission (3, 9).
   now runs only through the bound native replacement, and a missing binding refuses. Rows 2-6
   supplied valid provenance, enrollment, lock, participating record and admission evidence; that
   evidence is retained.
-- Anticipated blocker for rows 14-16 (13.1 no longer blocked): the verified portable Node 24.22.2
-  input is staged, so row 14.1 package admission can proceed without a compiler, and rows 15.1 and
-  16.1 keep their own prerequisites and authorizations. Locally present toolchain: Visual Studio
+- Anticipated blocker for rows 15-16 (14.1 no longer blocked): the verified portable Node 24.22.2
+  input is staged, so row 15.1 can attempt the clean load without a compiler, and row 16.1 keeps its
+  own prerequisites and authorizations. Locally present toolchain: Visual Studio
   Build Tools 2026 / MSVC 14.51.36231. Unverified and never passed here: a clean prebuilt load under
   the pinned runtime (15.1), the single isolated interruption proof (16.1), and any native behavior
   of the artifact. The retained `.scratch` input and `.scratch/native-ownership-build/` outputs are

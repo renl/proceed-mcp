@@ -12,6 +12,7 @@ import { retainVerifiedArtifact, safeSmokeDiagnostic } from './support/release-a
 assert.equal(Number(process.versions.node.split('.')[0]), 24, 'qualified Node 24 required');
 const npm = process.env.PROCEED_TEST_NPM_CLI;
 assert.ok(npm && isAbsolute(npm), 'explicit approved npm-cli.js path required');
+const shippedBinary = 'prebuilds/win32-x64/proceed-ownership.node';
 const root = resolve('.scratch/preview-package');
 await mkdir(root, { recursive: true });
 const run = await mkdtemp(join(root, 'run-'));
@@ -103,7 +104,7 @@ const npmRun = (args, cwd) =>
 try {
   await progress();
   execute(process.execPath, ['--test', 'tests/release-metadata.test.mjs'], resolve('.'));
-  for (const path of ['package.json', 'bin', 'src', 'README.md', 'LICENSE']) {
+  for (const path of ['package.json', 'bin', 'src', 'README.md', 'LICENSE', 'prebuilds']) {
     await cp(resolve(path), join(stage, path), { recursive: true });
   }
   phase = 'pack';
@@ -129,13 +130,16 @@ try {
   );
   for (const path of paths) {
     assert.ok(
-      /^(?:package\.json|README\.md|LICENSE|(?:bin|src)\/[a-zA-Z0-9_./-]+\.js)$/.test(path),
+      /^(?:package\.json|README\.md|LICENSE|prebuilds\/win32-x64\/proceed-ownership\.node|(?:bin|src)\/[a-zA-Z0-9_./-]+\.js)$/.test(
+        path,
+      ),
       'unexpected shipped path',
     );
     assert.ok(
       !path.split('/').some((part) => part === '..' || part.startsWith('.')),
       'unsafe shipped path',
     );
+    if (path === shippedBinary) continue;
     const text = await readFile(join(stage, path), 'utf8');
     assert.doesNotMatch(
       text,

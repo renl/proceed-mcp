@@ -22,7 +22,8 @@
   "files": [
     "bin",
     "src",
-    "README.md"
+    "README.md",
+    "prebuilds/win32-x64/proceed-ownership.node"
   ],
   "scripts": {
     "build": "node scripts/build.mjs",

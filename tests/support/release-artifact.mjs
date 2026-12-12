@@ -53,7 +53,10 @@ export async function retainVerifiedArtifact({ tarballPath, artifactDir, manifes
   }
   for (const entry of manifest.files) {
     assert.deepEqual(Object.keys(entry).sort(), ['path', 'size']);
-    assert.match(entry.path, /^(?:package\.json|README\.md|LICENSE|(?:bin|src)\/[a-zA-Z0-9_/-]+\.js)$/);
+    assert.match(
+      entry.path,
+      /^(?:package\.json|README\.md|LICENSE|prebuilds\/win32-x64\/proceed-ownership\.node|(?:bin|src)\/[a-zA-Z0-9_/-]+\.js)$/,
+    );
     assert.ok(!entry.path.split('/').includes('..') && Number.isSafeInteger(entry.size) && entry.size >= 0);
   }
   const bytes = await readFile(tarballPath);
