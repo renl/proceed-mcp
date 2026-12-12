@@ -11,8 +11,10 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 9 of 22 - Current (`9.1`).** Rows 1-8 Done; row 8.1 was closed with its
-admission/cancellation/deadline evidence. Row 9 Current. Rows 10-22 Not started.
+**Status: Step 8 of 22 - Current (`8.1`).** Rows 1-7 Done. Row 8.1 was reopened after
+independent review: its environment-digest and deadline-only settlement is not call-bound
+authority and does not serialize caller cancellation against each effect. Row 8 is Current and
+is the sole Current row. Row 9.1 is Not started and depends on 8.1. Rows 10-22 Not started.
 
 After `19.1` archives this change, this file moves into the archive and becomes read-only. Receipts
 for `19.2`, `20.1` and `21.1` are recorded on the PR or status log, never by editing archived
@@ -344,76 +346,47 @@ content.
 
 ## 8. Admission-boundary cancellation and deadline settlement
 
-- [x] 8.1 Bind cancellation and the original deadline to the admission boundary. **Done.** Owner: SE.
-  Work: bind each active attempt, its deadline and its exact observation to the child. Coordinate
-  cancellation and submission of replacement, journal access and worker start at the broker
-  admission boundary. A delayed prerequisite cannot admit work after cancellation or expiry wins
-  that boundary. A cancelled caller cannot authorize continuation. Another active caller may still
-  use its own valid admission. If a replacement was submitted and its outcome is unknown at
-  settlement, report uncertainty. Do not claim rollback, relaunch in the background, or stop an
-  adopted or unrelated broker. Files: `src/broker/availability.js`, `src/broker/portable-runtime.js`,
-  `src/cli/main.js`. Verify: extend `tests/authenticated-readiness-deadline.test.mjs` with
-  cancellation before submission, cancellation after submission with unknown outcome, deadline wins
-  over a late prerequisite, late completion cannot admit journal access or polling, and no
-  background relaunch. `node --test` passes. Covers R6 and the `Startup ends at its original
-  deadline` and `A transition does not prove readiness or rollback` scenarios. Prerequisites: 6.1
-  and 7.1. Evidence: the normal-MCP attempt now binds the candidate it submits. After the retained
-  participating record is re-verified, the parent derives its lowercase SHA-256 digest and passes
-  only that digest plus the absolute deadline through the private launch coordination
-  (`PROCEED_RECOVERY_OBSERVATION`). `spawnDetachedBroker` strips stale inherited deadline and
-  recovery inputs before writing this attempt's own values. The child (`runServe`) parses only the
-  fixed digest shape, refuses a malformed context, refuses a recovery context without the secure
-  channel or the absolute deadline, and hands the digest and the bound native replacement to the
-  runtime. The runtime re-reads the retained participating record against the verified enrollment
-  identity, refuses absence or any digest mismatch, and passes the matched exact bytes and
-  identities to the existing bound replacement commit. Admission gates now sit at the actual
-  side-effect submissions with no awaited prerequisite between gate and submission: before the
-  replacement request, before `Journal.open` (which can truncate an incomplete tail), and before
-  readiness publication and the synchronous worker start. The replacement's actual commit boundary
-  in `src/state/ownership.js` now re-reads the exact prior record first and then takes the admission
-  decision synchronously as the last step before the one submitted rename; a non-synchronous commit
-  decision is refused, so a late prerequisite cannot admit a successor. That state-module edit is the
-  row's actual submission boundary, not a new requirement or acceptance criterion. On settlement
-  after a submitted recovery candidate, the attempt classifies `BROKER_RECOVERY_UNCERTAIN` (mapped to
-  the existing `BROKER_UNAVAILABLE` tool family) instead of a plain timeout or cancellation: it
-  claims no rollback, relaunches nothing, adopts nothing late, and tells the operator to leave the
-  record untouched. An ordinary absent-record launch keeps its existing timeout classification
-  because it creates rather than replaces. A cancelled attempt still poisons nothing: a later normal
-  caller uses its own live attempt and adopts only the authenticated matching record.
-  `node --test tests/authenticated-readiness-deadline.test.mjs tests/recovery-admission-unit.test.mjs`
-  -> 34/34 pass (21 readiness/deadline cases including cancellation during a pending exchange and a
-  later caller's own admission; 13 recovery-admission cases including the exact-observation digest,
-  cancellation before and after submission, a late prerequisite, bounded settlement with no
-  background relaunch, and reuse of another caller's admission).
-  `node --experimental-test-module-mocks --test tests/windows-storage-node-unit.test.mjs` ->
-  103/103 pass (three new rows: a delayed credential prerequisite cannot admit journal access or
-  polling; a delayed retained observation cannot submit a replacement; a late listener completion
-  cannot publish readiness or start polling).
-  `node --test tests/recovery-replacement-unit.test.mjs tests/participating-record-unit.test.mjs
-  tests/lifetime-lock-unit.test.mjs tests/enrollment-unit.test.mjs` -> 65/65 pass; the replacement
-  suite gains a case that a non-synchronous commit admission cannot submit the replacement, and its
-  changed/absent cases now mutate at the staging admission and are refused by the commit
-  re-verification. A changed or absent record and a missing, failing or unpublished binding are
-  still refused without mutation.
-  `node --experimental-test-module-mocks --test tests/startup-token-environment.test.mjs
-  tests/cold-start-credential-diagnostic.test.mjs` -> 70/70 pass, including a new spawn case that a
-  recovery launch carries only the observed digest and replaces stale attempt inputs.
-  `node scripts/build.mjs` -> 62 production modules parse. `openspec validate
-  recover-unreachable-broker-ownership --strict` -> valid. Local Node v26.13.0, development feedback
-  only; the pinned Node 24.22.2 runtime is not used or qualified. Prettier is not run because this
-  worktree has no installed dev dependencies and no install is authorized; row 12 covers the
-  maintained format check. No native build/load, live state, broker, bot, Telegram, credentials,
-  spawned candidate, PR, archive, merge or publish. Limits: the portable units exercise injected
-  clocks, transports and storage; they do not prove real OS timing, native replacement or reboot
-  persistence, which stay at rows 13-16. A detached child deliberately has no cross-process
-  cancellation channel: the design makes the bound absolute deadline its admission authority and
-  treats caller cancellation as parent-side settlement, so no revocation protocol or late
-  cancellation notice is introduced. Covers R6 and the two named scenarios. Drain and release under
-  exclusion stay in 9.1 and entry-point restrictions in 10.1.
+- [ ] 8.1 Bind cancellation and the original deadline to a call-bound admission boundary.
+  **Reopened as the sole Current - prerequisite defect in the first pass.** Owner: SE. The first
+  pass (`47937b2`) marked this row Done on an environment-only recovery context
+  (`PROCEED_RECOVERY_OBSERVATION`, a lowercase SHA-256 digest) plus the propagated absolute
+  deadline. That is not call-bound authority. A detached child accepts the environment as its
+  entire admission proof, and the deadline and diagnostic report are explicitly not a revocation
+  protocol in the pinned design. The child never observes caller cancellation, so a caller that
+  settles or is cancelled can still authorize a later replacement, journal access or poller
+  start. The first pass's own evidence says "a detached child deliberately has no cross-process
+  cancellation channel" and treats the deadline as sufficient; that contradicts `design.md` ->
+  Normal MCP startup and recovery, final deadline paragraph, which requires the active attempt,
+  its deadline and the exact observation to be bound to the child without a fire-and-forget
+  launch or delayed cancellation notice, with cancellation and submission coordinated at the
+  broker admission boundary and a cancelled caller unable to authorize continuation. Work:
+  first withdraw the production retained-record replacement wiring that accepts the
+  environment-only context and keep it failing closed. Then bind each automatic attempt to a
+  private per-child admission boundary that the parent decides synchronously while that attempt
+  is still active and not expired. The replacement commit, journal access, and readiness plus
+  worker start must each obtain one one-shot grant as their last await, with only a synchronous
+  local expiry check and the effect after the grant. A missing channel, malformed attempt,
+  unauthenticated request or environment-only context must refuse with no fallback. If the exact
+  native/private launch integration needs a genuine unsettled contract choice, stop after the
+  safe correction and record the precise blocker and credible options for the owner; do not
+  present a deadline or report as sufficient. Files: `src/broker/launch-admission.js` (new),
+  `src/broker/availability.js`, `src/broker/portable-runtime.js`, `src/cli/main.js`,
+  `src/state/ownership.js`. Verify: extend `tests/recovery-admission-unit.test.mjs`,
+  `tests/authenticated-readiness-deadline.test.mjs`,
+  `tests/windows-storage-node-unit.test.mjs` and `tests/recovery-replacement-unit.test.mjs`, and
+  add `tests/launch-admission-unit.test.mjs`. Prove the parent grants only while the attempt is
+  active, denies after cancellation or expiry, and binds the request to the attempt and exact
+  child; prove the child refuses without the channel; prove a denied or withdrawn grant
+  suppresses each named effect and leaves the prior record untouched. `node --test` on the
+  affected files passes. Covers R6 and the `Startup ends at its original deadline` and `A
+  transition does not prove readiness or rollback` scenarios. Prerequisites: 6.1 and 7.1.
+  Portable synthetic units prove the decision and ordering semantics only, not real IPC timing,
+  native replacement or reboot persistence; rows 13-16 keep that qualification.
 
 ## 9. Exclusion across operation, drain and release
 
-- [ ] 9.1 Hold exclusion through journal work, polling and the complete drain. **Current.** Owner: SE. Work: hold
+- [ ] 9.1 Hold exclusion through journal work, polling and the complete drain. **Not started.
+  Prerequisites: 7.1 and 8.1; 8.1 is Current.** Owner: SE. Work: hold
   the lifetime handle across journal open, validation, replay, due expiry, readiness and polling with
   the committed cursor. Publish the successor's fresh channel key. Keep the existing authenticated
   `GET /v1/ready` exchange and final matching-instance check. Withdraw readiness, fence admission and
@@ -422,7 +395,7 @@ content.
   incomplete release if exact release is not established. Never force-stop or take over an unrelated
   broker. Files: `src/broker/portable-runtime.js` (and the listener only if needed). Verify:
   affected `tests/windows-storage-node-unit.test.mjs` records and existing portable-runtime unit
-  selections pass. Covers M1, R1 (truthful readiness) and R6. Prerequisites: 7.1 and 8.1.
+  selections pass. Covers M1, R1 (truthful readiness) and R6.
 
 ## 10. Entry-point restrictions and concurrent behavior
 
