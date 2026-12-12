@@ -11,11 +11,11 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 9 of 24 - Current (`8.2`).** Rows 1-7 and 8.1 Done. Section 8 is split into three
-independently finishable source results in real prerequisite order: the shared effect-claim cell and
-its synchronous claim protocol (8.1), the exact-child native launch that creates and transfers that
-cell (8.2), and the effect wiring that withdraws the queued IPC grant and the safe refusal (8.3).
-Rows 8.3 and 9-24 Not started; row 9.1 now depends on 8.3.
+**Status: Step 10 of 24 - Current (`8.3`).** Rows 1-7, 8.1 and 8.2 Done. Section 8 is split into
+three independently finishable source results in real prerequisite order: the shared effect-claim
+cell and its synchronous claim protocol (8.1), the exact-child native launch that creates and
+transfers that cell (8.2), and the effect wiring that withdraws the queued IPC grant and the safe
+refusal (8.3). Rows 8.3 and 9-24 Not started; row 9.1 depends on 8.3.
 
 After `19.1` archives this change, this file moves into the archive and becomes read-only. Receipts
 for `19.2`, `20.1` and `21.1` are recorded on the PR or status log, never by editing archived
@@ -400,8 +400,8 @@ before the claim invariants exist.
   This covers the decision semantics only; 8.2 adds the exact-child binding and 8.3 the effect wiring,
   and rows 13-16 keep real timing, native replacement and reboot persistence. Blocker: none.
 
-- [ ] 8.2 Implement the exact-child native launch and shared-cell transfer source. **Current.
-  Prerequisite: 8.1.** Owner: SE. Work: extend `native/ownership/proceed-ownership.cc` with one
+- [x] 8.2 Implement the exact-child native launch and shared-cell transfer source. **Done.**
+  Prerequisite: 8.1. Owner: SE. Work: extend `native/ownership/proceed-ownership.cc` with one
   `launchOwnershipChild` export. It creates the unnamed bounded non-executable section with
   `CreateFileMappingW` (`PAGE_READWRITE`, no execute), starts the child detached with
   `CreateProcessW` (no shell, no inherited lifetime-lock handle), duplicates the section handle and a
@@ -420,9 +420,45 @@ before the claim invariants exist.
   no execute permission on the section. `node --test` passes. Covers R6 and the exact-child binding
   half of the deadline paragraph. Prerequisite: 8.1 because the frame carries the 8.1 cell. Native
   build and load stay rows 13-15; no compiler or pinned runtime is used here. Blocker: none.
+  Evidence (source commit `a9f7c71`): the addon opens one unnamed 64-byte section with
+  `CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 64, nullptr)` and no
+  execute permission anywhere. It maps the section, writes the 8.1 cell body (control, version,
+  attempt tag, shared deadline) and then the magic with `InterlockedExchange`, before any child
+  exists. It starts the exact child with `CreateProcessW` by direct executable path
+  (`EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | DETACHED_PROCESS`, no shell, no custom
+  environment block), constrains inheritance to the bootstrap stdin pipe and NUL with
+  `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, and never lists or duplicates `g_lock_handle`. It
+  duplicates only the section handle and a `SYNCHRONIZE`-only parent process handle into that
+  child, writes one fixed 48-byte `BootstrapFrame` (magic `PXBF`, version, length, child-local
+  section handle, child-local parent handle, 16-byte attempt tag) to the child's stdin, then
+  resumes the child and closes its own process, thread and section handles without waiting. A
+  failure before resume terminates only this attempt's suspended child. The receipt exposes the
+  parent-side `readUInt32` (interlocked read) and `orUInt32` (one `InterlockedOr`) over the
+  mapping; the mapping is unmapped at environment teardown. `native-ownership.js` requires
+  `launchOwnershipChild` and exposes `launch`; a binary without it is refused with
+  `LIFETIME_LOCK_UNAVAILABLE`. `native-launch.js` builds the cell image from the 8.1 constants
+  (magic last), rejects an attempt identity in any argument, sends only
+  `{command, args, cwd, attempt, cellImage}` with no handle and no environment, requires absolute
+  Windows paths and a bounded argument array, and refuses an absent export, a non-48-byte frame,
+  a handle set other than `section, parent`, a different attempt, an invalid pid or a cell without
+  the two parent operations with `BROKER_UNAVAILABLE`. `node --test
+  tests/native-launch-unit.test.mjs tests/lifetime-lock-unit.test.mjs
+  tests/effect-claim-unit.test.mjs tests/launch-admission-unit.test.mjs
+  tests/recovery-admission-unit.test.mjs tests/recovery-replacement-unit.test.mjs
+  tests/enrollment-unit.test.mjs` -> 95/95 pass (8 new launch cases plus the extended loader and
+  source assertions, 72 focused adjacent). `node scripts/build.mjs` -> 65 production modules
+  parse. `openspec validate recover-unreachable-broker-ownership --strict` -> valid. Local Node
+  v26.13.0, development feedback only; the pinned Node 24.22.2 runtime is not used or qualified.
+  No native compile or load, no Windows API execution, no real shared memory, process launch,
+  state, broker, bot, Telegram, credentials, PR, archive, merge or publish. Prettier is not run
+  because this worktree has no installed dev dependencies and no install is authorized; row 12
+  covers the maintained format check. The seam is not imported by any production module and no
+  recovery effect is wired, so retained recovery stays withheld. Covers R6 and the exact-child
+  binding half of the deadline paragraph at the source boundary only; real timing, native
+  build/load and restart stay rows 13-16. Blocker: none.
 
-- [ ] 8.3 Wire the shared claim into each recovery effect and withdraw the safe refusal. **Not
-  started. Prerequisites: 8.1 and 8.2.** Owner: SE. Work: replace the queued IPC
+- [ ] 8.3 Wire the shared claim into each recovery effect and withdraw the safe refusal. **Current.
+  Prerequisites: 8.1 and 8.2.** Owner: SE. Work: replace the queued IPC
   `launch-admission` grant on the retained-record path with the 8.1 claim. Successor replacement
   submission, journal access, and readiness plus worker start each take one claim as the last
   synchronous step before the effect. The parent closes the cell synchronously at cancellation,
@@ -686,9 +722,10 @@ credential admission (3, 9).
 
 ## Actual and anticipated blockers
 
-- Actual blocker for the current row: none. Row 8.2 is executable with the existing checkout and
-  unit tooling: the native source and injected-adapter units need no compiler, native build or load,
-  or pinned runtime. Row 8.3 stays after 8.2 in the recorded order.
+- Actual blocker for the current row: none. Row 8.3 is executable with the existing checkout and
+  unit tooling: the effect wiring and its injected-adapter units need no compiler, native build or
+  load, or pinned runtime. It follows the done 8.1 claim protocol and 8.2 exact-child seam in the
+  recorded order.
 - Recorded prerequisite correction (closed): row 7.1 was reopened after its Done mark because it
   used path-based rename and had no bound publication. Its correction is verified above: the commit
   now runs only through the bound native replacement, and a missing binding refuses. Rows 2-6
