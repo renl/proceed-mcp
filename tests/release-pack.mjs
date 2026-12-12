@@ -110,8 +110,8 @@ try {
   await progress();
   const [packed] = JSON.parse(npmRun(['pack', '--json', '--pack-destination', run], stage));
   assert.equal(packed.name, '@meshimize/proceed-mcp');
-  assert.equal(packed.version, '0.1.0-preview.11');
-  assert.equal(packed.filename, 'meshimize-proceed-mcp-0.1.0-preview.11.tgz');
+  assert.equal(packed.version, '0.1.0-preview.12');
+  assert.equal(packed.filename, 'meshimize-proceed-mcp-0.1.0-preview.12.tgz');
   const packedHash = createHash('sha256')
     .update(await readFile(join(run, packed.filename)))
     .digest('hex');
@@ -167,8 +167,11 @@ try {
   }
   // Inspect actual installed tarball bytes, not a fabricated scoped pack fixture.
   const readme = await readFile(join(installed, 'README.md'), 'utf8');
-  assert.match(readme, /@meshimize\/proceed-mcp@0\.1\.0-preview\.1/);
-  assert.match(readme, /--package\s+@meshimize\/proceed-mcp@0\.1\.0-preview\.1\s+--\s+proceed-mcp/);
+  assert.match(readme, /@meshimize\/proceed-mcp@0\.1\.0-preview\.12/);
+  assert.match(
+    readme,
+    /npm install --global @meshimize\/proceed-mcp@0\.1\.0-preview\.12/,
+  );
   assert.doesNotMatch(readme, /(?:--package\s+|npm install[^\r\n]*\s)proceed-mcp@/);
   await writeFile(
     `${record}-readme.json`,
