@@ -238,7 +238,7 @@ test('the parent grants only while the attempt is active', () => {
   assert.equal(child.sent.at(-1).type, LAUNCH_ADMISSION_DENY);
 });
 
-test('a grant decided while active cannot admit a later boundary after cancellation', async () => {
+test('a queued grant resolves after cancellation and is not proof of effect submission', async () => {
   const setup = admission();
   const child = {
     sent: [],
@@ -258,11 +258,13 @@ test('a grant decided while active cannot admit a later boundary after cancellat
   const grant = child.sent.at(-1);
   assert.equal(grant.type, LAUNCH_ADMISSION_GRANT);
 
-  // Cancellation settles after the boundary decision but before the queued grant
-  // reaches the child. That decided boundary is the submission, so it resolves and
-  // the parent settles with uncertainty. Every later named boundary needs a fresh
-  // decision that the cancelled attempt denies, so no journal or worker start is
-  // admitted on the strength of the earlier grant.
+  // Observed: cancellation settles after the boundary decision but before the
+  // queued grant reaches the child, and the queued grant still resolves the
+  // boundary. That is only message delivery order in this transport. It does not
+  // show that the OS replacement, journal access or worker start was submitted
+  // before cancellation, so the production recovery path must not treat this grant
+  // as effect submission. It is withdrawn and refuses until a shared effect claim
+  // can be decided synchronously with cancellation.
   active = false;
   setup.setClock(DEADLINE - 1);
   setup.channel.deliver(grant);
@@ -285,6 +287,10 @@ test('the production wiring requires the private channel and has no environment-
   const main = await readFile(new URL('../src/cli/main.js', import.meta.url), 'utf8');
   const runtime = await readFile(new URL('../src/broker/portable-runtime.js', import.meta.url), 'utf8');
   const ownership = await readFile(new URL('../src/state/ownership.js', import.meta.url), 'utf8');
+  const availability = await readFile(
+    new URL('../src/broker/availability.js', import.meta.url),
+    'utf8',
+  );
 
   assert.match(main, /createLaunchAdmission\(/);
   assert.match(main, /process\.connected !== true/);
@@ -301,6 +307,23 @@ test('the production wiring requires the private channel and has no environment-
     ),
     false,
     'the replacement never falls back to a deadline-only admission',
+  );
+  // The guarded recovery effect wiring is withdrawn from production: the normal-MCP
+  // entry refuses a recovery observation, and availability never launches a
+  // recovery candidate. The runtime primitive stays for its isolated unit evidence
+  // but is not reachable from the normal-MCP path until a shared effect claim exists.
+  assert.match(main, /recoveryObservation !== null/);
+  assert.match(main, /effect-bound admission decision shared with cancellation/);
+  assert.equal(
+    /recovery:\s*recoveryObservation/.test(main),
+    false,
+    'the normal-MCP entry no longer forwards a recovery observation to the runtime',
+  );
+  assert.match(availability, /effect-bound admission decision shared with cancellation/);
+  assert.equal(
+    /startCandidate\('starting one recovery candidate/.test(availability),
+    false,
+    'availability launches no recovery candidate while the effect claim is missing',
   );
 });
 

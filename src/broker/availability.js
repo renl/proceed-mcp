@@ -7,7 +7,7 @@
 // only adopted after the authenticated secure channel and a matching lifecycle
 // envelope; an open port, a record or a successful spawn never stands in for that.
 import { spawn } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { connect } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { blockedPrerequisite, storageFailure } from '../errors.js';
@@ -48,16 +48,6 @@ export function startupTimeout() {
   return blockedPrerequisite(
     'the broker did not become ready within the startup deadline; inspect safe status before a new attempt (BROKER_STARTUP_TIMEOUT)',
     'BROKER_STARTUP_TIMEOUT',
-  );
-}
-
-// Settlement after this attempt submitted a recovery candidate whose replacement
-// may already have committed. The caller gets no readiness and no rollback claim:
-// the record is left untouched for a later attempt to verify again.
-export function startupUncertain() {
-  return blockedPrerequisite(
-    'a recovery candidate was launched for the retained ownership record and its outcome could not be confirmed within this attempt; leave the ownership record and state untouched and inspect safe status before a new attempt (BROKER_RECOVERY_UNCERTAIN)',
-    'BROKER_RECOVERY_UNCERTAIN',
   );
 }
 
@@ -292,19 +282,12 @@ export async function awaitSecureAvailability({
   const deadline = performance.now() + budgetMs;
   const remaining = () => deadline - performance.now();
   let launched = false;
-  // True only when this attempt submitted the retained-record recovery candidate.
-  // An ordinary absent-record launch creates rather than replaces, so it keeps the
-  // existing timeout classification.
-  let recoverySubmitted = false;
   let receiver = null;
   // Cancellation and expiry are admission gates, not observations: neither may
-  // admit another read, probe, launch or adoption after any awaited boundary. Once
-  // a recovery candidate was submitted, settlement reports uncertainty instead of
-  // claiming no effect.
+  // admit another read, probe, launch or adoption after any awaited boundary.
   const ensureActive = () => {
     const cancelled = signal?.aborted === true;
     if (!cancelled && remaining() > 0) return;
-    if (recoverySubmitted) throw startupUncertain();
     if (cancelled) {
       throw blockedPrerequisite('the startup attempt was cancelled', 'BROKER_UNAVAILABLE');
     }
@@ -312,20 +295,20 @@ export async function awaitSecureAvailability({
   };
   // One candidate per attempt, whichever path admitted it. The absolute instant
   // travels to the child so process-entry and startup latency are charged to this
-  // attempt, never to a fresh child budget. A recovery candidate also carries the
-  // exact retained-record observation bound to the child.
-  const startCandidate = (message, recovery = null) => {
+  // attempt, never to a fresh child budget.
+  const startCandidate = (message) => {
     // The launch is a side-effect submission: it is admitted only while this
     // attempt is still active, with no await between this gate and the launch.
     ensureActive();
     launched = true;
-    if (recovery !== null) recoverySubmitted = true;
     logger(message);
     // Every candidate carries its own attempt identity. The parent answers that
     // candidate's admission requests from `ensureActive`, so cancellation and
     // expiry are decided on this event loop, not inferred from environment input.
     const attempt = randomBytes(16).toString('hex');
-    const child = launch({ deadlineAt: Date.now() + remaining(), attempt, recovery });
+    // No recovery context is forwarded: the guarded recovery effect wiring is
+    // withdrawn until a shared effect claim can arbitrate cancellation.
+    const child = launch({ deadlineAt: Date.now() + remaining(), attempt, recovery: null });
     if (child !== null && typeof child?.on === 'function') {
       receiver = bindStartupReport(child, { attempt, isActive: ensureActive });
     }
@@ -399,9 +382,9 @@ export async function awaitSecureAvailability({
           admitRetainedRecovery === true &&
           record.schemaVersion === 3
         ) {
-          // Validate the retained participation and bind the candidate to the exact
-          // observed bytes. A changed, absent, mixed-release or downgraded record
-          // refuses with ownership untouched.
+          // Validate the retained participation exactly as before. A changed,
+          // absent, mixed-release or downgraded record refuses with ownership
+          // untouched.
           const retained = await readParticipatingOwnership(lockFile, {
             expected: { bytes: record.bytes },
           });
@@ -411,21 +394,19 @@ export async function awaitSecureAvailability({
               'the retained ownership record changed during recovery admission; ownership is left untouched',
             );
           }
-          // A definite transport refusal is the only admission to launch; an
-          // occupied or indeterminate port stays an uncertain state with no takeover.
+          // A definite transport refusal is the only admission to check. The
+          // guarded recovery effect wiring is withdrawn: a queued IPC grant cannot
+          // prove that replacement, journal access or polling was submitted before
+          // cancellation, so no recovery candidate is launched. An occupied or
+          // indeterminate port stays an uncertain state with no takeover.
           const probe = await probeOccupancy(port, {
             timeoutMs: Math.min(PROBE_TIMEOUT_MS, Math.max(1, remaining())),
           });
           ensureActive();
-          if (probe === 'refused' && !launched && typeof launch === 'function') {
-            // The child receives only the digest of the exact observed record, so it
-            // must observe the same bytes again before it may commit a successor.
-            startCandidate('starting one recovery candidate for the retained ownership record', {
-              observation: createHash('sha256').update(retained.bytes).digest('hex'),
-            });
-          }
-          if (probe === 'refused' && launched && receiver?.report() === STARTUP_CREDENTIAL_REPORT) {
-            throw credentialStartupFailure();
+          if (probe === 'refused') {
+            throw startupConflict(
+              'retained-record recovery requires an effect-bound admission decision shared with cancellation; the retained ownership record is left untouched and recovery is refused',
+            );
           }
         }
       }
@@ -433,9 +414,7 @@ export async function awaitSecureAvailability({
       try {
         await delay(Math.min(PROBE_SPACING_MS, remaining()), { signal });
       } catch {
-        // A cancelled delay is settlement through the same admission gates, so an
-        // attempt that already submitted a recovery candidate reports uncertainty
-        // instead of claiming nothing happened.
+        // A cancelled delay is settlement through the same admission gates.
         ensureActive();
         throw blockedPrerequisite('the startup attempt was cancelled', 'BROKER_UNAVAILABLE');
       }

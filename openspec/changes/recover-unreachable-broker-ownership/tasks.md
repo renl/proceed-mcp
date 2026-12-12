@@ -11,11 +11,11 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 9 of 22 - Current (`9.1`).** Rows 1-8 Done. Row 8.1 was reopened after
-independent review and corrected: the environment digest and deadline were withdrawn as
-authority, and each automatic attempt now obtains one private call-bound grant per named effect.
-Row 9.1 is Current. Rows 10-22 Not started. The grant-in-transport versus cancellation ordering
-case raised for 8.1 is resolved with a maintained unit and needs no row reopen.
+**Status: Step 8 of 22 - Current (`8.1`).** Rows 1-7 Done. Row 8.1 is reopened as the sole
+Current. The prior call-bound admission is not effect-bound: a grant decided before cancellation
+can still be delivered to the child after cancellation, and receipt of that queued grant does not
+prove that the OS replacement, journal open or poller start was submitted before cancellation.
+The guarded recovery effect wiring is withdrawn and fails closed. Rows 9-22 Not started.
 
 After `19.1` archives this change, this file moves into the archive and becomes read-only. Receipts
 for `19.2`, `20.1` and `21.1` are recorded on the PR or status log, never by editing archived
@@ -347,8 +347,8 @@ content.
 
 ## 8. Admission-boundary cancellation and deadline settlement
 
-- [x] 8.1 Bind cancellation and the original deadline to a call-bound admission boundary.
-  **Done after correction; the reopen history is retained.** Owner: SE. The first
+- [ ] 8.1 Bind cancellation and the original deadline to a call-bound admission boundary.
+  **Current (sole). Reopened; the prior Done mark is withdrawn.** Owner: SE. The first
   pass (`47937b2`) marked this row Done on an environment-only recovery context
   (`PROCEED_RECOVERY_OBSERVATION`, a lowercase SHA-256 digest) plus the propagated absolute
   deadline. That is not call-bound authority. A detached child accepts the environment as its
@@ -383,9 +383,10 @@ content.
   transition does not prove readiness or rollback` scenarios. Prerequisites: 6.1 and 7.1.
   Portable synthetic units prove the decision and ordering semantics only, not real IPC timing,
   native replacement or reboot persistence; rows 13-16 keep that qualification.
-  **Correction evidence - Done.** The safe correction `2ccb03e` withdrew the environment-only
-  production authority: `run serve` refuses an unbound recovery observation before it constructs a
-  runtime, and the spawn evidence was extended. The reconciliation added
+  **Prior correction evidence - insufficient, retained for history.** The earlier correction
+  `2ccb03e` withdrew the environment-only production authority: `run serve` refuses an unbound
+  recovery observation before it constructs a runtime, and the spawn evidence was extended. The
+  reconciliation added
   `src/broker/launch-admission.js`. `awaitSecureAvailability` generates one random 16-byte attempt
   per candidate, passes it through `launchAutomaticBroker` and `spawnDetachedBroker`, strips
   inherited attempt values, and answers that exact child's requests synchronously from
@@ -420,41 +421,55 @@ content.
   cross-process IPC timing, the native replacement or reboot persistence, which remain rows 13-16.
   The private channel is one per attempt. No cross-process revocation protocol is introduced: a
   grant is issued only while the attempt is active, and a later boundary needs a fresh grant.
-  **Prerequisite observation - grant in transport across cancellation (resolved, no reopen).**
-  A remaining ordering case was checked: `answerLaunchAdmission` sends GRANT after `ensureActive`,
-  so a GRANT can wait in transport while the parent cancellation settles and then reach the child
-  before only its local deadline. One deterministic unit observation (new case in
-  `tests/launch-admission-unit.test.mjs`, "a grant decided while active cannot admit a later
-  boundary after cancellation") drives the real parent and real child over a manually queued
-  transport: the parent grants `replacement` while active, the caller cancels, then the queued
-  GRANT is delivered at `deadlineAt - 1`. Observed order: the already-decided `replacement`
-  boundary resolves, the next `journal` boundary is denied and rejects `BROKER_UNAVAILABLE`, and
-  each settled boundary releases its timer. This matches the accepted semantics, so the reported
-  risk is disproved. Invariant: `design.md` -> Normal MCP startup and recovery paragraph 6
-  coordinates cancellation and *submission* at the broker admission boundary and adds "If a
-  replacement was submitted and its outcome is unknown at settlement, report uncertainty"; the
-  delta scenario `Startup ends at its original deadline` binds only an attempt that "has not
-  initiated replacement". The design evidence plan separates the two cases explicitly: "assert no
-  late replacement, journal open or poll" covers work not submitted before settlement, and "After a
-  submitted replacement with unknown result, assert uncertainty and no rollback claim" covers the
-  granted-but-unconfirmed commit observed here. The parent event loop is the single serialization
-  point: a grant issued
-  while the attempt is active is that boundary's submission, and cancellation after it did not win
-  that boundary. Every later boundary needs a fresh decision that `ensureActive` denies, and
-  `ensureActive` throws `startupUncertain()` (`BROKER_RECOVERY_UNCERTAIN`) for later cancellation
-  or expiry because `recoverySubmitted` is set at the candidate launch. A grant decided after
-  cancellation is impossible: nothing awaits between `isActive()` and `child.send`, and a request
-  observed at a cancelled or expired boundary is denied. No delayed cancellation notice is relied
-  on. Unreachable production recovery stays fail-closed: `startPortableRuntime` refuses without
-  `recovery.replacement.replace`, and `runServe` supplies only `enrollmentAdapterLoader()`, which
-  is null off win32-x64 and otherwise requires the unbuilt prebuilt. Local Node v26.13.0,
-  development feedback only: `node --test tests/launch-admission-unit.test.mjs` -> 12/12 pass.
-  Row 8.1 stays Done and row 9.1 stays Current. Covers R6 and the two named scenarios.
-  Drain and release under exclusion stay in 9.1 and entry-point restrictions in 10.1.
+  **Confirmed mismatch - a queued grant is not effect submission. Reopened.** The earlier
+  "resolved, no reopen" conclusion is withdrawn. The queued-transport unit only showed that a
+  GRANT decided while the parent was active can be delivered to the child after the caller
+  cancels, and that the child then resolves the boundary. It did not show that the OS replacement,
+  journal open or poller start was *submitted* before cancellation. Receipt of a queued grant is
+  message delivery order, not an effect-bound decision. The delta scenario `Startup ends at its
+  original deadline` applies when the attempt "has not initiated replacement": late completion
+  cannot authorize a transition, journal access or polling. The `design.md` Normal MCP startup and
+  recovery final deadline paragraph requires cancellation and *submission* to be coordinated at
+  the broker admission boundary, not via delayed IPC, and a cancelled caller cannot authorize
+  continuation. The prior unit is renamed to "a queued grant resolves after cancellation and is
+  not proof of effect submission" and now records the observation without claiming the risk is
+  resolved. Availability also treated a spawned recovery child as a submitted replacement
+  (`recoverySubmitted` at launch and `startupUncertain()` on settlement). Spawn is not replacement
+  submission either, so that classification is withdrawn.
+  **Mitigation - fail closed until a shared effect claim exists. Current.** The smallest safe
+  correction withdraws the guarded recovery effect wiring. `runServe` refuses any retained-record
+  recovery observation before it constructs a runtime and no longer forwards a recovery context.
+  `awaitSecureAvailability` no longer launches a recovery candidate: after the exact retained
+  record is revalidated and a definite transport refusal is observed, it fails closed with a
+  secret-free `BROKER_INSTANCE_CONFLICT` that leaves the record untouched. The 6.1 eligibility and
+  fail-closed checks remain, but the recovery launch itself is withheld. The ordinary
+  absent-record launch, its journal/ready grants and all legacy/refusal behavior are unchanged.
+  The bound replacement primitive and the runtime recovery branch remain as isolated unit
+  primitives, but they are not reachable from the normal-MCP path until a shared effect claim can
+  decide cancellation and effect submission synchronously across the parent and child. That shared
+  effect claim (an existing Architecture review candidate, not a new feature here) is the smallest
+  remaining interface requirement for row 8.1; no deadline, report, queued grant or launch may
+  stand in for it. Evidence: `node --test tests/launch-admission-unit.test.mjs
+  tests/recovery-admission-unit.test.mjs tests/authenticated-readiness-deadline.test.mjs
+  tests/recovery-replacement-unit.test.mjs tests/participating-record-unit.test.mjs
+  tests/lifetime-lock-unit.test.mjs tests/enrollment-unit.test.mjs` -> 115/115 pass.
+  `node --experimental-test-module-mocks --test tests/windows-storage-node-unit.test.mjs
+  tests/startup-token-environment.test.mjs tests/cold-start-credential-diagnostic.test.mjs` ->
+  178/178 pass. Adjacent `node --test tests/concurrent-owner-adapters-unit.test.mjs
+  tests/portable-wait-unit.test.mjs tests/portable-execution-cancel.test.mjs
+  tests/ordinary-exchange-deadline.test.mjs tests/wait-exchange-deadline.test.mjs
+  tests/local-client-abort.test.mjs` -> 141/141 pass. `node scripts/build.mjs` -> 63 production
+  modules parse. `openspec validate recover-unreachable-broker-ownership --strict` -> valid. Local
+  Node v26.13.0, development feedback only; the pinned Node 24.22.2 runtime is not used or
+  qualified. Prettier is not run because this worktree has no installed dev dependencies and no
+  install is authorized; row 12 covers the maintained format check. No native build/load, live
+  state, broker, bot, Telegram, credentials, spawned candidate, PR, archive, merge or publish.
+  Row 8.1 stays Current; row 9.1 stays Not started. Covers R6 and the two named scenarios. Drain
+  and release under exclusion stay in 9.1 and entry-point restrictions in 10.1.
 
 ## 9. Exclusion across operation, drain and release
 
-- [ ] 9.1 Hold exclusion through journal work, polling and the complete drain. **Current.
+- [ ] 9.1 Hold exclusion through journal work, polling and the complete drain. **Not started.
   Prerequisites: 7.1 and 8.1.** Owner: SE. Work: hold
   the lifetime handle across journal open, validation, replay, due expiry, readiness and polling with
   the committed cursor. Publish the successor's fresh channel key. Keep the existing authenticated

@@ -6,16 +6,10 @@
 // normal MCP startup". Mock transports do not prove real TLS, a native lock or a
 // real Windows recovery.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { registerHooks } from 'node:module';
 import { after, afterEach, beforeEach, test } from 'node:test';
 import { blockedPrerequisite } from '../src/errors.js';
-import {
-  LAUNCH_ADMISSION_DENY,
-  LAUNCH_ADMISSION_GRANT,
-  LAUNCH_ADMISSION_REQUEST,
-} from '../src/broker/launch-admission.js';
 
 const source = (path) => new URL(`../src/${path}`, import.meta.url).href;
 const RELEASE = '@meshimize/proceed-mcp@9.9.9';
@@ -246,7 +240,7 @@ test('reuses an authenticated matching broker before any recovery launch', async
   assert.equal(fake.probes.length, 0, 'reuse-first needs no occupancy probe');
 });
 
-test('admits one bounded recovery candidate bound to the exact observed record', async () => {
+test('refuses a retained participating record without an effect-bound claim and launches nothing', async () => {
   fake.exchanges = ['unreachable'];
   fake.probes = ['refused'];
   await assert.rejects(
@@ -254,38 +248,33 @@ test('admits one bounded recovery candidate bound to the exact observed record',
     (error) => {
       assert.equal(
         error.code,
-        'BROKER_RECOVERY_UNCERTAIN',
-        'settlement after a submitted replacement reports uncertainty',
+        'BROKER_INSTANCE_CONFLICT',
+        'a retained record is refused when recovery has no effect-bound admission',
       );
       assert.equal(/rollback|unchanged state|no effect/i.test(error.message), false);
       assert.equal(error.message.includes(token), false);
+      assert.match(error.message, /effect-bound admission decision shared with cancellation/);
+      assert.match(error.message, /left untouched/);
       return true;
     },
   );
-  assert.equal(fake.launches.length, 1, 'one launch per bounded attempt');
-  assert.equal(Number.isFinite(fake.launches[0].deadlineAt), true);
-  assert.equal(
-    fake.launches[0].recovery.observation,
-    createHash('sha256').update(record.bytes).digest('hex'),
-    'the child is bound to the digest of the exact observed record',
-  );
-  assert.equal(
-    fake.logs.some((line) => line.includes('recovery candidate')),
-    true,
-  );
+  assert.equal(fake.launches.length, 0, 'no recovery candidate is launched');
+  assert.equal(fake.probes.length > 0, true, 'a definite refusal was observed before refusing');
+  assert.deepEqual(fake.records[0].bytes, record.bytes, 'the retained record is untouched');
 });
 
-test('settlement after a submitted recovery never relaunches or adopts in the background', async () => {
+test('a refused retained record never relaunches or adopts in the background', async () => {
   fake.exchanges = ['unreachable'];
   fake.probes = ['refused'];
   await assert.rejects(
     call({ admitRetainedRecovery: true, launch: launchRecorder() }),
-    (error) => error.code === 'BROKER_RECOVERY_UNCERTAIN',
+    (error) => error.code === 'BROKER_INSTANCE_CONFLICT',
   );
   const launches = fake.launches.length;
   const reads = fake.reads.length;
   const exchanges = fake.exchanges.length;
   // No timer, queued launch or follow-up observation belongs to the settled attempt.
+  assert.equal(launches, 0, 'the refused attempt launched nothing');
   assert.equal(timers.size, 0, 'the settled attempt owns no timer');
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(fake.launches.length, launches, 'no background relaunch');
@@ -305,7 +294,7 @@ test('cancellation before submission admits no recovery candidate', async () => 
   assert.equal(fake.launches.length, 0, 'cancellation wins before the submission');
 });
 
-test('cancellation after submission reports an unknown replacement outcome', async () => {
+test('a retained record admits no replacement submission even when a launch hook exists', async () => {
   const controller = new AbortController();
   fake.exchanges = ['unreachable'];
   fake.probes = ['refused'];
@@ -316,12 +305,12 @@ test('cancellation after submission reports an unknown replacement outcome', asy
       launch: launchRecorder(() => controller.abort()),
     }),
     (error) => {
-      assert.equal(error.code, 'BROKER_RECOVERY_UNCERTAIN');
+      assert.equal(error.code, 'BROKER_INSTANCE_CONFLICT');
       assert.equal(/rollback/i.test(error.message), false, 'no rollback is claimed');
       return true;
     },
   );
-  assert.equal(fake.launches.length, 1, 'exactly one candidate was submitted');
+  assert.equal(fake.launches.length, 0, 'no candidate is launched and nothing is submitted');
 });
 
 test('a cancelled caller cannot authorize continuation, but another caller uses its own admission', async () => {
@@ -343,7 +332,7 @@ test('a cancelled caller cannot authorize continuation, but another caller uses 
   assert.equal(fake.launches.length, 0, 'the live broker needs no candidate');
 });
 
-test('the parent grants one bound admission while the attempt is active', async () => {
+test('a retained record requests no recovery admission because the guarded wiring is withdrawn', async () => {
   fake.exchanges = ['unreachable'];
   fake.probes = ['refused'];
   let child = null;
@@ -352,100 +341,12 @@ test('the parent grants one bound admission while the attempt is active', async 
       admitRetainedRecovery: true,
       launch: launchRecorder((value) => {
         child = value;
-        queueMicrotask(() =>
-          child.emit('message', {
-            type: LAUNCH_ADMISSION_REQUEST,
-            attempt: child.attempt,
-            id: '1',
-            boundary: 'journal',
-          }),
-        );
       }),
     }),
-    (error) => error.code === 'BROKER_RECOVERY_UNCERTAIN',
+    (error) => error.code === 'BROKER_INSTANCE_CONFLICT',
   );
-  assert.equal(child.sent.length, 1, 'exactly one decision replies to one request');
-  assert.equal(child.sent[0].type, LAUNCH_ADMISSION_GRANT);
-  assert.equal(child.sent[0].attempt, child.attempt);
-  assert.equal(child.sent[0].id, '1');
-});
-
-test('cancellation before a boundary decision denies that boundary', async () => {
-  const controller = new AbortController();
-  fake.exchanges = ['unreachable'];
-  fake.probes = ['refused'];
-  let child = null;
-  await assert.rejects(
-    call({
-      admitRetainedRecovery: true,
-      signal: controller.signal,
-      launch: launchRecorder((value) => {
-        child = value;
-        queueMicrotask(() => {
-          controller.abort();
-          child.emit('message', {
-            type: LAUNCH_ADMISSION_REQUEST,
-            attempt: child.attempt,
-            id: '2',
-            boundary: 'journal',
-          });
-        });
-      }),
-    }),
-    (error) => error.code === 'BROKER_RECOVERY_UNCERTAIN',
-  );
-  assert.equal(child.sent.length, 1);
-  assert.equal(child.sent[0].type, LAUNCH_ADMISSION_DENY);
-});
-
-test('expiry before a boundary decision denies that boundary', async () => {
-  fake.exchanges = ['unreachable'];
-  fake.probes = ['refused'];
-  let child = null;
-  await assert.rejects(
-    call({
-      admitRetainedRecovery: true,
-      launch: launchRecorder((value) => {
-        child = value;
-        queueMicrotask(() => {
-          advance(300);
-          child.emit('message', {
-            type: LAUNCH_ADMISSION_REQUEST,
-            attempt: child.attempt,
-            id: '3',
-            boundary: 'ready',
-          });
-        });
-      }),
-    }),
-    (error) => error.code === 'BROKER_RECOVERY_UNCERTAIN',
-  );
-  assert.equal(child.sent.length, 1);
-  assert.equal(child.sent[0].type, LAUNCH_ADMISSION_DENY);
-});
-
-test('a request for another attempt is never answered', async () => {
-  fake.exchanges = ['unreachable'];
-  fake.probes = ['refused'];
-  let child = null;
-  await assert.rejects(
-    call({
-      admitRetainedRecovery: true,
-      launch: launchRecorder((value) => {
-        child = value;
-        queueMicrotask(() =>
-          child.emit('message', {
-            type: LAUNCH_ADMISSION_REQUEST,
-            attempt: 'b'.repeat(32),
-            id: '4',
-            boundary: 'journal',
-          }),
-        );
-      }),
-    }),
-    (error) => error.code === 'BROKER_RECOVERY_UNCERTAIN',
-  );
-  assert.equal(child.sent.length, 0, 'an unbound request receives no grant or denial');
+  assert.equal(child, null, 'no recovery child was created');
+  assert.equal(fake.launches.length, 0, 'no recovery candidate launches');
 });
 
 test('an ordinary automatic launch is also bound to one private attempt', async () => {

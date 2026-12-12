@@ -492,9 +492,13 @@ async function runServe(argv, { stdout, stderr, env }) {
   // grant from this attempt over the exact child's IPC channel.
   const launchAttempt = launchAttemptFrom(env);
   const recoveryObservation = recoveryObservationFrom(env);
-  if (recoveryObservation !== null && launchAttempt === null) {
+  // The guarded recovery effect wiring is withdrawn until an admission decision
+  // can be shared synchronously with cancellation. A queued IPC grant cannot prove
+  // that replacement, journal access or polling was submitted before the caller
+  // cancelled, so production recovery refuses and leaves the record untouched.
+  if (recoveryObservation !== null) {
     throw blockedPrerequisite(
-      'the private recovery observation is not bound to a launch attempt; enrolled recovery is refused and ownership is left untouched (BROKER_INSTANCE_CONFLICT)',
+      'retained-record recovery requires an effect-bound admission decision shared with cancellation; this attempt is refused and ownership is left untouched (BROKER_INSTANCE_CONFLICT)',
       'BROKER_INSTANCE_CONFLICT',
     );
   }
@@ -607,13 +611,6 @@ async function runServe(argv, { stdout, stderr, env }) {
       startupDeadlineAt,
       loadEnrollmentAdapter: enrollmentAdapterLoader,
       admission,
-      recovery:
-        recoveryObservation === null
-          ? null
-          : {
-              observation: recoveryObservation,
-              replacement: enrollmentAdapterLoader(),
-            },
     });
   } finally {
     admission?.close();
