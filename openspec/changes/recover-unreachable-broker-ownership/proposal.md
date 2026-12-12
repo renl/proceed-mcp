@@ -7,20 +7,20 @@ An abrupt broker exit or an ordinary Windows host restart can leave a record tha
 ## Direction Check
 
 - **Subject:** The OpenCode operator and the pairing and approval history in state created and enrolled by the new Proceed release on Windows.
-- **Desired outcome:** Resume normal tool use on the same state after an abrupt broker exit or Windows restart, without repair or re-pairing.
-- **Threat/problem:** A retained record blocks restart, but replacing it blindly can admit two writers or pollers. Recovery requires proof that both owners use the same lifetime lock.
+- **Desired outcome:** Complete a new approval on the same journal and private pairing after an abrupt broker exit or Windows restart, without repair or re-pairing.
+- **Threat/problem:** A retained record blocks startup, but replacing it without proof can admit two writers or pollers. One broker-held OS lifetime lock and verified prior participation protect the state during recovery.
 
 ## What Changes
 
-**User story:** As a configured OpenCode user on Windows, I want the next normal broker-dependent tool call to work after an abrupt broker exit or Windows restart, so that I can use my existing approvals without repair.
+**User story:** As a configured OpenCode user on Windows, I want to complete a new approval after an abrupt broker exit or Windows restart, so that I can continue using the same journal and private pairing without repair.
 
 - On [supported Windows storage and runtime](design.md#candidate-windows-boundary), use ordinary first-time setup with the new release to create fresh state, pair privately, and complete the first authorized approval from configured OpenCode. The release verifies enrollment before the broker opens the journal or starts polling.
-- The next normal broker-dependent call starts or reuses one authenticated broker on that same state within the original 150-second budget. Replace only a verified record from a prior broker that used the same OS-held lifetime lock for that state. Refuse active or uncertain ownership when matching readiness cannot be verified.
-- Keep authenticated matching reuse and fail-closed results ahead of credential reports. Preserve credential selection, authentication, pairing, journal validation and replay, expiry, and cursor rules.
+- The next normal broker-dependent call starts or reuses one broker on that same state and verifies matching readiness within the original 150-second budget. Only the broker that holds the OS lifetime lock for that state can replace a verified record from a prior participant. Refuse active or uncertain ownership when matching readiness cannot be verified.
+- Keep authenticated matching reuse and fail-closed results ahead of credential reports. Preserve credential selection, authentication, pairing, journal validation and replay, expiry, polling cursor rules, and explicit authorized retrieval of retained outcomes.
 
 ### Boundary and Landing
 
-The first useful recovery is `proceed_get_approval` returning the same precommitted terminal result to the original principal and capability, with no Telegram exchange for that read. Prove this separately after abrupt broker exit and after restarting Windows with the broker running beforehand. A clean broker stop alone, an open listener, or a successful process launch does not prove recovery.
+The first useful recovery is one new approval through the normal OpenCode workflow on the same journal and private pairing. An authorized human explicitly approves the new request through the existing request-bound interaction, and the originating waiting call returns the matching approval. Observe this separately after abrupt broker exit and after an ordinary restart of the actual Windows host with the broker running beforehand. A saved-decision lookup or replay, a simulated restart, a clean broker stop alone, an open listener, or a successful process launch does not prove recovery.
 
 Fresh enrollment, lifetime exclusion, and guarded replacement land together against the current baseline. No separate foundation, deployment work, or other active change is required. Landing and exposure are separate decisions.
 
@@ -30,7 +30,7 @@ Fresh enrollment, lifetime exclusion, and guarded replacement land together agai
 - No recovery from an incompatible or unknown owner. No repair command, reset, file deletion, forced stop, process sweeper, or background retry.
 - No ownership inference from unreachability, missing or present PID, adapter count, timeout, record age, port result, or operator assertion.
 - No other-host, shared-state, or bot-wide exclusion guarantee. Do not broaden the scope to another platform or change Windows permission policy.
-- No journal rewrite or migration for recovery, credential change, pairing change, new authority, lost-call reattachment, or automatic agent resumption. Keep normal journal validation, replay, expiry, and cursor behavior.
+- No journal rewrite or migration for recovery, credential or pairing change, new authority, automatic resend or replay of prior calls or decisions, lost-call reattachment, or automatic agent resumption. Keep normal journal validation, replay, expiry, and cursor behavior.
 
 ## Capabilities
 
@@ -70,19 +70,21 @@ These are assertions in the pinned source, not results from a new run. Use the e
 
 ### Prospective Acceptance Evidence
 
-Use disposable state and synthetic authority only. For positive cases, precommit a terminal decision and a not-yet-due pending request. Record the paired user and chat identity, valid journal history, and terminal result before interruption. The terminal read must work without real Telegram or a request, acknowledgement, decision, or receipt write. Normal startup can still apply ordinary expiry and poller rules.
+Isolated checks use disposable enrolled Windows state and synthetic authority only. These acceptance outcomes do not authorize new runs or access to live resources. Establish the journal and private pairing before interruption. For each positive recovery case, observe one new request and its explicit approval through the existing waiting-call workflow. Verify that the broker uses the same journal and paired user and chat, with committed history and existing request authority intact under ordinary expiry rules. Do not use a saved-decision lookup or replay as recovery acceptance.
 
 | GIVEN | Action through normal use | Required assertion |
 |---|---|---|
 | The new release has no product state on supported Windows | Use supported initialization and private pairing, then use the normal configured OpenCode approval flow | The release creates fresh state and verifies its enrollment before the broker opens the journal or starts polling. The operator completes the first authorized approval. |
-| A qualified, enrolled broker exits abruptly without clean stop and leaves its participating record | Invoke `proceed_get_approval` from the still-connected configured OpenCode adapter with the original principal and capability | Exactly one authenticated broker serves the same state. The call returns the same terminal representation. Pairing, credentials, committed history, and the pending request remain intact. No repair action or re-pairing is needed. |
-| The same preconditions on a separate run, with the broker running before an ordinary Windows restart | Restart Windows normally. Reopen configured OpenCode and invoke the same tool | The same result follows without repair. Test the restart path independently of abrupt broker exit, whether Windows left valid participating ownership or cleanly stopped the broker. |
+| A qualified, enrolled broker exits abruptly without clean stop and leaves its participating record | Start a new approval from the still-connected configured OpenCode adapter. An authorized human explicitly approves it. | Exactly one broker reaches authenticated matching readiness and uses the same journal and pairing. The originating waiting call returns the matching explicit approval. No repair or re-pairing is needed. |
+| On a separate run, a qualified broker is running on enrolled state with the journal and private pairing established | Restart the actual Windows host normally. Reopen configured OpenCode and complete the same new-approval workflow. | The same result follows without repair, whether Windows left a valid participating record or cleanly stopped the broker. A simulation does not satisfy this case. |
 | Eligible retained ownership and several configured clients | Race normal calls and ordinary broker startup against the same state | At most one broker opens the journal and at most one update poller runs. Successful calls use the same authenticated winner. A matching active broker is reused. |
 | Existing state was created by an earlier release, or fresh creation and enrollment by this release cannot be verified | Invoke the normal tool, including when no ownership record remains | Do not enroll the state or enable recovery. Leave baseline behavior for ordinary non-enrolled use unchanged. |
 | A legacy or unknown record, uncertain state identity or participation, or a live holder whose readiness cannot be verified | Invoke the normal tool | Refuse within the startup deadline without a takeover, new poller, or durable-state changes. Missing PID, refused port, timeout, record age, and adapter count do not change the result. |
 
 ### Readiness
 
-Architecture owns the [feasibility review](design.md#readiness-and-scoped-review) of fresh-state enrollment, exact-record replacement under continuous exclusion, and persistence across Windows restart. Windows recovery and package behavior are unverified.
+In the prior abrupt-exit run, the successor started but did not reach journal access or authenticated readiness. The later diagnostics did not establish the cause. The failed startup remains relevant to the new approval outcome. Recovery is unverified. The required restart of the actual Windows host has not run.
+
+Architecture owns the [feasibility review](design.md#readiness-and-scoped-review) of fresh-state enrollment, verified record replacement under the broker-held lifetime lock, and persistence across Windows restart. Package behavior remains unverified.
 
 The unit-only restriction, independent review, and [npm distribution contract](../../specs/npm-distribution/spec.md#scenario-install-without-credential-side-effects) still apply. This scope correction does not authorize implementation or exposure.

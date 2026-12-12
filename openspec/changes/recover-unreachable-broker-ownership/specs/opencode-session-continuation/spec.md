@@ -2,34 +2,35 @@
 
 ### Requirement: Normal MCP use recovers enrolled ownership after interruption
 
-For eligible enrolled Windows state, the next normal broker-dependent call through configured OpenCode MUST start or adopt one authenticated broker on the same state after an abrupt broker exit or ordinary Windows restart. Startup MUST reuse a matching healthy broker under existing rules. Authenticated matching reuse and fail-closed results MUST precede credential reports.
+For eligible enrolled Windows state, the next normal broker-dependent call through configured OpenCode MUST start or reuse one broker after an abrupt broker exit or ordinary Windows restart. The call MUST verify authenticated matching readiness before proceeding. Recovery MUST allow the operator to complete one new approval on the same journal and private pairing under the existing request and human decision authority rules. Startup MUST reuse a matching healthy broker under existing rules. Authenticated matching reuse and fail-closed results MUST precede credential reports. A lookup or replay of a saved decision does not satisfy the recovery outcome.
 
-#### Scenario: The next configured tool call works after abrupt broker exit
+#### Scenario: A new approval works after abrupt broker exit
 
-- **GIVEN** the participating release created and enrolled the Windows state, the configured credential source is available, and private pairing, a committed terminal decision and a pending request exist
+- **GIVEN** the participating release created and enrolled the Windows state, the configured credential source is available, and the journal and private pairing are established
 - **AND** the participating broker exited abruptly, leaving a valid participating record but no holder of exclusion
-- **WHEN** the original authorized caller invokes `proceed_get_approval` through the still-connected configured OpenCode adapter with the same principal and retained capability
-- **THEN** the normal startup path starts or adopts exactly one authenticated broker for the same state within the startup deadline
-- **AND** the call returns the same precommitted terminal representation without a Telegram exchange for the read
-- **AND** the paired user and chat, credentials, committed history, and pending work retain their existing identity and authority, subject to ordinary expiry, without re-pairing or reconnecting the adapter.
+- **WHEN** an authorized caller prepares and submits one new approval request through the still-connected configured OpenCode adapter, and an authorized human explicitly approves that request while the call remains active
+- **THEN** normal startup verifies authenticated matching readiness of exactly one broker for the same state within the original startup deadline, before dependent approval work proceeds
+- **AND** that broker uses the same journal and private pairing, and the originating waiting call returns the matching explicit approval for the new request
+- **AND** recovery needs no repair, re-pairing, credential change, or manual reconnect of the adapter.
 
-#### Scenario: The next configured tool call works after an ordinary Windows restart
+#### Scenario: A new approval works after an ordinary Windows restart
 
-- **GIVEN** a configured broker is running on state created and enrolled by the participating release, with private pairing, a committed terminal decision and a pending request
-- **AND** after restart the configured credential source is available and either the state is safely stopped or a valid participating record remains with no holder of exclusion
-- **WHEN** after an ordinary restart of that Windows host, the original authorized caller reopens configured OpenCode and invokes `proceed_get_approval` with the same principal and retained capability
-- **THEN** normal startup starts or adopts exactly one authenticated broker on that state within the original startup deadline
-- **AND** the call returns the same precommitted terminal representation without a Telegram exchange for the read
-- **AND** the paired user and chat, credentials, committed history, and pending work retain their existing identity and authority, subject to ordinary expiry
-- **AND** the call needs no repair command, manual file action, reset, re-pairing, credential change, or journal rewrite.
+- **GIVEN** a configured broker is running on state created and enrolled by the participating release, with the journal and private pairing established
+- **AND** that Windows host has restarted normally, the configured credential source is available, and either the state is safely stopped or a valid participating record remains with no holder of exclusion
+- **WHEN** an authorized caller reopens configured OpenCode and prepares and submits one new approval request, and an authorized human explicitly approves that request while the call remains active
+- **THEN** normal startup verifies authenticated matching readiness of exactly one broker for the same state within the original startup deadline, before dependent approval work proceeds
+- **AND** that broker uses the same journal and private pairing, and the originating waiting call returns the matching explicit approval for the new request
+- **AND** recovery needs no repair command, manual file action, reset, re-pairing, credential change, or journal rewrite.
 
 #### Scenario: Recovery preserves authority and truthful readiness
 
 - **GIVEN** authenticated local startup completes after recovery
 - **WHEN** clients use the recovered broker
 - **THEN** existing credential selection, authentication, principal and capability checks, journal validation and replay, expiry, and polling cursor rules still apply
-- **AND** reading the terminal decision does not create a request, decide it again, write a receipt, or resume a lost call
-- **AND** startup does not resend a call that may already have reached the prior broker
+- **AND** the paired user and chat, credentials, committed history, and pending work retain their existing identity and authority, subject to ordinary expiry
+- **AND** explicit retrieval and acknowledgement of retained outcomes remain subject to the existing capability and principal rules, without duplicate decision effects
+- **AND** reading a terminal decision does not create a request, decide it again, write a receipt, or resume a lost call
+- **AND** startup does not resend a call that may already have reached the prior broker, replay a saved decision as a new outcome, or resume a lost call
 - **AND** recovery grants no owner, registration, request, or human decision authority
 - **AND** local readiness does not claim Telegram availability, human receipt, approval, or confirmed delivery.
 
@@ -83,7 +84,7 @@ If the required package is unavailable, incompatible, or cannot start under the 
 
 ### Requirement: Recovery requires verified lifetime exclusion and prior participation
 
-Before ownership replacement, journal access or polling, a participating broker MUST hold the OS-enforced lifetime lock for the exact trusted state across equivalent supported paths or ports. It MUST hold the lock through startup, operation and complete drain, or until process termination prevents further work. Recovery MUST verify that the exact retained record belongs to a prior broker that used the same lock and supported participating release.
+One OS-enforced lifetime lock MUST govern broker ownership for the exact trusted state across equivalent supported paths or ports. The participating broker itself MUST hold that lock before ownership replacement, journal access or polling. It MUST hold the lock through startup, operation and complete drain, or until process termination prevents further work. Recovery MUST verify that the exact retained record belongs to a prior broker that used the same lock and supported participating release.
 
 #### Scenario: Missing or uncertain proof refuses without takeover
 
