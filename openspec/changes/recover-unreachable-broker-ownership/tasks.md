@@ -88,7 +88,7 @@ content.
   executable now. Evidence: `src/state/enrollment.js` publishes
   `{schema_version, state_dir, creation_id}` through the maintained `writeFileAtomically` helper,
   and `initializeState` writes it before the configuration and includes it in attempt-owned rollback
-  and owner-only verification. `node --test tests/enrollment-unit.test.mjs` -> 4/4 pass.
+  and the shared state verification. `node --test tests/enrollment-unit.test.mjs` -> 4/4 pass.
   `node --experimental-test-module-mocks --test tests/windows-storage-node-unit.test.mjs` -> 83/83
   pass. `node scripts/build.mjs` -> 60 production modules parse. `openspec validate
   recover-unreachable-broker-ownership --strict` -> valid. Local Node v26.13.0, development feedback
@@ -98,13 +98,12 @@ content.
 ## 3. Native lifetime-exclusion source
 
 - [ ] 3.1 Implement the native lifetime-lock source and its injectable JS binding. **Current.**
-  Owner: SE. Work:
-  add `native/ownership/` Node-API 8 addon source for a dedicated stable lock object. Open the
-  existing object with data-read access, no sharing, open-existing disposition, no inheritance,
-  reparse refusal, and handle-relative verified directory, volume-serial and file-ID identity. Read
-  and compare the persisted generation. Root the handle outside garbage collection for the process
-  lifetime and never inherit or duplicate it. Never unlink the stable lock on normal stop, failure or
-  recovery. Add `src/state/lifetime-lock.js` with an injectable adapter,
+  Owner: SE. Work: add `native/ownership/` Node-API 8 addon source for a dedicated stable lock
+  object. Open the existing object with data-read access, no sharing, open-existing disposition, no
+  inheritance, reparse refusal, and handle-relative verified directory, volume-serial and file-ID
+  identity. Read and compare the persisted generation. Root the handle outside garbage collection for
+  the process lifetime and never inherit or duplicate it. Never unlink the stable lock on normal stop,
+  failure or recovery. Add `src/state/lifetime-lock.js` with an injectable adapter,
   `src/state/native-ownership.js` fixed-path loader and the dedicated path in `src/state/paths.js`.
   Verify: new `tests/lifetime-lock-unit.test.mjs` proves acquire, contend, identity-mismatch, refusal
   and release safety through the injected adapter. `node scripts/build.mjs` parses all touched
