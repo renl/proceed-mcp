@@ -1,41 +1,33 @@
 # Recover unreachable broker ownership
 
-**Status: Draft. Not ready for implementation or exposure.** No deployment or binary is qualified. Leave the current PC's unreachable ownership record and state untouched. Use the existing supported clean stop only if that same broker becomes authentically reachable and shutdown completion can be confirmed. A timeout, absent PID, or apparent exit does not permit a takeover.
-
 ## Why
 
 An abrupt broker exit or an ordinary Windows host restart can leave a record that blocks the next configured OpenCode tool call. The operator should be able to use that tool normally. Loss of local readiness does not show that the previous broker has stopped writing to the journal or polling Telegram.
 
 ## Direction Check
 
-- **Subject:** The operator's existing Proceed state, paired chat, and durable approval work in a qualified npm launch cohort.
-- **Desired outcome:** Resume normal configured tool use on the same enrolled state after an abrupt broker exit or an ordinary host restart, without re-pairing.
-- **Threat/problem:** A retained record blocks restart, but replacing it can admit two writers or pollers. The draft requires verified legacy launch retirement at cutover and verified lifetime exclusion and prior participation at recovery.
+- **Subject:** The OpenCode operator and the pairing and approval history in state created and enrolled by the new Proceed release on Windows.
+- **Desired outcome:** Resume normal tool use on the same state after an abrupt broker exit or Windows restart, without repair or re-pairing.
+- **Threat/problem:** A retained record blocks restart, but replacing it blindly can admit two writers or pollers. Recovery requires proof that both owners use the same lifetime lock.
 
 ## What Changes
 
-**User story:** As a configured OpenCode user on a qualified Windows deployment, I want the next normal broker-dependent tool call to work after the broker exits or Windows restarts, so that I can use my existing approvals without repairing the installation.
+**User story:** As a configured OpenCode user on Windows, I want the next normal broker-dependent tool call to work after an abrupt broker exit or Windows restart, so that I can use my existing approvals without repair.
 
-- After verified enrollment, the next normal broker-dependent call starts or adopts exactly one authenticated broker on the same state. Startup keeps the original 150-second budget and refuses if ownership or readiness cannot be verified.
-- Recovery requires OS-held lifetime exclusion for the exact state and proof that the prior owner participated in that same exclusion. Replace the verified record atomically under exclusion. Keep authenticated matching reuse and fail-closed results ahead of credential reports. Keep credential selection, authentication, pairing, journal validation and replay, expiry, and cursor rules.
-- The [selected design](design.md#candidate-windows-boundary) uses a first-party, in-process Node-API 8 addon with Windows `CreateFileW` no-share handle semantics. The candidate boundary is native Windows 11 x64, Node.js 24 x64 (first exact runtime `24.22.2`), and nonredirected local NTFS on that host. This boundary applies to recovery, not ordinary Windows storage admission. No other command gains recovery behavior.
-- [Ship the Windows x64 addon prebuilt](design.md#package-and-load-boundary) in the same `@meshimize/proceed-mcp` npm tarball, with no user compiler or install scripts. Packaging does not enforce deployment isolation. The binary and package are not qualified.
+- On [supported Windows storage and runtime](design.md#candidate-windows-boundary), use ordinary first-time setup with the new release to create fresh state, pair privately, and complete the first authorized approval from configured OpenCode. The release verifies enrollment before the broker opens the journal or starts polling.
+- The next normal broker-dependent call starts or reuses one authenticated broker on that same state within the original 150-second budget. Replace only a verified record from a prior broker that used the same OS-held lifetime lock for that state. Refuse active or uncertain ownership when matching readiness cannot be verified.
+- Keep authenticated matching reuse and fail-closed results ahead of credential reports. Preserve credential selection, authentication, pairing, journal validation and replay, expiry, and cursor rules.
 
 ### Boundary and Landing
 
-The smallest useful outcome is the first normal broker-dependent call after either interruption. `proceed_get_approval` returns the same precommitted terminal result with the original principal and capability, without contacting Telegram for that result. After an abrupt exit, this works with the OpenCode adapter still connected. After an ordinary Windows restart, the operator reopens configured OpenCode. Neither path requires re-pairing. A removed record, open listener, or successful process launch is not enough.
+The first useful recovery is `proceed_get_approval` returning the same precommitted terminal result to the original principal and capability, with no Telegram exchange for that read. Prove this separately after abrupt broker exit and after restarting Windows with the broker running beforehand. A clean broker stop alone, an open listener, or a successful process launch does not prove recovery.
 
-A manual recovery command would still need the same OS-held exclusion and participation proof. Asking the operator to invoke it adds a step without resolving the ownership risk, and it fails the ordinary-restart outcome. Use the lifetime exclusion in normal MCP startup instead. Exclusion, safe enrollment, and the guarded ownership transition are inseparable from this outcome. This change can land against the current baseline only as that complete increment once its safety conditions hold. No manual fallback, separate foundation landing, or active-change dependency is proposed.
-
-**Owner decision:** Accept recovery through ordinary npm for controlled cohorts that can prove a clean-stop cutover, or defer recovery under ordinary npm. A controlled cohort has an accountable deployment owner and a closed launch inventory for the exact state and bot. The deployment owner must quiesce legacy starts and account for all legacy launchers, adapters and detached children. The owner must then verify authenticated shutdown and complete drain of the exact prior broker, and verify retirement of all legacy launch routes before enrollment. The deployment must keep nonparticipating starts out while the broker runs or is stopped, including through reinstall and rollback. A package replacement or the absence of a process or ownership record is not proof of exclusion.
-
-The first normal configured MCP startup after that cutover enrolls the same state before journal access or polling. Enrollment does not convert a retained legacy record. It preserves existing configuration, keys, credential selection, pairing, journal and cursor. Only the exact qualified participating package may later restart, recover, or reinstall against enrolled state. Clean stop does not end enrollment. Rollback uses the same admitted artifact or leaves the state stopped, isolated and intact. There is no same-state legacy downgrade or handback.
-
-Fresh setup is not a fallback that this change performs. For the current unreachable case, it is a separate owner choice only with a separate bot and separate state, and only if the owner accepts that the new setup does not preserve the existing pairing or journal continuity. Do not start a second poller for the original bot while its old poller is uncertain.
+Fresh enrollment, lifetime exclusion, and guarded replacement land together against the current baseline. No separate foundation, deployment work, or other active change is required. Landing and exposure are separate decisions.
 
 ### Exclusions
 
-- No recovery for the current incident or from a legacy, incompatible, or unknown owner. No repair command, reset, file deletion, forced stop, process sweeper, or background retry.
+- No legacy or adopted state until a separate, verified clean-cutover design exists. No same-state downgrade. The current live incident is outside this change. Leave its record and state untouched.
+- No recovery from an incompatible or unknown owner. No repair command, reset, file deletion, forced stop, process sweeper, or background retry.
 - No ownership inference from unreachability, missing or present PID, adapter count, timeout, record age, port result, or operator assertion.
 - No other-host, shared-state, or bot-wide exclusion guarantee. Do not broaden the scope to another platform or change Windows permission policy.
 - No journal rewrite or migration for recovery, credential change, pairing change, new authority, lost-call reattachment, or automatic agent resumption. Keep normal journal validation, replay, expiry, and cursor behavior.
@@ -82,16 +74,15 @@ Use disposable state and synthetic authority only. For positive cases, precommit
 
 | GIVEN | Action through normal use | Required assertion |
 |---|---|---|
-| A controlled cohort has a closed launch inventory, verified legacy retirement with a sustained rollback fence, and authenticated completion of the exact prior broker's shutdown and drain | Install the exact participating package through ordinary npm and start it through configured OpenCode | The same state enrolls before journal access or polling. The original terminal result and existing pairing, keys, credential selection, history, pending work and cursor are preserved under normal validation, replay and expiry. |
+| The new release has no product state on supported Windows | Use supported initialization and private pairing, then use the normal configured OpenCode approval flow | The release creates fresh state and verifies its enrollment before the broker opens the journal or starts polling. The operator completes the first authorized approval. |
 | A qualified, enrolled broker exits abruptly without clean stop and leaves its participating record | Invoke `proceed_get_approval` from the still-connected configured OpenCode adapter with the original principal and capability | Exactly one authenticated broker serves the same state. The call returns the same terminal representation. Pairing, credentials, committed history, and the pending request remain intact. No repair action or re-pairing is needed. |
 | The same preconditions on a separate run, with the broker running before an ordinary Windows restart | Restart Windows normally. Reopen configured OpenCode and invoke the same tool | The same result follows without repair. Test the restart path independently of abrupt broker exit, whether Windows left valid participating ownership or cleanly stopped the broker. |
 | Eligible retained ownership and several configured clients | Race normal calls and ordinary broker startup against the same state | At most one broker opens the journal and at most one update poller runs. Successful calls use the same authenticated winner. A matching active broker is reused. |
-| Shutdown completion or launch retirement cannot be verified, including an outstanding detached child or an enabled legacy rollback route | Attempt in-place enrollment | Do not enroll or bypass existing startup rules. Leave uncertain ownership and state intact. |
+| Existing state was created by an earlier release, or fresh creation and enrollment by this release cannot be verified | Invoke the normal tool, including when no ownership record remains | Do not enroll the state or enable recovery. Leave baseline behavior for ordinary non-enrolled use unchanged. |
 | A legacy or unknown record, uncertain state identity or participation, or a live holder whose readiness cannot be verified | Invoke the normal tool | Refuse within the startup deadline without a takeover, new poller, or durable-state changes. Missing PID, refused port, timeout, record age, and adapter count do not change the result. |
 
 ### Readiness
 
-1. **Pickup blocker: cohort and enrollment feasibility.** If the owner accepts the scope, the deployment owner must identify one exact old-to-new cohort and supply evidence of completed shutdown, closed launch retirement and continued exclusion through rollback. Architecture must establish how guarded startup verifies state-bound cutover evidence without treating a stop message, operator assertion or absent record as enrollment authority. Neither prerequisite is verified.
-2. **Pickup blocker: native transition verification.** Architecture owns the [unverified feasibility gaps](design.md#readiness-and-scoped-review): bound exact-record replacement under lifetime exclusion, persistence across host restart, and admission revocation for a delayed child. Selecting the native mechanism does not verify these or change ordinary storage admission or private setup. The unit-only restriction stays in force.
-3. **Pickup authority is separate.** Exact product sign-off and implementation authorization against an agreed committed plan are not recorded here. After the blockers clear, the existing Proceed MCP Implementation lane owns implementation if separately authorized. This draft accepts no risk exception.
-4. **Distribution and exposure remain unverified.** The exact Windows package must qualify under the [npm distribution contract](../../specs/npm-distribution/spec.md#scenario-install-without-credential-side-effects), without a custom installer, user compiler, or install scripts. Independent review and authorized exact-package evidence must cover the normal OpenCode path, Windows lifetime exclusion and persistence, and the cohort's launch controls. Linux-runnable JavaScript/TypeScript units cannot establish those platform results. Record candidate-specific landing and exposure decisions separately.
+Architecture owns the [feasibility review](design.md#readiness-and-scoped-review) of fresh-state enrollment, exact-record replacement under continuous exclusion, and persistence across Windows restart. Windows recovery and package behavior are unverified.
+
+The unit-only restriction, independent review, and [npm distribution contract](../../specs/npm-distribution/spec.md#scenario-install-without-credential-side-effects) still apply. This scope correction does not authorize implementation or exposure.

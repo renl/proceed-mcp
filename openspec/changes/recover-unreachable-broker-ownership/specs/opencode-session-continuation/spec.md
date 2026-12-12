@@ -2,11 +2,11 @@
 
 ### Requirement: Normal MCP use recovers enrolled ownership after interruption
 
-After verified enrollment in a qualified npm launch cohort, the next normal broker-dependent call through configured OpenCode MUST automatically start or adopt one authenticated broker on the same state after an abrupt broker exit or ordinary host restart. A matching healthy broker MUST be reused under existing rules. Authenticated matching reuse and fail-closed results MUST precede credential reports.
+For eligible enrolled Windows state, the next normal broker-dependent call through configured OpenCode MUST start or adopt one authenticated broker on the same state after an abrupt broker exit or ordinary Windows restart. Startup MUST reuse a matching healthy broker under existing rules. Authenticated matching reuse and fail-closed results MUST precede credential reports.
 
 #### Scenario: The next configured tool call works after abrupt broker exit
 
-- **GIVEN** verified participating startup has enrolled the state, the configured credential source is available, and private pairing, a committed terminal decision and a pending request exist
+- **GIVEN** the participating release created and enrolled the Windows state, the configured credential source is available, and private pairing, a committed terminal decision and a pending request exist
 - **AND** the participating broker exited abruptly, leaving a valid participating record but no holder of exclusion
 - **WHEN** the original authorized caller invokes `proceed_get_approval` through the still-connected configured OpenCode adapter with the same principal and retained capability
 - **THEN** the normal startup path starts or adopts exactly one authenticated broker for the same state within the startup deadline
@@ -15,9 +15,9 @@ After verified enrollment in a qualified npm launch cohort, the next normal brok
 
 #### Scenario: The next configured tool call works after an ordinary Windows restart
 
-- **GIVEN** an enrolled, configured broker is running before an ordinary restart of the same Windows host, with private pairing, a committed terminal decision and a pending request
+- **GIVEN** a configured broker is running on state created and enrolled by the participating release, with private pairing, a committed terminal decision and a pending request
 - **AND** after restart the configured credential source is available and either the state is safely stopped or a valid participating record remains with no holder of exclusion
-- **WHEN** the original authorized caller reopens configured OpenCode and invokes `proceed_get_approval` with the same principal and retained capability
+- **WHEN** after an ordinary restart of that Windows host, the original authorized caller reopens configured OpenCode and invokes `proceed_get_approval` with the same principal and retained capability
 - **THEN** normal startup starts or adopts exactly one authenticated broker on that state within the original startup deadline
 - **AND** the call returns the same precommitted terminal representation without a Telegram exchange for the read
 - **AND** the paired user and chat, credentials, committed history, and pending work retain their existing identity and authority, subject to ordinary expiry
@@ -43,67 +43,27 @@ Automatic startup MUST treat a retained record as safely unowned only under `Rec
 - **WHEN** `pair`, `status`, `stop`, ordinary `serve`, or adapter close runs
 - **THEN** that operation does not initiate retained-record replacement.
 
-### Requirement: Enrollment requires verified deployment isolation
+### Requirement: Recovery enrollment is limited to fresh Windows state
 
-In-place enrollment through ordinary npm MUST be limited to an authorized controlled cohort with an accountable deployment owner and closed launch inventory for the exact state and bot. The deployment MUST exclude nonparticipating starts within the cohort's verified launch boundary while the broker runs or is stopped and throughout rollout, reinstall and rollback. This rule does not cover arbitrary executables under the same OS user.
+The participating release MUST enroll only fresh state it creates on supported Windows. It MUST verify enrollment for the exact state before broker journal access or polling. Incomplete or uncertain enrollment MUST NOT permit unguarded startup on that state. Legacy or adopted state is excluded until a separate, verified clean-cutover design exists. Installation, upgrade, clean stop, and record absence MUST NOT establish eligibility.
 
-#### Scenario: A verified clean cutover adopts existing state in place
+#### Scenario: Supported setup creates the first usable enrolled state
 
-- **GIVEN** a qualified cohort has verified authenticated shutdown completion and drain of the exact prior broker, retired all legacy launch routes, and can sustain that exclusion through rollback
-- **WHEN** the operator installs the admitted package through ordinary npm and starts it through configured OpenCode
-- **THEN** the guarded broker enrolls the same state before journal access or polling
-- **AND** the existing configuration, keys, credential selection, pairing, journal and cursor are preserved under normal validation, replay and expiry
-- **AND** the original authorized caller can retrieve the precommitted outcome with the same principal and capability, without re-pairing or manual stored-data edits.
+- **GIVEN** the participating release is installed on supported Windows with no product state, pairing, or durable work
+- **WHEN** the operator follows supported initialization and private pairing and uses the normal configured OpenCode approval workflow
+- **THEN** the release creates and enrolls fresh state before broker journal access or polling
+- **AND** the operator completes the first authorized approval interaction.
 
-#### Scenario: Unverified cutover does not enroll existing state
+#### Scenario: Existing state cannot enter recovery
 
-- **GIVEN** authenticated shutdown completion, full drain, or sustained legacy retirement is not verified, including when a child can still start or a legacy rollback route remains enabled
-- **WHEN** the operator upgrades or attempts in-place enrollment
-- **THEN** Proceed does not enroll the state, replace any retained ownership record or start a recovery poller
-- **AND** it leaves uncertain ownership and durable state intact and does not bypass existing startup and refusal rules.
-
-#### Scenario: Ordinary npm install or upgrade does not enroll state
-
-- **GIVEN** a new installation with no product state, pairing or durable work, or an existing installation outside a qualified cutover
-- **WHEN** the operator installs or upgrades through ordinary npm
-- **THEN** package replacement does not enroll state or change existing private setup or authority.
-
-#### Scenario: Ordinary first use still works without enrollment
-
-- **GIVEN** an ordinary npm installation with no product state, pairing or durable work
-- **WHEN** the operator follows supported setup and invokes the configured OpenCode approval workflow
-- **THEN** the operator can complete the first authorized approval interaction without enrollment.
-
-#### Scenario: Rollback cannot expose enrolled state to a nonparticipating version
-
-- **GIVEN** a deployment has enrolled state, including after a confirmed clean stop
-- **WHEN** startup, reinstall, or rollback would use a package other than the exact admitted artifact
-- **THEN** the cohort's verified launch controls keep that package from starting against the enrolled state or polling for its bot, including while stopped or during ownership replacement and drain
-- **AND** rollback uses only the same admitted artifact or leaves the enrolled state isolated, intact, and stopped.
-
-### Requirement: Cutover verifies exact prior shutdown and legacy launch retirement
-
-The deployment MUST quiesce legacy starts and verify retirement of all legacy launch routes, including configured launchers, old adapters, detached children and rollback targets. While legacy starts are quiesced, it MUST verify authenticated shutdown completion and full drain of the exact prior broker. Shutdown acceptance, operator assertion, ownership record absence, port refusal, package replacement and apparent process exit do not establish cutover.
-
-#### Scenario: Indirect evidence cannot establish cutover
-
-- **GIVEN** the deployment lacks verified authenticated shutdown completion and full drain of the exact prior broker
-- **WHEN** it has only shutdown acceptance, an operator assertion, an absent ownership record, a refused port, package replacement, or apparent process exit
-- **THEN** that evidence does not establish cutover.
-
-### Requirement: Configured startup verifies state-bound enrollment
-
-The first normal configured MCP startup after cutover MUST verify evidence bound to the exact state and enroll it before journal access or polling. It MUST NOT convert a retained legacy record to enroll. Enrollment MUST preserve configuration, keys, credential selection, pairing, journal and cursor under normal validation, replay and expiry. Incomplete or uncertain enrollment MUST NOT permit unguarded startup on that state. Recovery MUST remain unavailable until enrollment is verified.
-
-#### Scenario: Startup cannot convert a retained legacy record
-
-- **GIVEN** startup encounters a retained legacy ownership record on the state to be enrolled
-- **WHEN** a normal configured MCP call attempts in-place enrollment
-- **THEN** startup does not convert the record to enroll, fall back to unguarded startup, or enable recovery.
+- **GIVEN** state was created by an earlier release or adopted from another installation
+- **WHEN** a normal configured MCP call starts, even after a clean stop with no ownership record
+- **THEN** startup does not enroll the state or enable recovery
+- **AND** ordinary non-enrolled startup and refusal rules still apply.
 
 ### Requirement: Enrollment persists and limits use to the admitted package
 
-Qualification is limited to native Windows 11 x64, Node.js 24 x64, and nonredirected local NTFS on that host. Enrollment MUST persist through clean stop and package replacement. An absent ownership record alone MUST NOT admit enrolled startup. Only the exact qualified participating package and its admitted entry points may use enrolled state. There is no same-state legacy downgrade or handback.
+Qualification is limited to native Windows 11 x64, Node.js 24 x64, and nonredirected local NTFS on that host. Enrollment MUST persist through clean stop and package replacement. An absent ownership record alone MUST NOT admit enrolled startup. Only the exact qualified participating package and its admitted entry points may use enrolled state. Same-state downgrade is not supported.
 
 #### Scenario: Record absence does not end the enrolled restrictions
 
@@ -123,7 +83,7 @@ If the required package is unavailable, incompatible, or cannot start under the 
 
 ### Requirement: Recovery requires verified lifetime exclusion and prior participation
 
-Before ownership replacement, journal access or polling, a participating broker MUST hold OS-enforced lifetime exclusion for the exact trusted state regardless of equivalent supported paths or ports. It MUST hold exclusion through startup, operation and complete drain, or until process termination prevents further work under that ownership. Recovery MUST verify that the exact retained record belongs to a prior broker that used the same exclusion and supported participating release.
+Before ownership replacement, journal access or polling, a participating broker MUST hold the OS-enforced lifetime lock for the exact trusted state across equivalent supported paths or ports. It MUST hold the lock through startup, operation and complete drain, or until process termination prevents further work. Recovery MUST verify that the exact retained record belongs to a prior broker that used the same lock and supported participating release.
 
 #### Scenario: Missing or uncertain proof refuses without takeover
 
