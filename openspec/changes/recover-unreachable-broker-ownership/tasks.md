@@ -11,14 +11,16 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 19 of 25 - Current (`16.1`) - blocked at its pre-loss snapshot.** Rows 1-7, 8.1, 8.2,
-8.3, 9.1, 10.1, 11.1, 12.1, 13.1, 14.1, 15.1 and 16.0 Done. `16.1` (the one crash proof) executed
-its single authorized attempt on the corrected candidate `c53e1ba`. The run failed at the
-`before-state` snapshot before any abrupt loss: the proof tried to read the no-share `lifetime.lock`
-while the broker still held it. One authenticated schema-3 broker, pairing, one committed decision and
-one pending request were observed, but no crash, recovery, after-state identity equality or
-single-successor evidence exists. The failure is a test-only snapshot defect; the crash check itself
-did not execute and remains unrun. No rerun was made.
+**Status: Step 19 of 25 - Current (`16.1`) - blocked after the single authorized crash run.**
+Rows 1-7, 8.1, 8.2, 8.3, 9.1, 10.1, 11.1, 12.1, 13.1, 14.1, 15.1 and 16.0 Done. The test-only
+`lifetime.lock` observer defect was corrected in `3104ffb`, and the one authorized crash case then ran
+once on that clean candidate. The run reached and passed `before-state`, `exact-identity`,
+`abrupt-loss` and `next-connected-adapter-call`: the exact owned broker was killed abruptly, exactly
+one successor start was observed, and the changed state survived. The successor exited before
+`journal-open`, readiness publication or polling, and the same connected adapter's post-loss
+`get_approval` returned a `BROKER_UNAVAILABLE` tool error instead of the committed decision. No
+after-state identity equality, recovered decision, or single-successor readiness/poller evidence
+exists. No rerun was made; `17.1` and later rows are not advanced.
 
 Section 8 is split into three independently finishable source results in real prerequisite order:
 the shared effect-claim cell and its synchronous claim protocol (8.1), the exact-child native launch
@@ -27,8 +29,11 @@ and the safe refusal (8.3). The first authorized crash attempt (`2f0d125`) faile
 product work; its test-only root-guard blocker and the deeper stale-adoption source defect (`16.0`)
 are corrected. The corrected attempt on `c53e1ba` then reached the live broker and failed at the
 test's pre-loss `lifetime.lock` snapshot before any abrupt loss (see rows 16.0 and 16.1 and the
-blockers section). The crash check itself still has not executed. Rows 17.1-21.1 are Not started. Row
-11.1 recorded the maintained CI selection
+blockers section). The test-only observer defect was corrected in `3104ffb`, and the one authorized
+crash case then ran once on that clean candidate: the abrupt loss executed and exactly one successor
+started, but the successor exited before journal-open and the post-loss call returned
+`BROKER_UNAVAILABLE` (see row 16.1). The crash check has executed; the recovery result failed and
+remains blocked. Rows 17.1-21.1 are Not started. Row 11.1 recorded the maintained CI selection
 decision: the changed existing affected files are already CI-selected, the new units stay local-only
 under the recorded workflow-push denial, and no binding contract requires new CI registration.
 
@@ -879,9 +884,11 @@ before the claim invariants exist.
   unrun, and the ordinary Windows restart, real OpenCode client and installed package stay deferred.
   Blocker: none.
 
-- [ ] 16.1 Run the single authorized isolated interruption proof. **Current - blocked at the pre-loss
-  snapshot. The one corrected crash-case attempt ran on `c53e1ba` and failed before any abrupt loss, so
-  no crash check has executed.** Owner: SE on the
+- [ ] 16.1 Run the single authorized isolated interruption proof. **Current - blocked after the
+  single authorized crash run. The observer correction `3104ffb` let the run reach and execute the
+  abrupt loss and the post-loss call, but recovery failed: one successor started, exited before
+  journal-open, and the call returned `BROKER_UNAVAILABLE`. No after-state equality, recovered
+  decision, or single-successor readiness/poller evidence exists. No rerun.** Owner: SE on the
   disposable host. Prerequisites: rows 2-10 implemented, 16.0 complete (satisfied), and
   15.1 complete (which requires 13.1, 14.1 and the pinned runtime). Work: create fresh disposable
   state under `.scratch/restart-proof/`
@@ -900,8 +907,9 @@ before the claim invariants exist.
   OpenCode client or the user's installed package. The pinned design requires the restart case as a
   separate scenario. That case remains an owner post-deploy obligation and is never counted as
   passed. Covers R1 (abrupt-exit scenario), R6 and R7 in the real boundary.
-  **Result: the corrected authorized attempt ran on `c53e1ba` and failed at `before-state` before any
-  abrupt loss. The crash check did not execute and no rerun was made.**
+  **Prior result: the first corrected authorized attempt ran on `c53e1ba` and failed at `before-state`
+  before any abrupt loss; the crash check did not execute in that attempt. The observer correction and
+  the one later authorized crash run are recorded below.**
   Source and command: clean worktree HEAD `c53e1ba236cb06bee4b3f02450829616f422a805` (source
   correction `4b17a98f4a4bcf15647702fd17689283a3e178f4`; setup correction `65215bc`), target
   `30843c396c3db866c63e8c9ee5bc4e610738b91a`, staged official portable Node `v24.22.2 win32 x64`,
@@ -937,8 +945,9 @@ before the claim invariants exist.
   correction is test-only: take the `lifetime.lock` byte snapshot after the exact broker is confirmed
   terminated (when the OS closes the no-share handle), or omit that file from the pre-loss byte set
   and compare the persisted generation and identity through `participation` after recovery. It is
-  recorded here, not applied or rerun, because this was the single authorized crash-case execution
-  and a failure must preserve `16.1` without a rerun.
+  recorded then, not applied or rerun in that attempt. The observer defect was later corrected in
+  `3104ffb` under the authorized dispatch, and the single authorized crash run is recorded below; the
+  `c53e1ba` attempt itself was not replayed.
   Cleanup (separate from proof): `cleanup PASS`. The authenticated public `stop` exited 0,
   `broker.lock` is absent, every process observed in `owned-processes.jsonl` has an `exit` event and
   none is alive, the outer runner removed its synthetic credential directory (no
@@ -946,6 +955,57 @@ before the claim invariants exist.
   Evidence is retained under `.scratch/restart-proof/evidence-run-BzKmXV/` with the run directory
   `.scratch/restart-proof/run-BzKmXV/run-tb15yg/`. No live installation, real state, real credential,
   bot, Telegram account, provider egress, reboot or external configuration was used.
+  **Authorized observer-correction run at `3104ffb` (actual crash executed; recovery failed;
+  retained).** The dispatch-authorized observer correction committed as
+  `3104ffb3e4812ad99af7afa966eb1e5d5bc33e92` (parent `ee4e8e6`) changes only
+  `tests/automatic-startup-checkpoint.mjs`. It removes the pre-loss read of the intentionally no-share
+  `lifetime.lock`; the lock file stores only the persisted generation, so the proof now asserts the
+  byte-identical `enrollment.json` generation equals the authenticated participating-record generation
+  and compares that authenticated participation (generation, release, state identity, lock identity)
+  before and after recovery. The enrollment/config/credential byte checks and the journal prefix check
+  are unchanged. The delta scenario's required one committed terminal decision and one pending request
+  remain; the pending request is binding in the scenario GIVEN and was not removed. `node --check`
+  under the pinned runtime exited 0. Exact command from the clean worktree root:
+  `.scratch\node-v24.22.2-win-x64-inputs\node-v24.22.2-win-x64\node.exe tests\run-automatic-startup.mjs windows-interruption`.
+  Environment: Windows 11 Pro x64 10.0.26300, local non-redirected NTFS `C:`, staged official portable
+  Node `v24.22.2 win32 x64`, admitted prebuilt `prebuilds/win32-x64/proceed-ownership.node` 78,336
+  bytes SHA-256 `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d` (hash rechecked
+  before the run). Result: exit 1 in 8,223 ms; runner summary `assertions FAIL`, `cleanup UNVERIFIED`,
+  `checkpointExitCode 1`, `stderrBytes 0`, `worktreeCleanAfter true`; case
+  `AUTO-WINDOWS-ABRUPT-LOSS-CONNECTED-ADAPTER` `FAIL` with `detail.phase post-loss-observe`,
+  `detail.firstSchema 3`, `detail.postKind response`, `detail.postError BROKER_UNAVAILABLE`,
+  `detail.recoveryStarts 1`, `detail.liveOwnedProcesses 1`, `detail.samples 2`,
+  `detail.absentSamples 0`. Structured phase/result: `setup`, `connected-adapter`, `pair`,
+  `committed-decision`, `pending-request`, `before-state`, `exact-identity`, `abrupt-loss`,
+  `next-connected-adapter-call` and `post-loss-observe` completed; `after-state` and proof `cleanup`
+  were not reached. Observed before the failure: one schema-3 participating record; pairing completed;
+  one terminal decision approved and read back with the same `decision_id`; one later request pending
+  with more than ten minutes remaining; the authenticated before-state participation matched the
+  enrolled generation; exactly one `serve` child (`pid 38688`) was launched by the connected adapter
+  (`pid 36364`), opened the journal and one `getUpdates` poller; the proof killed exactly that broker
+  with `SIGKILL`; the participating record and its bytes were retained at loss and no clean `exit`
+  event appeared for it. After the loss: exactly one successor `serve` child (`pid 38484`, parent the
+  same adapter) started and recorded `credential-access`, then exited without `journal-open`,
+  `ready-publication` or a `telegram` poller. The same connected adapter's `get_approval` call returned
+  a tool error `BROKER_UNAVAILABLE`; it did not return the committed decision.
+  `liveOwnedProcesses 1` was the adapter, not a broker. The successor did not replace the retained
+  record; `broker.lock` still names the killed broker. The observable result is an actual abrupt-loss
+  execution with a failed recovery, not a pre-crash observer defect. The internal reason the successor
+  exited before journal-open is not proven by the retained evidence: the exact child writes no output
+  to the retained evidence, and no raw launch or startup error is preserved. No production change,
+  alternate runner, extra attempt or new test was made. This single result is retained for CoS
+  disposition.
+  Cleanup (separate from proof): all observed pids from `owned-processes.jsonl` (`36364`, `38484`,
+  `38688`, `30816`, `37796`) are absent; port `29972` has no listener; the outer runner removed the
+  synthetic credential directory (no `proceed-restart-proof-*` remains under the approved temp path);
+  `worktreeCleanAfter` is true. The runner reports `cleanup UNVERIFIED` because the authenticated
+  `stop` exited 0 but correctly did not remove the retained record of the dead broker, so the proof's
+  `closed` condition did not complete; the retained synthetic state is preserved as evidence under
+  ignored scratch and is not an orphan process. No live installation, real state, real credential,
+  bot, Telegram account, provider egress, reboot or external configuration was used. Evidence:
+  `.scratch/restart-proof/evidence-run-XrUMwY/summary.json` and
+  `.scratch/restart-proof/run-XrUMwY/run-D7CNg0/` (including `owned-processes.jsonl`,
+  `progress.json` and `result.json`). The earlier `c53e1ba` evidence remains retained separately.
   **Prior attempt at `2f0d125` (setup failure, retained):** the crash check did not execute.
   The maintained extension is committed at `2f0d125a814dd72ddcac6c82da03df229fd2f8b3` (four
   test-only files; parent `3660bd0`; product bytes `src`, `bin`, `prebuilds` and `package.json`
@@ -981,11 +1041,13 @@ before the claim invariants exist.
   The runner removed its synthetic credential directory in its `finally` block. No live installation,
   real state, real credential, bot, Telegram account or provider egress was used. `cleanup` is
   `PASS` (all observed processes absent); `cleanup-ready` is not claimed for the branch.
-  **Status: 16.1 is Current - blocked; the crash check remains unrun after the `c53e1ba` pre-loss
-  snapshot failure.** The earlier setup guard and the deeper source defect `16.0` remain corrected
-  and verified with portable unit evidence; the newly exposed test-only lock-snapshot defect is
-  recorded above but not applied. Nothing is claimed as passed here and no rerun was made. Rows
-  17.1-21.1 are not advanced.
+  **Status: 16.1 is Current - blocked after the single authorized crash run at `3104ffb`.** The
+  earlier setup guard, the deeper source defect `16.0` and the test-only `lifetime.lock` observer
+  defect remain corrected and verified. The crash check executed: the exact broker was terminated
+  abruptly and exactly one successor started, but the successor exited before journal-open and the
+  post-loss call returned `BROKER_UNAVAILABLE`. No recovered decision, after-state equality, or
+  single-successor readiness/poller evidence exists. No rerun was made. Rows 17.1-21.1 are not
+  advanced.
 
 ## 17. Independent candidate review
 
@@ -1068,11 +1130,12 @@ failed. Until then it stays unverified.
 Deferred / unrun (never counted as passed):
 
 - The separate Windows-restart acceptance case. Row 16 covers only abrupt broker interruption.
-- The single isolated abrupt-broker-interruption proof (16.1) is Current - blocked: the `2f0d125`
-  setup attempt failed and the corrected `c53e1ba` attempt failed at the test's pre-loss
-  `lifetime.lock` snapshot before any abrupt loss. The crash check itself has still not executed. It
-  is never counted as passed. No crash substitute, waiver, skip or permission bypass is recorded, and
-  the failed corrected attempt was not rerun.
+- The single isolated abrupt-broker-interruption proof (16.1) is Current - blocked after its one
+  authorized crash run. The `2f0d125` setup attempt failed, the `c53e1ba` attempt failed at the
+  test-only pre-loss `lifetime.lock` snapshot, and the corrected `3104ffb` run executed the actual
+  abrupt loss but its recovery successor exited before journal-open and the post-loss call returned
+  `BROKER_UNAVAILABLE`. The recovery result is never counted as passed. No crash substitute, waiver,
+  skip or permission bypass is recorded, and the failed run was not replayed.
 - A real OpenCode client and the user's installed package.
 - Recovery on other Windows or Node versions, emulation, redirected storage, or other platforms.
 - Reproducing the native prebuilt on a second host or toolchain, and npm publish or package
@@ -1122,10 +1185,10 @@ credential admission (3, 9).
   `.scratch/restart-proof/run-<id>/run-<id>` path (`isolated fixture root required`). No broker
   launched and no crash check executed. The guard now validates normalized resolved path segments
   against the declared trusted runner root and accepts the nested run directory without loosening
-  ancestry; it was syntax-checked and its predicate was statically exercised. A corrected crash run
-  was then made on `c53e1ba` and failed at the pre-loss snapshot (current blocker below). See row
-  16.1 for the exact command, result, evidence paths and sanitized comparisons. The staged Node
-  24.22.2 runtime and the exact prebuilt remain present.
+  ancestry; it was syntax-checked and its predicate was statically exercised. The test-only observer
+  defect was then corrected in `3104ffb`, and the one authorized crash run executed the actual loss
+  but recovery failed (see the current blocker below). See row 16.1 for the exact commands, results
+  and evidence paths. The staged Node 24.22.2 runtime and the exact prebuilt remain present.
   Row 13.1 built the Windows x64 prebuilt from the
   verified portable Node 24.22.2 input with MSVC 14.51.36231, and row 14.1 admitted exactly that
   artifact in the package `files` allowlist and the installed-byte digest, with the dry-run listing
@@ -1137,17 +1200,17 @@ credential admission (3, 9).
   install is authorized; it is not a CI gate (CI checks only `ci.yml`), so it is recorded as unrun,
   not a failure. The eight new unit files stay local-only under the recorded workflow-push denial. No
   binding contract requires new CI registration, so this is recorded, not a failed check.
-- Current blocker (16.1 pre-loss snapshot): the corrected authorized attempt on `c53e1ba` reached the
-  live broker and failed at the test's `before-state` snapshot. The proof reads `lifetime.lock` with
-  `readFile` while the broker holds it with `kShareNone` share mode 0, so Windows denies the open.
-  Pairing, one committed decision, one pending request and a single schema-3 broker with one journal
-  writer and one poller were observed, but no abrupt loss, recovery or after-state identity equality
-  occurred. This is a test-only snapshot defect, not a product defect. The smallest correction is to
-  snapshot the lock after confirmed process termination, or to compare the persisted generation and
-  identity through `participation` after recovery. It is recorded, not applied, and the failed
-  attempt was not rerun. Resolution owner: CoS (authorize the test-only correction and any single new
-  attempt). Resume trigger: the corrected test is authorized for the one remaining crash execution.
-  Evidence: `.scratch/restart-proof/evidence-run-BzKmXV/` and
+- Current blocker (16.1 post-loss recovery): the test-only `lifetime.lock` observer was corrected in
+  `3104ffb`, and the one authorized crash run then executed the actual abrupt loss. Exactly one
+  successor started, but it exited before `journal-open`, readiness publication or polling, and the
+  same connected adapter's post-loss `get_approval` returned `BROKER_UNAVAILABLE` instead of the
+  committed decision. The retained record was not replaced. The internal reason for the successor's
+  early exit is not proven by the retained evidence; no production change, extra attempt or rerun was
+  made. Resolution owner: CoS (disposition of the single failed crash result). Resume trigger: an
+  authorized corrective scope that preserves the actual crash proof. Evidence:
+  `.scratch/restart-proof/evidence-run-XrUMwY/summary.json` and
+  `.scratch/restart-proof/run-XrUMwY/run-D7CNg0/`. The earlier `c53e1ba` pre-loss evidence remains
+  retained at `.scratch/restart-proof/evidence-run-BzKmXV/` and
   `.scratch/restart-proof/run-BzKmXV/run-tb15yg/`.
 - Recorded prerequisite correction (closed): row 8.3 was reopened after its first Done mark because
   `availability.js` called `launchOwnershipChild` synchronously and the addon ran `CreateProcessW`
@@ -1165,13 +1228,14 @@ credential admission (3, 9).
 - Row 16 runtime and load prerequisites are closed: the verified portable Node 24.22.2 input is
   staged and the clean prebuilt load passed in 15.1. The stale-adopted-availability source defect
   (`16.0`) is corrected and verified with portable units. The maintained native interruption path was
-  executed once on `c53e1ba` and stopped at the test-only pre-loss snapshot, so `16.1` remains
-  blocked and no crash run has happened. See rows 16.0 and 16.1. Locally
-  present toolchain: Visual Studio Build Tools 2026 / MSVC
-  14.51.36231. Unverified and never passed here: the single isolated interruption proof (16.1), a
-  real broker and restart, and the native lock, launch and restart behavior of the artifact. The
-  retained `.scratch` input and `.scratch/native-ownership-build/` outputs are ignored and are
-  disposed by SE, the sole custodian, after the last native row or with the worktree.
+  corrected in `3104ffb` and executed once; the actual abrupt loss occurred and one successor
+  started, but recovery failed before journal-open and the post-loss call returned
+  `BROKER_UNAVAILABLE`. `16.1` remains blocked. See rows 16.0 and 16.1. Locally present toolchain:
+  Visual Studio Build Tools 2026 / MSVC 14.51.36231. Unverified and never passed here: the single
+  isolated interruption proof (16.1), a real broker and restart, and the native lock, launch and
+  restart behavior of the artifact. The retained `.scratch` input and
+  `.scratch/native-ownership-build/` outputs are ignored and are disposed by SE, the sole custodian,
+  after the last native row or with the worktree.
 - Anticipated blocker for rows 19.2-20: a workflow-file push may be denied, as a prior one was. This
   branch does not change `.github/workflows/ci.yml`, so the row 19.2 push carries no workflow-file
   change and the recorded workflow-push denial should not trigger. If any push or PR creation is
