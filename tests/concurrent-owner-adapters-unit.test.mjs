@@ -434,3 +434,71 @@ for (const owner of ['foreign', 'shared'])
       }
     },
   );
+
+// Row 10.1 (M1): a manually started matching broker is reused by independent
+// adapters. Closing one adapter releases only that adapter's registration and
+// pending call; it never stops the manual broker, removes its committed state or
+// lets a later adapter duplicate the winner.
+test(
+  'MANUAL-BROKER: a manually started matching broker is reused and is not stopped when an adapter closes',
+  { timeout: 4000 },
+  async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const h = await fixture();
+    let brokerStops = 0;
+    const stopBroker = h.broker.close.bind(h.broker);
+    h.broker.close = async () => {
+      brokerStops += 1;
+      return stopBroker();
+    };
+    try {
+      const a = h.adapter();
+      const b = h.adapter('foreign');
+      const [ra, rb] = await Promise.all([a.binding.ensure(), b.binding.ensure()]);
+      assert.notEqual(
+        ra.registration_id,
+        rb.registration_id,
+        'each adapter has its own registration lifetime',
+      );
+      const pa = await prepare(a);
+      const pb = await prepare(b);
+      const pendingA = a.ex.execute('request_approval', input(pa));
+      const pendingB = b.ex.execute('request_approval', input(pb));
+      await turns();
+      assert.equal(waits(h).length, 2, 'the manual broker admits both adapter waits');
+      const transactionsBefore = h.transactions.length;
+      const pairingBefore = h.broker.pairing();
+
+      // The adapter that reused the manual broker closes. Its in-flight call ends
+      // under the existing lost-call semantics, but the broker keeps serving the
+      // other adapter with its committed state and pairing intact.
+      await a.ex.close();
+      assert.equal((await pendingA).isError, true, 'closing an adapter loses only its own call');
+      assert.equal(brokerStops, 0, 'adapter close never stops the manual broker');
+      assert.deepEqual(h.broker.pairing(), pairingBefore, 'pairing survives adapter close');
+      assert.equal(h.transactions.length, transactionsBefore, 'adapter close commits nothing');
+
+      await h.decide(pb, 'approved', 2);
+      const resultB = success(await pendingB);
+      assert.equal(resultB.request_id, pb.request_id);
+      assert.equal(resultB.resolution, 'approved');
+      assert.equal(
+        success(await b.ex.execute('get_approval', auth(pb))).resolution,
+        'approved',
+        'the sibling adapter still reads through the same broker',
+      );
+
+      // A later adapter reuses the same broker instance and reads the same
+      // committed request, so the winner is neither replaced nor duplicated.
+      const c = h.adapter('shared');
+      await c.binding.ensure();
+      const readA = success(await c.ex.execute('get_approval', auth(pa)));
+      assert.equal(readA.request_id, pa.request_id);
+      assert.equal(readA.resolution, 'pending', 'closing an adapter is not cancellation');
+      assert.equal(brokerStops, 0, 'the shared manual broker is still not stopped');
+    } finally {
+      await h.close();
+      t.mock.timers.reset();
+    }
+  },
+);

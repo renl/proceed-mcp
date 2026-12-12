@@ -11,11 +11,12 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 12 of 24 - Current (`10.1`).** Rows 1-7, 8.1, 8.2, 8.3 and 9.1 Done. Section 8 is
-split into three independently finishable source results in real prerequisite order: the shared
+**Status: Step 13 of 24 - Current (`11.1`).** Rows 1-7, 8.1, 8.2, 8.3, 9.1 and 10.1 Done. Section 8
+is split into three independently finishable source results in real prerequisite order: the shared
 effect-claim cell and its synchronous claim protocol (8.1), the exact-child native launch that
 creates and transfers that cell (8.2), and the effect wiring that withdraws the queued IPC grant and
-the safe refusal (8.3). Rows 10.1-24 Not started; row 10.1 depends on 6.1 and 9.1 (satisfied).
+the safe refusal (8.3). Rows 11.1-24 Not started; row 11.1 needs the unit files from rows 2-10,
+which now exist.
 
 `8.3` was reopened in this checkpoint after CoS found a prerequisite defect in the first pass: the
 recovery path still performed `CreateProcessW` inline on the parent's settlement thread, so a slow
@@ -591,7 +592,7 @@ before the claim invariants exist.
 
 ## 10. Entry-point restrictions and concurrent behavior
 
-- [ ] 10.1 Restrict retained-record replacement to normal MCP startup and keep live holders safe.
+- [x] 10.1 Restrict retained-record replacement to normal MCP startup and keep live holders safe.
   Owner: SE. Work: `pair`, `status`, `stop`, ordinary `serve` and adapter close never initiate
   retained-record replacement. Every participating entry point that can act on enrolled state takes
   the same lifetime lock or refuses before journal or poller work. A manually started matching
@@ -599,7 +600,28 @@ before the claim invariants exist.
   authenticated matching winner. A winning record is never replaced, drained or duplicated. Files:
   `src/cli/main.js`, `src/broker/portable-runtime.js`. Verify: extend
   `tests/concurrent-owner-adapters-unit.test.mjs` and `tests/recovery-admission-unit.test.mjs`.
-  `node --test` passes. Covers R2 and M1. Prerequisites: 6.1 and 9.1.
+  `node --test` passes. Covers R2 and M1. Prerequisites: 6.1 and 9.1. **Done.** Evidence:
+  `runMcp` is the only production caller that passes `admitRetainedRecovery: true`; `pair` calls
+  `awaitSecureAvailability` without it, and `status`, `retry`, `stop` and ordinary `serve` never
+  launch or replace a retained record. `serve` opens the recovery child only through the
+  exact-child `readBootstrapFrame` and the transferred shared cell, so an observation environment
+  value alone cannot construct recovery. Both ordinary `serve` branches supply
+  `loadEnrollmentAdapter`, so a participating entry point takes the lifetime gate and refuses before
+  journal or poller work. `node --test tests/concurrent-owner-adapters-unit.test.mjs
+  tests/recovery-admission-unit.test.mjs` -> 29/29 pass (5 added: four entry-point/admission cases
+  plus the manual-broker reuse case; the non-opt-in path never calls either launch hook, never
+  revalidates participation and leaves the record bytes untouched; concurrent callers adopt the same
+  authenticated record with no probe or launch; a manually started broker keeps its pairing,
+  committed requests and sibling adapter after one adapter closes and is never stopped). `node
+  scripts/build.mjs` -> 65 production modules parse. `openspec validate
+  recover-unreachable-broker-ownership --strict` -> valid. Local Node v26.13.0, development feedback
+  only; the pinned Node 24.22.2 runtime is not used or qualified. No native build/load, real shared
+  memory, process launch, real state, broker, bot, Telegram, credentials, PR, archive, merge or
+  publish. Prettier is not run because this worktree has no installed dev dependencies and no
+  install is authorized; row 12 covers the maintained format check. Covers R2 (entry-point
+  restriction) and M1 (manual-broker reuse, authenticated-winner reuse, no replacement or
+  duplication at this seam). The ordinary Windows-restart case, native load and CI stay rows 11-20
+  and are never counted as passed here. Blocker: none.
 
 ## 11. Maintained CI unit coverage registration
 
@@ -806,9 +828,9 @@ credential admission (3, 9).
 
 ## Actual and anticipated blockers
 
-- Actual blocker for the current row: none. Row 9.1 is verified above with 116/116 focused unit
-  cases, parse, strict validation and reused unchanged evidence. Current is 10.1, which builds on the
-  satisfied 6.1 and 9.1 prerequisites.
+- Actual blocker for the current row: none. Row 10.1 is verified above with 29/29 focused unit
+  cases, parse and strict validation. Current is 11.1, which needs the unit files from rows 2-10;
+  they now exist. Row 11.1 is not blocked by the pinned runtime.
 - Recorded prerequisite correction (closed): row 8.3 was reopened after its first Done mark because
   `availability.js` called `launchOwnershipChild` synchronously and the addon ran `CreateProcessW`
   inline in the exported N-API call. The correction prepares the closeable claim first and runs the

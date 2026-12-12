@@ -8,11 +8,21 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { after, afterEach, beforeEach, test } from 'node:test';
 import { blockedPrerequisite } from '../src/errors.js';
 
 const source = (path) => new URL(`../src/${path}`, import.meta.url).href;
+// Row 10.1 reads the two production entry points as text so the entry-point
+// restriction is asserted on the portable seam: only normal configured MCP opts
+// into retained recovery, and the recovery child needs the native transferred
+// cell rather than an environment value alone.
+const mainSource = readFileSync(new URL('../src/cli/main.js', import.meta.url), 'utf8');
+const availabilitySource = readFileSync(
+  new URL('../src/broker/availability.js', import.meta.url),
+  'utf8',
+);
 const RELEASE = '@meshimize/proceed-mcp@9.9.9';
 const token = 'SYNTHETIC_PRIVATE_CONTROL';
 const record = {
@@ -629,4 +639,121 @@ test('a slow exact-child launch cannot delay settlement and a late completion ca
   assert.equal(launched.claim.closed, true, 'the late completion cannot reopen the cell');
   assert.equal(fake.reads.length, readsAfterSettlement, 'no follow-up ownership observation');
   assert.equal(fake.exchanges.length, exchangesAfterSettlement, 'no follow-up readiness exchange');
+});
+
+// Row 10.1 (R2): only the normal configured MCP startup may admit retained-record
+// recovery. Every ordinary CLI entry point must leave an eligible retained record
+// untouched, so the production opt-in is asserted where it lives, not copied.
+test('retained-record recovery admission is wired only into the normal configured MCP startup', () => {
+  const optIns = mainSource.match(/admitRetainedRecovery:\s*true/g) ?? [];
+  assert.equal(optIns.length, 1, 'exactly one production entry point opts into recovery');
+
+  const serve = mainSource.indexOf('async function runServe(');
+  const pair = mainSource.indexOf('async function runPair(');
+  const mcp = mainSource.indexOf('async function runMcp(');
+  const status = mainSource.indexOf('async function runStatus(');
+  const stop = mainSource.indexOf('async function runStop(');
+  assert.ok(
+    serve >= 0 && serve < pair && pair < mcp && mcp < status && status < stop,
+    'the entry points are present in their expected order',
+  );
+
+  const optIn = mainSource.indexOf('admitRetainedRecovery: true');
+  assert.ok(optIn > mcp && optIn < status, 'the opt-in lives only inside runMcp');
+
+  // Ordinary serve, pair, status and stop never carry the recovery opt-in.
+  for (const [label, slice] of [
+    ['ordinary serve', mainSource.slice(serve, pair)],
+    ['pair', mainSource.slice(pair, mcp)],
+    ['status/retry', mainSource.slice(status, stop)],
+    ['stop', mainSource.slice(stop)],
+  ]) {
+    assert.equal(
+      slice.includes('admitRetainedRecovery'),
+      false,
+      `${label} must not enable retained-record recovery`,
+    );
+  }
+
+  // Every ordinary serve branch that can open the journal supplies the
+  // enrollment/lifetime gate, so a participating entry point takes the same
+  // exclusion or refuses before journal or poller work.
+  const gatedServe = (
+    mainSource.slice(serve, pair).match(/loadEnrollmentAdapter: enrollmentAdapterLoader/g) ?? []
+  ).length;
+  assert.ok(gatedServe >= 2, 'both ordinary serve branches take the lifetime gate');
+});
+
+// Row 10.1 (R2): the retained-record decision is an explicit normal-MCP opt-in,
+// never environment context. The availability seam reads no environment, and the
+// recovery child acts only with the native exact-child bootstrap frame and the
+// transferred shared cell, so an observation string alone forges nothing.
+test('environment context alone cannot forge retained-record admission', () => {
+  const seamStart = availabilitySource.indexOf(
+    'export async function awaitSecureAvailability(',
+  );
+  assert.ok(seamStart >= 0, 'the availability seam is present');
+  const seam = availabilitySource.slice(seamStart);
+  assert.equal(seam.includes('process.env'), false, 'the admission seam reads no environment');
+  assert.match(seam, /admitRetainedRecovery = false/, 'the admission decision defaults closed');
+
+  const serve = mainSource.indexOf('async function runServe(');
+  const pair = mainSource.indexOf('async function runPair(');
+  const serveBody = mainSource.slice(serve, pair);
+  assert.ok(
+    serveBody.includes('readBootstrapFrame('),
+    'serve requires the exact-child bootstrap frame',
+  );
+  assert.ok(
+    serveBody.includes('openChildEffectClaim('),
+    'serve requires the transferred shared cell',
+  );
+  assert.ok(
+    serveBody.includes('recoveryObservationFrom('),
+    'serve binds the observation only to the transferred cell',
+  );
+  assert.ok(
+    serveBody.includes('loadNativeOwnershipAdapter()'),
+    'the shared cell is opened through the admitted native binding',
+  );
+});
+
+// Row 10.1 (R2): a non-participating caller (pair, status, stop, ordinary serve)
+// never initiates retained-record replacement. Even with both launch hooks wired,
+// the missing opt-in leaves the eligible retained record untouched and the attempt
+// ends in bounded non-success.
+test('a non-participating caller never initiates retained-record replacement', async () => {
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  await assert.rejects(
+    call({ launch: launchRecorder(), launchRecovery: recoveryRecorder() }),
+    (error) => error.code === 'BROKER_STARTUP_TIMEOUT',
+  );
+  assert.equal(fake.launches.length, 0, 'no ordinary candidate is launched');
+  assert.equal(fake.recoveryLaunches.length, 0, 'no retained-record candidate is launched');
+  assert.equal(fake.participatingReads, 0, 'participation is not revalidated without the opt-in');
+  assert.equal(fake.probes.length > 0, true, 'a definite refusal was observed before refusing');
+  assert.deepEqual(fake.records[0].bytes, record.bytes, 'the retained record is untouched');
+});
+
+// Row 10.1 (M1): concurrent callers adopt only the authenticated matching live
+// holder. The winner's record is reused, never replaced, drained or duplicated.
+test('concurrent callers reuse the authenticated live holder without replacing its record', async () => {
+  fake.exchanges = ['ready', 'ready'];
+  const first = await call({
+    admitRetainedRecovery: true,
+    launch: launchRecorder(),
+    launchRecovery: recoveryRecorder(),
+  });
+  const second = await call({
+    admitRetainedRecovery: true,
+    launch: launchRecorder(),
+    launchRecovery: recoveryRecorder(),
+  });
+  assert.equal(first, record);
+  assert.equal(second, record);
+  assert.equal(fake.launches.length, 0, 'an authenticated holder needs no ordinary launch');
+  assert.equal(fake.recoveryLaunches.length, 0, 'a live holder is never replaced');
+  assert.equal(fake.probes.length, 0, 'reuse never probes occupancy');
+  assert.deepEqual(fake.records[0].bytes, record.bytes, 'the matching record is untouched');
 });
