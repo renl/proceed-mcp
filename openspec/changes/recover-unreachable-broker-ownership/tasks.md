@@ -11,8 +11,8 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 19 of 25 - Current (`16.1`) - blocked after the authorized crash run and one
-diagnostic repetition.**
+**Status: Step 19 of 25 - Current (`16.1`) - blocked after the authorized crash run and two
+diagnostic repetitions.**
 Rows 1-7, 8.1, 8.2, 8.3, 9.1, 10.1, 11.1, 12.1, 13.1, 14.1, 15.1 and 16.0 Done. The test-only
 `lifetime.lock` observer defect was corrected in `3104ffb`, and the one authorized crash case then ran
 once on that clean candidate. The run reached and passed `before-state`, `exact-identity`,
@@ -24,7 +24,11 @@ after-state identity equality, recovered decision, or single-successor readiness
 exists. One separately authorized diagnostic repetition then ran once on the test-only instrumentation
 commit `0816e03`: the successor exited with fixed code 3 (`BLOCKED`), no fixed uncaught code was
 observed, and the adapter tool reason stayed `BROKER_UNAVAILABLE`. The exact blocked prerequisite is
-still not proven, so `16.1` stays blocked. No rerun was made; `17.1` and later rows are not advanced.
+still not proven, so `16.1` stays blocked. One further authorized diagnostic repetition on
+`5a0148b` added a fixed last-startup-phase field: the successor's last JS-observed boundary was
+`enrollment-access` (exit 3, adapter reason `BROKER_UNAVAILABLE` unchanged). That narrows the block
+to after the enrollment open attempt and before the JS ownership-record open, but it is not recovery
+proof. No rerun was made; `17.1` and later rows are not advanced.
 
 Section 8 is split into three independently finishable source results in real prerequisite order:
 the shared effect-claim cell and its synchronous claim protocol (8.1), the exact-child native launch
@@ -1106,6 +1110,59 @@ before the claim invariants exist.
   `stop` exited 3 and the retained record of the dead broker was not removed. No live installation,
   real state, real credential, bot, Telegram account, provider egress, reboot, PR, archive, merge or
   publish was used.
+  **Authorized last-startup-phase observation (one run, no rerun; `16.1` stays blocked).** The
+  dispatch authorized one diagnostic crash run and only a test-only fixed allowlisted last startup
+  phase field on the existing test exit event, with no runtime behavior change. The test-only
+  instrumentation commit is `5a0148b189d1de14af9ef4d297118499a6a08312` (parent
+  `34d8e452975070ef999fb320db801956689574bf`). It changes only
+  `tests/fixtures/automatic-startup-preload.mjs` and `tests/automatic-startup-checkpoint.mjs`: the
+  exit event records the last observed phase from the closed set `initial`, `credential-access`,
+  `enrollment-access`, `ownership-record-access`, `journal-access`, `ready-publication`; the
+  checkpoint maps any other value to `UNKNOWN` and exposes the same field as
+  `detail.successorStartupPhases`. Phase assignment happens at the entry of an already wrapped test
+  boundary. Every wrapper return, timing and onward behavior is unchanged. No path, contents,
+  message, identifier or credential is collected, and no native-only boundary is observed or
+  inferred. Product bytes (`src`, `bin`, `prebuilds`, `package.json`) are unchanged over `34d8e452`,
+  and the admitted prebuilt is still 78,336 bytes SHA-256
+  `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d`. Both files pass `node --check`
+  under the pinned runtime. The worktree was clean at run start.
+  Environment: Windows 11 Pro x64, local non-redirected NTFS `C:`, staged official portable Node
+  `v24.22.2 win32 x64`. Exact command from the clean worktree root:
+  `.scratch\node-v24.22.2-win-x64-inputs\node-v24.22.2-win-x64\node.exe tests\run-automatic-startup.mjs windows-interruption`.
+  Result: exit 1 in 9,096 ms. Runner summary `assertions FAIL`, `cleanup UNVERIFIED`,
+  `checkpointExitCode 1`, `stderrBytes 0`, `worktreeCleanAfter true`. Case
+  `AUTO-WINDOWS-ABRUPT-LOSS-CONNECTED-ADAPTER` `FAIL` with `detail.schema
+  windows-interruption-proof-v1`, `detail.phase post-loss-observe`, `detail.firstSchema 3`,
+  `detail.postKind response`, `detail.postError BROKER_UNAVAILABLE`, `detail.recoveryStarts 1`,
+  `detail.successorExitCodes [3]`, `detail.successorUncaughtCodes []`,
+  `detail.successorStartupPhases ["enrollment-access"]`, `detail.samples 2`,
+  `detail.absentSamples 0`, `detail.liveOwnedProcesses 1`. The exact owned broker was killed
+  abruptly and the participating record was retained. Exactly one successor started, recorded
+  `credential-access`, reached the `enrollment.json` open boundary, and exited with fixed exit code 3
+  (`EXIT_CODE.BLOCKED`) before the JS `broker.lock` open boundary. It recorded no `journal-open`,
+  `ready-publication` or `getUpdates` poller and no fixed uncaught code. The same adapter's post-loss
+  call returned `BROKER_UNAVAILABLE`.
+  **What this narrows.** After the selected credential source opened and before journal open, the
+  successor's last JS-observed boundary was the `enrollment.json` open attempt. The failure is
+  therefore after that attempt and before the JS `broker.lock` open attempt, or at the handling of
+  either boundary. This excludes a failure before the credential source opened and a failure after a
+  JS ownership-record read. An attempted open is not success proof, so this does not show the
+  enrollment read completed. It also does not identify the native stable-lock open, which JS cannot
+  observe: the block may be in enrollment evidence handling, the native lifetime-lock open or its
+  validation, or a later refusal before the JS record read. The absence of a JS `lifetime-lock` token
+  does not establish a native failure and is not reported as one.
+  **Remaining unknown (unchanged recovery proof).** No after-state identity equality, recovered
+  decision, single-successor readiness/poller evidence or ownership replacement exists. `16.1` stays
+  blocked and no row advances. No product change, extra attempt, rerun or new harness was made.
+  Cleanup (separate from proof): every observed pid from `owned-processes.jsonl` (`28776`, `37344`,
+  `25296`, `13176`, `30616`, `21572`, `11888`, `36892`) is absent. Port `7172` has no listener. No
+  `proceed-restart-proof-*` directory remains under the approved temp path. The disposable run
+  directory `.scratch/restart-proof/run-U3zxP7/` was removed. Only the sanitized runner summary
+  `.scratch/restart-proof/evidence-run-U3zxP7/summary.json` is retained, plus the earlier evidence
+  artifacts. The runner reports `cleanup UNVERIFIED` because the authenticated `stop` exited 3 and
+  the retained record of the dead broker was not removed. The worktree is clean after the run. No
+  live installation, real state, real credential, bot, Telegram account, provider egress, reboot, PR,
+  archive, merge or publish was used.
 
 ## 17. Independent candidate review
 
@@ -1195,8 +1252,10 @@ Deferred / unrun (never counted as passed):
   `BROKER_UNAVAILABLE`. The recovery result is never counted as passed. No crash substitute, waiver,
   skip or permission bypass is recorded, and the failed run was not replayed. One separately
   authorized diagnostic repetition on `0816e03` observed fixed successor exit code 3 with no
-  uncaught code and did not change the blocked result. It is diagnostic evidence only, not
-  acceptance or release proof.
+  uncaught code and did not change the blocked result. A further authorized diagnostic repetition on
+  `5a0148b` observed the fixed last startup phase `enrollment-access` before the same exit 3; it also
+  did not change the blocked result. Both are diagnostic evidence only, not acceptance or release
+  proof.
 - A real OpenCode client and the user's installed package.
 - Recovery on other Windows or Node versions, emulation, redirected storage, or other platforms.
 - Reproducing the native prebuilt on a second host or toolchain, and npm publish or package
@@ -1269,12 +1328,16 @@ credential admission (3, 9).
   early exit is not proven by the retained evidence; no production change, extra attempt or rerun was
   made. One separately authorized diagnostic repetition then ran once on test-only instrumentation
   commit `0816e03`. The successor exited with fixed code 3 (`BLOCKED`), no fixed uncaught code was
-  observed, and the adapter tool reason stayed `BROKER_UNAVAILABLE`. The exact blocked prerequisite
-  is still not proven, and the evidence does not uniquely distinguish the cause. The smallest next
-  step is a separately authorized test-only fixed stage observation or an authorized fixed-code-only
-  report before any new run. Resolution owner: CoS (disposition of the failed crash result).
-  Resume trigger: an authorized corrective scope that preserves the actual crash proof. Evidence:
-  `.scratch/restart-proof/evidence-run-6naevz/summary.json` (diagnostic repetition),
+  observed, and the adapter tool reason stayed `BROKER_UNAVAILABLE`. A further authorized diagnostic
+  repetition on test-only instrumentation commit `5a0148b` recorded the fixed last startup phase
+  `enrollment-access` before the same exit 3, which narrows the block to after the enrollment open
+  attempt and before the JS ownership-record open. The exact blocked prerequisite is still not
+  proven, and the evidence does not uniquely distinguish the cause. The smallest next step is an
+  authorized fixed-code-only report before any new run. Resolution owner: CoS (disposition of the
+  failed crash result). Resume trigger: an authorized corrective scope that preserves the actual
+  crash proof. Evidence:
+  `.scratch/restart-proof/evidence-run-6naevz/summary.json` (first diagnostic repetition),
+  `.scratch/restart-proof/evidence-run-U3zxP7/summary.json` (phase observation),
   `.scratch/restart-proof/evidence-run-XrUMwY/summary.json` and
   `.scratch/restart-proof/run-XrUMwY/run-D7CNg0/`. The earlier `c53e1ba` pre-loss evidence remains
   retained at `.scratch/restart-proof/evidence-run-BzKmXV/` and
@@ -1297,7 +1360,9 @@ credential admission (3, 9).
   (`16.0`) is corrected and verified with portable units. The maintained native interruption path was
   corrected in `3104ffb` and executed once; the actual abrupt loss occurred and one successor
   started, but recovery failed before journal-open and the post-loss call returned
-  `BROKER_UNAVAILABLE`. `16.1` remains blocked. See rows 16.0 and 16.1. Locally present toolchain:
+  `BROKER_UNAVAILABLE`. A later authorized phase-observation repetition on `5a0148b` recorded the
+  last JS-observed boundary `enrollment-access` before the same exit 3 and changed no recovery
+  result. `16.1` remains blocked. See rows 16.0 and 16.1. Locally present toolchain:
   Visual Studio Build Tools 2026 / MSVC 14.51.36231. Unverified and never passed here: the single
   isolated interruption proof (16.1), a real broker and restart, and the native lock, launch and
   restart behavior of the artifact. The retained `.scratch` input and
