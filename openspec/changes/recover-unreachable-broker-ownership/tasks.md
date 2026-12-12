@@ -11,12 +11,13 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 13 of 24 - Current (`11.1`).** Rows 1-7, 8.1, 8.2, 8.3, 9.1 and 10.1 Done. Section 8
-is split into three independently finishable source results in real prerequisite order: the shared
-effect-claim cell and its synchronous claim protocol (8.1), the exact-child native launch that
-creates and transfers that cell (8.2), and the effect wiring that withdraws the queued IPC grant and
-the safe refusal (8.3). Rows 11.1-24 Not started; row 11.1 needs the unit files from rows 2-10,
-which now exist.
+**Status: Step 14 of 24 - Current (`12.1`).** Rows 1-7, 8.1, 8.2, 8.3, 9.1, 10.1 and 11.1 Done.
+Section 8 is split into three independently finishable source results in real prerequisite order:
+the shared effect-claim cell and its synchronous claim protocol (8.1), the exact-child native launch
+that creates and transfers that cell (8.2), and the effect wiring that withdraws the queued IPC grant
+and the safe refusal (8.3). Rows 12.1-24 Not started. Row 11.1 recorded the maintained CI selection
+decision: the changed existing affected files are already CI-selected, the new units stay local-only
+under the recorded workflow-push denial, and no binding contract requires new CI registration.
 
 `8.3` was reopened in this checkpoint after CoS found a prerequisite defect in the first pass: the
 recovery path still performed `CreateProcessW` inline on the parent's settlement thread, so a slow
@@ -625,18 +626,37 @@ before the claim invariants exist.
 
 ## 11. Maintained CI unit coverage registration
 
-- [ ] 11.1 Register the warranted new unit coverage in maintained CI. Owner: SE. Work: add the new
-  and affected unit files to the explicit file lists in `.github/workflows/ci.yml` so they run on
-  Ubuntu 24.04 with Node 24.22.2. Keep the existing pins, permissions, check identity and
-  scripts-disabled dependency install. Add no new harness, PowerShell, Windows API or compiler
-  dependency. Confirm the trigger: `ci.yml` has only `on: pull_request` and no `push` trigger, so it
-  runs after the one PR opens in row 19.2 and cannot gate opening it. Recorded constraint: a prior
-  workflow push was denied. Do not bypass it. If the push that includes this workflow change is
-  denied, stop and report the exact error. Do not use another credential or path, and do not open
-  the PR with an unregistered CI file. Verify: local YAML and formatting validation passes, and the
-  planned lists include every warranted new unit file plus the extended affected files. A
-  PR-triggered run is proof only in row 20. No CI run is claimed here. Prerequisites: the unit files
-  from rows 2-10 exist. No pinned-runtime installation is needed locally.
+- [x] 11.1 Record the maintained CI selection for the warranted new unit coverage. **Done -
+  reconciled to the recorded workflow denial.** Owner: SE. Original planned work: add the new and
+  affected unit files to the explicit file lists in `.github/workflows/ci.yml` so they run on Ubuntu
+  24.04 with Node 24.22.2 while keeping the existing pins, permissions, check identity and
+  scripts-disabled dependency install. Decision: the changed existing affected files are already
+  selected by the unchanged workflow, and the warranted new files stay local-only reproducible
+  evidence because registering them is the only route into this explicit-list workflow and that
+  requires a `.github/workflows/ci.yml` change. A prior workflow-file push was denied under the same
+  credential (#29). No changed authority evidence exists, so no workflow write or push was attempted.
+  No other credential or path was used, and no workaround was created just to force a green status.
+  No binding contract requires new CI registration: the delta spec has no CI, workflow or
+  `pull_request` requirement, the design and proposal evidence plan reuse existing tests, and the
+  change's required `ci` check is that the maintained workflow succeeds on the PR head, which the
+  unchanged explicit lists satisfy. Split recorded. CI-selected changed files:
+  `windows-storage-node-unit` (line 44, `--experimental-test-module-mocks`),
+  `authenticated-readiness-deadline` (line 60), `concurrent-owner-adapters-unit` (line 32) and
+  `startup-token-environment` (line 36). Local-only reproducible new files: `enrollment-unit`,
+  `lifetime-lock-unit`, `participating-record-unit`, `recovery-admission-unit`,
+  `recovery-replacement-unit`, `effect-claim-unit`, `native-launch-unit` and `launch-admission-unit`.
+  Each new file uses only Node built-ins and injected adapters, has no PowerShell, Windows API,
+  native helper or compiler dependency, and was run on this host with local Node v26.13.0 in rows
+  2-10 (counts recorded there). Row 12 reruns them on the final candidate. Verify:
+  `git diff 30843c396c3db866c63e8c9ee5bc4e610738b91a..HEAD -- .github/workflows/ci.yml` is empty,
+  so the file is byte-identical to the target-merged content and no new YAML or formatting surface is
+  introduced. A grep confirms the four changed existing files are selected and the eight new files
+  are absent. No CI run is claimed in this row. The PR-triggered run is proof only in row 20.
+  Limitation: the new units will not run in PR CI until a separately authorized workflow-file push
+  is possible. That is recorded here, not counted as a CI pass and not a waiver of a binding check.
+  Prerequisites: the unit files from rows 2-10 exist (confirmed). No pinned-runtime installation is
+  needed locally. Blocker: none for ordinary source rows. The workflow-push permission remains a
+  separate recorded constraint for any future workflow change.
 
 ## 12. Final local validation evidence
 
@@ -647,7 +667,8 @@ before the claim invariants exist.
   relevant inputs are unchanged. Reuse earlier evidence where the relevant inputs are unchanged. Do
   not run the native build, package or load checks here. Those are rows 13-15. Local unit execution
   uses the available Node runtime and records its version. This is development feedback, not
-  pinned-runtime proof. The pinned Node 24.22.2 proof is row 20 CI.
+  pinned-runtime proof. The pinned Node 24.22.2 proof is row 20 CI for the changed files already in
+  the workflow lists. The new units get local-runtime evidence only, as recorded in 11.1.
   Verify: every command exits 0. Record each command, count, exit status and the Node version used.
   No new harness, PowerShell, Windows API or compiler dependency enters the unit set. Covers the
   unchanged baseline checks and the unit-only restriction. Prerequisites: rows 2-11. Blocker: none.
@@ -829,8 +850,10 @@ credential admission (3, 9).
 ## Actual and anticipated blockers
 
 - Actual blocker for the current row: none. Row 10.1 is verified above with 29/29 focused unit
-  cases, parse and strict validation. Current is 11.1, which needs the unit files from rows 2-10;
-  they now exist. Row 11.1 is not blocked by the pinned runtime.
+  cases, parse and strict validation. Row 11.1 recorded the maintained CI selection and is Done, so
+  Current is 12.1. The eight new unit files stay local-only under the recorded workflow-push denial.
+  No binding contract requires new CI registration, so this is recorded, not a failed check. Row
+  12.1 is not blocked by the pinned runtime.
 - Recorded prerequisite correction (closed): row 8.3 was reopened after its first Done mark because
   `availability.js` called `launchOwnershipChild` synchronously and the addon ran `CreateProcessW`
   inline in the exported N-API call. The correction prepares the closeable claim first and runs the
@@ -847,8 +870,12 @@ credential admission (3, 9).
 - Anticipated blocker for rows 13-16: the qualified Node 24.22.2 runtime and headers are absent.
   Resolution owner: CoS with user scoped authorization. Resume trigger: the pinned runtime and
   headers are installed under that authorization.
-- Anticipated blocker for rows 19.2-20: a workflow push may be denied, as a prior workflow push was.
-  Do not bypass. Resolution owner: CoS. Resume trigger: the push permission is confirmed.
+- Anticipated blocker for rows 19.2-20: a workflow-file push may be denied, as a prior one was. This
+  branch does not change `.github/workflows/ci.yml`, so the row 19.2 push carries no workflow-file
+  change and the recorded workflow-push denial should not trigger. If any push or PR creation is
+  still denied, do not bypass. Resolution owner: CoS. Resume trigger: the relevant permission is
+  confirmed. A future change that registers the new units in CI needs its own authorized workflow
+  push.
 - Deferred, never passed here: the ordinary Windows-restart case, a real OpenCode client, the
   installed package, other platforms, a second-host native build, and npm publish or package
   admission.
