@@ -208,6 +208,49 @@ function buildSession({ adapter, stateDir, lockFile, opened, expected }) {
   });
 }
 
+// A retained-record replacement is admitted only while the exact verified
+// lifetime exclusion is still held for the same state. A closed session, a
+// missing identity, or a value that no longer matches the persisted enrollment
+// evidence refuses before the caller stages or commits any successor.
+export function requireHeldExclusion(session, expected = {}) {
+  if (
+    session === null ||
+    typeof session !== 'object' ||
+    session.closed !== false ||
+    session.identity === null ||
+    typeof session.identity !== 'object'
+  ) {
+    throw storageFailure(
+      'the stable lifetime lock is not held; ownership replacement is refused',
+      'PROTECTION_UNVERIFIED',
+    );
+  }
+  const directory = session.identity.directory;
+  const lock = session.identity.lock;
+  if (
+    directory === null ||
+    typeof directory !== 'object' ||
+    lock === null ||
+    typeof lock !== 'object'
+  ) {
+    throw storageFailure(
+      'the held stable lifetime lock has no verified identity; ownership replacement is refused',
+      'PROTECTION_UNVERIFIED',
+    );
+  }
+  if (
+    (expected.state_identity !== undefined && !sameIdentity(directory, expected.state_identity)) ||
+    (expected.lock_identity !== undefined && !sameIdentity(lock, expected.lock_identity)) ||
+    (expected.generation !== undefined && expected.generation !== session.generation)
+  ) {
+    throw storageFailure(
+      'the held stable lifetime lock does not match the verified retained ownership; replacement is refused',
+      'PROTECTION_UNVERIFIED',
+    );
+  }
+  return true;
+}
+
 // Open the existing stable lock object through the injected adapter. The caller
 // supplies the trusted state directory, the dedicated lock path and, when it has
 // prior evidence, the expected directory, lock and generation values. A refused

@@ -845,6 +845,141 @@ test('WIN-OWNERSHIP-PARTICIPATE: enrolled state refuses a non-secure start befor
   });
 });
 
+test('WIN-RECOVERY-REPLACE: a verified retained participating record is replaced once under held exclusion', async () => {
+  await unit(async (paths) => {
+    existing(paths);
+    put(paths.enrollmentFile, enrolledRecord(paths));
+    put(paths.lifetimeLockFile, `${'a1'.repeat(16)}\n`);
+    const prior = await ownership.acquireStateOwnership({
+      lockFile: paths.brokerLockFile,
+      port: 43189,
+      channel,
+      participation: {
+        state_identity: LIFETIME_DIRECTORY,
+        lock_identity: LIFETIME_LOCK,
+        generation: 'a1'.repeat(16),
+      },
+    });
+    const priorBytes = Buffer.from(prior.bytes);
+    runtimeEvents = [];
+    const runtime = await startPortableRuntime({
+      paths,
+      config: { broker: { port: 43189 }, owners: [] },
+      secure: true,
+      telegram: null,
+      loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+      recovery: {
+        expected: {
+          bytes: priorBytes,
+          generation: 'a1'.repeat(16),
+          state_identity: LIFETIME_DIRECTORY,
+          lock_identity: LIFETIME_LOCK,
+        },
+      },
+    });
+    try {
+      const renamed = effects.filter(
+        ([name, , to]) => name === 'rename' && to === paths.brokerLockFile,
+      );
+      assert.equal(renamed.length, 1, 'exactly one same-directory replacement');
+      assert.equal(
+        pathApi().dirname(renamed[0][1]),
+        paths.stateDir,
+        'the successor was staged in the state directory',
+      );
+      assert.ok(renamed[0][1].includes('.tmp-'), 'the successor is a private staging sibling');
+      assert.equal(
+        effects.some(
+          ([name, target]) => target === paths.brokerLockFile && name === 'unlink',
+        ),
+        false,
+        'replacement never unlinks the record first',
+      );
+      assert.notEqual(runtime.instance, prior.instance, 'the successor has a fresh instance');
+      const published = JSON.parse(entry(paths.brokerLockFile).bytes.toString('utf8'));
+      assert.equal(published.schema_version, 3);
+      assert.equal(published.instance, runtime.instance);
+      assert.deepEqual(published.participation, {
+        release: ownership.PARTICIPATING_RELEASE,
+        lifetime_protocol: ownership.PARTICIPATING_LIFETIME_PROTOCOL,
+        state_identity: LIFETIME_DIRECTORY,
+        lock_identity: LIFETIME_LOCK,
+        generation: 'a1'.repeat(16),
+      });
+      assert.ok(runtimeEvents.includes('recover'));
+      assert.ok(runtimeEvents.includes('ready'));
+    } finally {
+      await runtime.stop();
+    }
+    assert.equal(memory.has(paths.brokerLockFile), false, 'clean stop releases the successor record');
+    noWindowsPolicy();
+  });
+});
+
+test('WIN-RECOVERY-REPLACE: a changed or non-participating record refuses without mutation', async (t) => {
+  for (const fault of ['changed', 'legacy'])
+    await t.test(fault, () =>
+      unit(async (paths) => {
+        existing(paths);
+        put(paths.enrollmentFile, enrolledRecord(paths));
+        put(paths.lifetimeLockFile, `${'a1'.repeat(16)}\n`);
+        const participation = {
+          state_identity: LIFETIME_DIRECTORY,
+          lock_identity: LIFETIME_LOCK,
+          generation: 'a1'.repeat(16),
+        };
+        const prior =
+          fault === 'legacy'
+            ? await ownership.acquireStateOwnership({ lockFile: paths.brokerLockFile, port: 43189 })
+            : await ownership.acquireStateOwnership({
+                lockFile: paths.brokerLockFile,
+                port: 43189,
+                channel,
+                participation,
+              });
+        const before = Buffer.from(entry(paths.brokerLockFile).bytes);
+        runtimeEvents = [];
+        await assert.rejects(
+          startPortableRuntime({
+            paths,
+            config: { broker: { port: 43189 }, owners: [] },
+            secure: true,
+            telegram: null,
+            loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+            recovery: {
+              expected: {
+                bytes:
+                  fault === 'changed' ? Buffer.from('a different prior record') : prior.bytes,
+                generation: 'a1'.repeat(16),
+                state_identity: LIFETIME_DIRECTORY,
+                lock_identity: LIFETIME_LOCK,
+              },
+            },
+          }),
+          secretFree,
+        );
+        assert.equal(runtimeEvents.includes('recover'), false, 'no journal recovery runs');
+        assert.equal(runtimeEvents.includes('ready'), false, 'readiness is never published');
+        assert.equal(
+          effects.some(
+            ([name, target]) =>
+              target === paths.journalFile &&
+              ['open', 'readFile', 'handle.readFile'].includes(name),
+          ),
+          false,
+          'no journal content is accessed',
+        );
+        assert.deepEqual(entry(paths.brokerLockFile).bytes, before, 'the record is untouched');
+        assert.equal(
+          effects.some(([name, target]) => name === 'rename' && target === paths.brokerLockFile),
+          false,
+          'no replacement is attempted',
+        );
+        noWindowsPolicy();
+      }),
+    );
+});
+
 test('WIN-KEY: create-only operator key and subsequent load retain fingerprint and no secret result', async () => {
   await unit(async (paths, base) => {
     existing(paths);

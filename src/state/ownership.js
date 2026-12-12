@@ -11,14 +11,22 @@
 // broker for enrolled state publishes schema 3, which adds the exact release,
 // lifetime protocol, state and lock identity, and persisted generation that the
 // recovery design verifies. Non-enrolled secure startup keeps schema 2.
+//
+// A retained participating record is replaced only through
+// `replaceExactOwnershipRecord` while the caller holds the verified lifetime
+// exclusion: a complete successor is staged and flushed in a unique sibling,
+// the prior record is re-verified at the commit boundary, and one atomic rename
+// replaces it. The target is never unlinked first, staging siblings are never
+// read as ownership, and a changed, absent or mixed-release record refuses
+// without retargeting to newer bytes.
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, open, unlink } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { lstat, open, rename, unlink } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
 import manifest from '../../package.json' with { type: 'json' };
 import { blockedPrerequisite, invalidArgument, storageFailure } from '../errors.js';
 import { utcTimestamp } from '../util/values.js';
-import { LIFETIME_LOCK_GENERATION_PATTERN } from './lifetime-lock.js';
+import { LIFETIME_LOCK_GENERATION_PATTERN, requireHeldExclusion } from './lifetime-lock.js';
 import { assertProtectedAncestors, removeExactCreated } from './path-trust.js';
 import { readStorageFile, verifyStorageIdentity, verifyStorageObject } from './protection.js';
 
@@ -290,41 +298,219 @@ export async function acquireStateOwnership({ lockFile, port, channel, participa
     // Callers invoke this only after journal activity has stopped. A record that
     // no longer holds these exact bytes, or that is no longer the exact object
     // this invocation created, is preserved untouched.
-    async release() {
-      let current;
-      try {
-        current = await readStorageFile(lockFile, {
-          description: `the ownership record ${lockFile}`,
-          fail: (message, cause) => storageFailure(message, 'STORAGE_FAILURE', cause),
-        });
-      } catch {
-        // An unreadable or unobservable record is an uncertain release.
-        return false;
-      }
-      if (current === null || current.toString('utf8') !== contents) return false;
-      // Release deletes the record, so it must still resolve to the object this
-      // invocation created: a replacement or an uncertain entry stays in place.
-      try {
-        await verifyStorageIdentity(lockFile, created, {
-          expected: 'file',
-          description: `the ownership record ${lockFile}`,
-        });
-      } catch {
-        return false;
-      }
-      try {
-        await unlink(lockFile);
-      } catch (cause) {
-        if (cause?.code === 'ENOENT') return false;
-        throw storageFailure(
-          `could not release the ownership record at ${lockFile}`,
-          'STORAGE_FAILURE',
-          cause,
-        );
-      }
-      return true;
-    },
+    release: createOwnershipRelease(lockFile, contents, created),
   };
+}
+
+// Release is shared by a fresh acquisition and a retained-record replacement.
+// It removes only the exact record bytes and object this invocation published;
+// a replacement, a changed entry and an unobservable record are preserved.
+function createOwnershipRelease(lockFile, contents, created) {
+  return async function release() {
+    let current;
+    try {
+      current = await readStorageFile(lockFile, {
+        description: `the ownership record ${lockFile}`,
+        fail: (message, cause) => storageFailure(message, 'STORAGE_FAILURE', cause),
+      });
+    } catch {
+      // An unreadable or unobservable record is an uncertain release.
+      return false;
+    }
+    if (current === null || current.toString('utf8') !== contents) return false;
+    // Release deletes the record, so it must still resolve to the object this
+    // invocation created: a replacement or an uncertain entry stays in place.
+    try {
+      await verifyStorageIdentity(lockFile, created, {
+        expected: 'file',
+        description: `the ownership record ${lockFile}`,
+      });
+    } catch {
+      return false;
+    }
+    try {
+      await unlink(lockFile);
+    } catch (cause) {
+      if (cause?.code === 'ENOENT') return false;
+      throw storageFailure(
+        `could not release the ownership record at ${lockFile}`,
+        'STORAGE_FAILURE',
+        cause,
+      );
+    }
+    return true;
+  };
+}
+
+// Row 7.1: stage a complete successor in a unique sibling, re-verify the exact
+// prior record at the commit boundary, and replace it with one atomic
+// same-directory rename while the verified lifetime exclusion is still held.
+// The target is never unlinked first. A process exit before commit leaves the
+// prior record. Staging siblings use a private suffix and are never read as
+// ownership evidence. A changed, absent, legacy or mixed-release record refuses
+// and leaves whatever is currently authoritative untouched.
+export async function replaceExactOwnershipRecord({
+  lockFile,
+  expected,
+  exclusion,
+  successor,
+  assertAdmitted = null,
+  replace = rename,
+} = {}) {
+  if (typeof lockFile !== 'string' || lockFile.trim() === '') {
+    throw invalidArgument('the ownership record path must be a non-empty path');
+  }
+  if (expected === null || typeof expected !== 'object' || !Buffer.isBuffer(expected.bytes)) {
+    throw invalidArgument(
+      'the exact retained ownership record bytes are required',
+      'INVALID_PARTICIPATION_EVIDENCE',
+    );
+  }
+  if (
+    typeof expected.generation !== 'string' ||
+    !LIFETIME_LOCK_GENERATION_PATTERN.test(expected.generation)
+  ) {
+    throw invalidArgument(
+      'the retained ownership generation is required',
+      'INVALID_PARTICIPATION_EVIDENCE',
+    );
+  }
+  const stateProblem = identityProblem(expected.state_identity, 'state directory');
+  if (stateProblem !== null) {
+    throw invalidArgument(stateProblem, 'INVALID_PARTICIPATION_EVIDENCE');
+  }
+  const lockProblem = identityProblem(expected.lock_identity, 'stable lock');
+  if (lockProblem !== null) {
+    throw invalidArgument(lockProblem, 'INVALID_PARTICIPATION_EVIDENCE');
+  }
+  if (successor === null || typeof successor !== 'object' || Array.isArray(successor)) {
+    throw invalidArgument('the successor ownership evidence is required');
+  }
+  if (!Number.isInteger(successor.pid) || successor.pid <= 0) {
+    throw invalidArgument('the successor broker process identity is invalid');
+  }
+  if (!Number.isInteger(successor.port) || successor.port < 1 || successor.port > 65535) {
+    throw invalidArgument('the successor broker port is invalid');
+  }
+  const channelFailure = channelProblem(successor.channel);
+  if (channelFailure !== null) throw storageFailure(channelFailure, 'PROTECTION_UNVERIFIED');
+  const participationFailure = participationProblem(successor.participation, successor.channel);
+  if (participationFailure !== null) {
+    throw invalidArgument(participationFailure, 'INVALID_PARTICIPATION_EVIDENCE');
+  }
+  if (
+    typeof exclusion?.stateDir !== 'string' ||
+    resolve(exclusion.stateDir) !== resolve(dirname(lockFile))
+  ) {
+    throw storageFailure(
+      'the ownership record is not inside the verified lifetime-lock state directory; replacement is refused',
+      'PROTECTION_UNVERIFIED',
+    );
+  }
+  // The held exclusion must still match the exact retained participation. A
+  // closed session, a changed lock identity or a different generation refuses
+  // before any staging or commit work.
+  requireHeldExclusion(exclusion, expected);
+
+  const verifyPrior = async () => {
+    const prior = await readParticipatingOwnership(lockFile, { expected });
+    if (prior.absent === true) {
+      throw blockedPrerequisite(
+        'the retained ownership record is absent; recovery never creates a missing record (BROKER_INSTANCE_CONFLICT)',
+        'BROKER_INSTANCE_CONFLICT',
+      );
+    }
+    return prior;
+  };
+
+  // Admission is checked before staging and again at the commit boundary, so a
+  // caller that expires or is cancelled cannot publish a successor afterwards.
+  await verifyPrior();
+  if (typeof assertAdmitted === 'function') await assertAdmitted();
+
+  const instance = randomBytes(16).toString('hex');
+  const contents = formatOwnershipRecord({
+    pid: successor.pid,
+    port: successor.port,
+    startedAt: utcTimestamp(),
+    instance,
+    channel: successor.channel,
+    participation: successor.participation,
+  });
+  const staged = `${lockFile}.tmp-${process.pid}-${randomBytes(8).toString('hex')}`;
+  const created = await stageOwnershipSuccessor(lockFile, staged, contents);
+
+  let committed = false;
+  try {
+    // Commit-boundary admission and re-verification run while the exclusion
+    // handle is held. A record that changed after admission is never overwritten
+    // and its newer bytes are never adopted.
+    if (typeof assertAdmitted === 'function') await assertAdmitted();
+    await verifyPrior();
+    await replace(staged, lockFile);
+    committed = true;
+    await verifyStorageIdentity(lockFile, created, {
+      expected: 'file',
+      description: `the replaced ownership record ${lockFile}`,
+      fail: (message) => conflictRecord(message),
+    });
+    const published = await readSecureOwnership(lockFile);
+    if (published.absent === true || !Buffer.from(contents).equals(published.bytes)) {
+      throw conflictRecord('the replaced ownership record could not be verified after publication');
+    }
+  } catch (cause) {
+    if (!committed) {
+      // The target was not replaced. Remove only this attempt's exact staging
+      // sibling where the platform can prove it; an uncertain staging file is
+      // left in place and is never read as ownership.
+      await removeExactCreated(staged, created).catch(() => {});
+    }
+    if (cause?.name === 'CliError') throw cause;
+    throw storageFailure(
+      `could not replace the ownership record at ${lockFile}`,
+      'STORAGE_FAILURE',
+      cause,
+    );
+  }
+
+  return {
+    lockFile,
+    instance,
+    contents,
+    bytes: Buffer.from(contents),
+    release: createOwnershipRelease(lockFile, contents, created),
+  };
+}
+
+async function stageOwnershipSuccessor(lockFile, staged, contents) {
+  const description = `the staged ownership successor ${staged}`;
+  // The successor stays in the verified state directory; a different directory
+  // is not the same-directory replacement the design admits.
+  await verifyStorageObject(dirname(lockFile), {
+    expected: 'directory',
+    description: `the state directory of ${lockFile}`,
+  });
+  let handle;
+  let created = null;
+  try {
+    handle = await open(staged, 'wx', POSIX_FILE_MODE);
+    created = await handle.stat();
+    await verifyStorageObject(staged, { expected: 'file', description });
+    await handle.writeFile(contents, 'utf8');
+    await handle.sync();
+    await verifyStorageIdentity(staged, created, { expected: 'file', description });
+  } catch (cause) {
+    await handle?.close().catch(() => {});
+    await removeExactCreated(staged, created).catch(() => {});
+    if (cause?.name === 'CliError') throw cause;
+    throw storageFailure(
+      `could not stage the ownership successor for ${lockFile}`,
+      'STORAGE_FAILURE',
+      cause,
+    );
+  }
+  await handle.close().catch(() => {});
+  return created;
 }
 
 function conflictRecord(message) {

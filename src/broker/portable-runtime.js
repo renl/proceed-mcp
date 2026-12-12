@@ -13,7 +13,7 @@ import { Journal } from '../journal/journal.js';
 import { readLocalCredential } from '../state/credentials.js';
 import { admitBrokerEnrollment } from '../state/enrollment.js';
 import { readOwnerCredential } from '../state/owner-credentials.js';
-import { acquireStateOwnership } from '../state/ownership.js';
+import { acquireStateOwnership, replaceExactOwnershipRecord } from '../state/ownership.js';
 import { verifyOwnerOnly } from '../state/protection.js';
 import { startupTimeout } from './availability.js';
 import { startExpirySchedule } from './expiry-schedule.js';
@@ -62,6 +62,7 @@ export async function startPortableRuntime({
   secure = false,
   startupDeadlineAt = null,
   loadEnrollmentAdapter = null,
+  recovery = null,
 } = {}) {
   // The automatic child receives the caller's original absolute budget, not a
   // fresh one, so entry and startup-phase latency are charged to the same attempt.
@@ -135,15 +136,43 @@ export async function startPortableRuntime({
             lock_identity: enrollment.session.identity.lock,
             generation: enrollment.session.generation,
           };
-    ownership = await acquireStateOwnership({
-      lockFile: paths.brokerLockFile,
-      port: config.broker.port,
-      channel:
-        channelKey === null
-          ? undefined
-          : { protocol: 'tls-psk-v1', psk: channelKey.toString('hex') },
-      participation,
-    });
+    const channel =
+      channelKey === null ? undefined : { protocol: 'tls-psk-v1', psk: channelKey.toString('hex') };
+    if (recovery !== null && recovery !== undefined) {
+      // Private recovery admission seam (row 7.1): only a normal-MCP attempt
+      // that already verified the exact retained record may reach this branch.
+      // Without it the runtime keeps its ordinary behavior and still refuses an
+      // existing record. The successor is staged, re-verified at the commit
+      // boundary, and replaced under the held lifetime exclusion. A missing,
+      // changed, legacy or mixed-release record refuses without retargeting.
+      if (enrollment === null) {
+        throw blockedPrerequisite(
+          'retained-record recovery requires verified enrollment for this state (BROKER_INSTANCE_CONFLICT)',
+          'BROKER_INSTANCE_CONFLICT',
+        );
+      }
+      ownership = await replaceExactOwnershipRecord({
+        lockFile: paths.brokerLockFile,
+        expected: recovery.expected,
+        exclusion: enrollment.session,
+        successor: {
+          pid: process.pid,
+          port: config.broker.port,
+          channel,
+          participation,
+        },
+        // The original startup deadline remains an admission gate at the commit
+        // boundary; row 8 extends this to caller cancellation.
+        assertAdmitted: assertNotExpired,
+      });
+    } else {
+      ownership = await acquireStateOwnership({
+        lockFile: paths.brokerLockFile,
+        port: config.broker.port,
+        channel,
+        participation,
+      });
+    }
     // Expiry while ownership was pending releases only this candidate's exact
     // record, before any journal or listener exists.
     assertNotExpired();
