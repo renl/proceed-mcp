@@ -13,12 +13,14 @@ task.
 
 **Status: Step 18 of 24 - Current (`16.1`).** Rows 1-7, 8.1, 8.2, 8.3, 9.1, 10.1, 11.1, 12.1,
 13.1, 14.1 and 15.1 Done.
+
 Section 8 is split into three independently finishable source results in real prerequisite order:
 the shared effect-claim cell and its synchronous claim protocol (8.1), the exact-child native launch
 that creates and transfers that cell (8.2), and the effect wiring that withdraws the queued IPC grant
-and the safe refusal (8.3). Row 16.1 is Blocked / unrun (see row 16.1 and the blockers section); rows
-17.1-24 Not started. Row 11.1 recorded the maintained CI selection decision: the changed existing
-affected files are already CI-selected, the new units stay local-only
+and the safe refusal (8.3). Row 16.1 is Blocked after one authorized attempt (`2f0d125`) failed at
+setup before any product work; the crash check is still unexecuted (see row 16.1 and the blockers
+section), and rows 17.1-24 are Not started. Row 11.1 recorded the maintained CI selection decision:
+the changed existing affected files are already CI-selected, the new units stay local-only
 under the recorded workflow-push denial, and no binding contract requires new CI registration.
 
 `8.3` was reopened in this checkpoint after CoS found a prerequisite defect in the first pass: the
@@ -812,8 +814,9 @@ before the claim invariants exist.
 
 ## 16. One representative isolated interruption proof
 
-- [ ] 16.1 Run the single authorized isolated interruption proof. **Blocked / unrun - no proof
-  attempt executed.** Owner: SE on the disposable host. Prerequisites: rows 2-10 implemented and
+- [ ] 16.1 Run the single authorized isolated interruption proof. **Blocked - one authorized
+  attempt ran at `2f0d125` and failed at setup; no crash check executed.** Owner: SE on the
+  disposable host. Prerequisites: rows 2-10 implemented and
   15.1 complete (which requires 13.1, 14.1 and the pinned runtime). Work: create fresh disposable
   state under `.scratch/restart-proof/`
   with the candidate (never `~/.proceed-mcp`). Pair with synthetic authority. Precommit one terminal
@@ -831,39 +834,38 @@ before the claim invariants exist.
   OpenCode client or the user's installed package. The pinned design requires the restart case as a
   separate scenario. That case remains an owner post-deploy obligation and is never counted as
   passed. Covers R1 (abrupt-exit scenario), R6 and R7 in the real boundary.
-  **Result: Blocked / unrun, and no proof attempt executed.** The maintained candidates were assessed
-  against the exact required observation. `tests/run-automatic-startup.mjs` runs
-  `tests/automatic-startup-checkpoint.mjs` only in a pinned Linux Docker container (Ubuntu 24.04,
-  Node 24.22.2, `--network=none`, `/fixtures` and PID-namespace attestation). Its explicit payload
-  copies tracked `bin`/`src` JavaScript and selected test files but omits
-  `prebuilds/win32-x64/proceed-ownership.node`, and the checkpoint asserts `process.platform ===
-  'linux'`. The Windows x64 native lifetime lock, replacement and exact-child launch therefore do not
-  load or run there. Its closest restart case, `AUTO-PUBLIC-MCP-RESPOND-DURABLE-RESTART`, retrieves
-  pending and terminal representations only across clean public `stop` calls; the design states a
-  clean stop proves neither abrupt loss nor reboot. The other maintained Windows-capable support
-  (`tests/support/startup-guards.mjs` with `tests/broker-ownership.test.mjs`) covers legacy record
-  refusal and clean-stop ownership only, and `tests/portable-public-restart-retrieval.test.mjs`
-  restarts a gracefully stopped portable broker through a child `serve` and stdio MCP, without the
-  native Windows lock. None performs the required abrupt
-  interruption of a candidate broker that holds the native participating lock.
-  **Exact missing observation:** the candidate owns fresh disposable state and is killed without a
-  clean stop while the native lifetime lock is held; the unchanged exact candidate then serves the
-  retained capability through the configured stdio MCP path and returns the same precommitted
-  terminal representation, with exactly one authenticated broker, one journal writer and one
-  synthetic update poller, no absent-record interval, and no Telegram exchange, receipt or duplicate
-  decision.
-  **Smallest viable maintained path for the required observation (would need explicit authorization
-  because it extends maintained test infrastructure):** run the maintained automatic-startup journey
-  natively on a disposable Windows 11 x64 host under the staged Node 24.22.2 x64 runtime and the exact
-  loaded prebuilt `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d`, reusing its
-  synthetic state, authority, stdio caller and synthetic transport, with one added step that abruptly
-  terminates the owning candidate broker before the existing `get_approval` retrieval. It must remain
-  a single run with owned scratch/loopback and whole-tree teardown. It was not run here because the
-  existing maintained path cannot exercise that journey and a weaker substitute is not permitted. No
-  terminal before/after, single-writer/poller or cleanup evidence is claimed. Next action: CoS/user
-  decision on that bounded maintained-path extension, or an explicit recorded disposition that keeps
-  16.1 unrun and never counted as passed. The earlier missing-runtime blocker is closed: the staged
-  portable runtime and the exact 78,336-byte prebuilt are present and unchanged.
+  **Result: one authorized attempt ran and failed at setup; the crash check did not execute.**
+  The maintained extension is committed at `2f0d125a814dd72ddcac6c82da03df229fd2f8b3` (four
+  test-only files; parent `3660bd0`; product bytes `src`, `bin`, `prebuilds` and `package.json`
+  unchanged over `3660bd0..2f0d125`). Environment: Windows 11 Pro x64 10.0.26300, local
+  non-redirected NTFS `C:`, staged portable Node `v24.22.2 win32 x64`, admitted prebuilt
+  `prebuilds/win32-x64/proceed-ownership.node` 78,336 bytes SHA-256
+  `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d` (hash rechecked before the
+  run). Exact command from the clean worktree root:
+  `.scratch\node-v24.22.2-win-x64-inputs\node-v24.22.2-win-x64\node.exe tests\run-automatic-startup.mjs windows-interruption`.
+  Result: exit 1 in 359 ms; `assertions FAIL`, `cleanup PASS`, `checkpointExitCode 1`,
+  `stderrBytes 0`, `worktreeCleanAfter true`; case `AUTO-WINDOWS-ABRUPT-LOSS-CONNECTED-ADAPTER`
+  `FAIL` with `detail.phase: "setup"`.
+  **Observed setup blocker (harness, not product).** The new preload owned-root guard accepted
+  `/.scratch/<one-component>/run-<id>` only. The runner root plus the maintained `context()`
+  helper produces the nested
+  `.scratch/restart-proof/run-<id>/run-<id>` path, so the first instrumented `init` child threw
+  `isolated fixture root required` at `tests/fixtures/automatic-startup-preload.mjs:23` and exited
+  1. `setupState` then failed its `init` exit-code assertion. No broker was launched
+  (`owned-processes.jsonl` is empty), no state record was created, no abrupt termination was
+  performed, and no product code path ran. A bounded diagnostic reproduced the same preload throw
+  and confirmed `init`, `owner add`, `freePort` and the candidate prebuilt are otherwise usable;
+  that diagnostic scratch was removed. Smallest correction is one test-only line: accept one or
+  more components between `.scratch` and a final `run-` directory, for example
+  `/\/\.scratch\/.+\/run-[^/]+$/`. The corrected candidate must still execute the full crash check;
+  no such run was made.
+  Evidence retained: `.scratch/restart-proof/evidence-run-NSe2fj/summary.json` and
+  `.scratch/restart-proof/run-NSe2fj/run-XSadYb/{owned-processes.jsonl,progress.json,result.json}`.
+  The runner removed its synthetic credential directory in its `finally` block. No live installation,
+  real state, real credential, bot, Telegram account or provider egress was used. `cleanup` is
+  `PASS` (all observed processes absent); `cleanup-ready` is not claimed for the branch.
+  **Status: 16.1 stays Current.** One corrected run is needed before any pass can be claimed; it
+  was not executed here (no auto-rerun). Rows 17.1-24 are not advanced.
 
 ## 17. Independent candidate review
 
@@ -946,8 +948,9 @@ failed. Until then it stays unverified.
 Deferred / unrun (never counted as passed):
 
 - The separate Windows-restart acceptance case. Row 16 covers only abrupt broker interruption.
-- The single isolated abrupt-broker-interruption proof (16.1) is Blocked / unrun and is never counted
-  as passed. No substitute scenario was run, and no waiver, skip or permission bypass is recorded.
+- The single isolated abrupt-broker-interruption proof (16.1) is Blocked after one authorized
+  attempt (`2f0d125`) failed at setup and is never counted as passed. No crash substitute, waiver,
+  skip or permission bypass is recorded; the crash check itself remains unexecuted.
 - A real OpenCode client and the user's installed package.
 - Recovery on other Windows or Node versions, emulation, redirected storage, or other platforms.
 - Reproducing the native prebuilt on a second host or toolchain, and npm publish or package
@@ -986,10 +989,14 @@ credential admission (3, 9).
 
 ## Actual and anticipated blockers
 
-- Actual blocker for the current row (16.1): no existing maintained path can exercise the required
-  native Windows interruption-and-recovery journey, so the row is Blocked / unrun. See row 16.1 for
-  the exact missing observation, the assessed maintained candidates and the smallest viable
-  maintained-path extension. The staged Node 24.22.2 runtime and the exact prebuilt remain present.
+- Actual blocker for the current row (16.1): the single authorized attempt at `2f0d125` failed at
+  setup because the new preload owned-root guard rejected the maintained runner's nested
+  `.scratch/restart-proof/run-<id>/run-<id>` path (`isolated fixture root required`). No broker
+  launched and no crash check executed. Smallest correction is one test-only line in
+  `tests/fixtures/automatic-startup-preload.mjs` to accept one or more components between `.scratch`
+  and a final `run-` directory. A corrected run is still required and was not auto-rerun. See row
+  16.1 for the exact command, result, evidence paths and sanitized comparisons. The staged Node
+  24.22.2 runtime and the exact prebuilt remain present.
   Row 13.1 built the Windows x64 prebuilt from the
   verified portable Node 24.22.2 input with MSVC 14.51.36231, and row 14.1 admitted exactly that
   artifact in the package `files` allowlist and the installed-byte digest, with the dry-run listing
