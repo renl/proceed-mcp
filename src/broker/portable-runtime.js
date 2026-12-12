@@ -446,38 +446,71 @@ export async function startPortableRuntime({
       const presentationDrain = presentation?.stop();
       const promptDrain = prompt?.stop();
       stopPromise = (async () => {
+        // Every drain step is attempted and a failure is recorded rather than
+        // swallowed: the record is removed only after the complete drain is
+        // established. A failed step still closes what it can, but it is never
+        // treated as drained.
+        let drainFailure = null;
+        const drainStep = async (step) => {
+          try {
+            await step;
+          } catch (error) {
+            drainFailure ??= error;
+          }
+        };
         // Update consumption drains first: it fences new sends, aborts actual
         // in-flight poll/reply transport and drains its admitted core turn
         // before the authority closes, while scheduling keeps its own drain.
-        await pollerDrain?.catch(() => {});
+        await drainStep(pollerDrain);
         // Question display drains next, so an already-admitted send completes and
         // its receipt installs before the authority closes.
-        await presentationDrain?.catch(() => {});
+        await drainStep(presentationDrain);
         // Response prompts drain next, so an already-admitted prompt send still
         // records its valid late result before the authority closes.
-        await promptDrain?.catch(() => {});
+        await drainStep(promptDrain);
         // Scheduling stops next, so a queued attempt settles before any close.
-        await schedule.stop();
+        await drainStep(schedule.stop());
         // The authority drains accepted commits before its journal and record close.
-        await broker.close().catch(() => {});
-        await journal.close().catch(() => {});
+        await drainStep(broker.close());
+        await drainStep(journal.close());
         // Sockets close only after the journal drain and before the exact-owned
         // record is released, so an unresolved drain never frees ownership early.
-        await server.close().catch(() => {});
-        await ownership.release().catch((error) => {
+        await drainStep(server.close());
+        if (drainFailure === null) {
+          // The drain completed, so the exact record may be removed under the
+          // still-held lifetime exclusion. Only a `true` result proves the record
+          // this invocation published was the one removed; a changed, replaced or
+          // unobservable record is preserved and the release is reported as
+          // incomplete rather than claimed.
+          let released = false;
+          try {
+            released = (await ownership.release()) === true;
+          } catch {
+            released = false;
+          }
+          if (!released) {
+            logger(
+              'the ownership record was not released; release is incomplete and the record is left untouched',
+            );
+          }
+        } else {
+          // The complete drain could not be established. The record is preserved
+          // and the stable lifetime lock stays held while this process can still
+          // act; process exit releases the OS handle.
           logger(
-            `the ownership record was not released: ${error?.message ?? 'unknown error'}; remove it only after verifying this broker has stopped`,
+            'the broker drain did not complete; the ownership record is left untouched and exclusion stays held until this process exits',
           );
-        });
-        // The stable lifetime lock closes last, after the journal and ownership
-        // record are released. It is never unlinked; process exit also releases the
-        // OS handle.
-        try {
-          enrollment?.session?.close();
-        } catch (error) {
-          logger(
-            `the stable lifetime lock was not released: ${error?.message ?? 'unknown error'}; the lock object is left in place`,
-          );
+        }
+        // The stable lifetime lock closes last, after the complete drain and the
+        // exact release decision. It is never unlinked; process exit also releases
+        // the OS handle. After an incomplete drain it is deliberately not closed,
+        // so exclusion is never released while this process may still act.
+        if (drainFailure === null) {
+          try {
+            enrollment?.session?.close();
+          } catch {
+            logger('the stable lifetime lock was not released; the lock object is left in place');
+          }
         }
         resolveStopped();
       })();

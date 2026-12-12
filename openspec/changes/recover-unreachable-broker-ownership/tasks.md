@@ -11,11 +11,11 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 11 of 24 - Current (`9.1`).** Rows 1-7, 8.1, 8.2 and 8.3 Done. Section 8 is split
-into three independently finishable source results in real prerequisite order: the shared
+**Status: Step 12 of 24 - Current (`10.1`).** Rows 1-7, 8.1, 8.2, 8.3 and 9.1 Done. Section 8 is
+split into three independently finishable source results in real prerequisite order: the shared
 effect-claim cell and its synchronous claim protocol (8.1), the exact-child native launch that
 creates and transfers that cell (8.2), and the effect wiring that withdraws the queued IPC grant and
-the safe refusal (8.3). Rows 9.1 and 9.2-24 Not started; row 9.1 depends on 8.3 (satisfied).
+the safe refusal (8.3). Rows 10.1-24 Not started; row 10.1 depends on 6.1 and 9.1 (satisfied).
 
 `8.3` was reopened in this checkpoint after CoS found a prerequisite defect in the first pass: the
 recovery path still performed `CreateProcessW` inline on the parent's settlement thread, so a slow
@@ -550,7 +550,7 @@ before the claim invariants exist.
 
 ## 9. Exclusion across operation, drain and release
 
-- [ ] 9.1 Hold exclusion through journal work, polling and the complete drain. **Current.
+- [x] 9.1 Hold exclusion through journal work, polling and the complete drain. **Done.
   Prerequisites: 7.1 and 8.3 (satisfied).** Owner: SE. Work: hold
   the lifetime handle across journal open, validation, replay, due expiry, readiness and polling with
   the committed cursor. Publish the successor's fresh channel key. Keep the existing authenticated
@@ -560,7 +560,34 @@ before the claim invariants exist.
   incomplete release if exact release is not established. Never force-stop or take over an unrelated
   broker. Files: `src/broker/portable-runtime.js` (and the listener only if needed). Verify:
   affected `tests/windows-storage-node-unit.test.mjs` records and existing portable-runtime unit
-  selections pass. Covers M1, R1 (truthful readiness) and R6.
+  selections pass. Covers M1, R1 (truthful readiness) and R6. Evidence: the runtime `stop()` records
+  every drain-step failure instead of swallowing it. A drain that cannot be established preserves
+  the ownership record, runs the remaining close steps, keeps the stable lifetime lock held (it is
+  never unlinked; process exit releases the OS handle) and reports a fixed secret-free diagnostic.
+  Only a complete drain attempts the exact release, and only a `true` result proves the record this
+  invocation published was removed; a changed, replaced or unobservable record is preserved and
+  reported as an incomplete release. The already-held lifetime handle still spans journal open,
+  validation, replay, due expiry, readiness and polling with the committed cursor, and the successor
+  fresh channel key, authenticated `GET /v1/ready` exchange and matching-instance check are
+  unchanged. The synchronous fence is unchanged: `server.beginDrain()` and all three worker stops run
+  before the first await, `ready` is false immediately, and the listener stays available only to
+  authenticated control until the final close. The lifetime handle closes
+  last, after the complete drain and the release decision; after an incomplete drain it is
+  deliberately not closed. `WIN-DRAIN` extends `tests/windows-storage-node-unit.test.mjs` with four
+  synthetic portable cases: the synchronous fence and exact close order (`drain` < `telegram-stop` <
+  `schedule-stop` < `broker-close` < `server-close` < `record-release` < `lifetime-close`), a
+  same-bytes/new-identity record preserved with an incomplete-release report, an unlink failure
+  preserved with that report and no private error text, and a poller-drain rejection that preserves
+  the record and withholds `lifetime-close` while the remaining drain steps still run.
+  `node --experimental-test-module-mocks --test tests/windows-storage-node-unit.test.mjs` -> 116/116
+  pass (111 retained plus one suite with four new cases). `node scripts/build.mjs` -> 65 production
+  modules parse. `openspec validate recover-unreachable-broker-ownership --strict` -> valid. Local
+  Node v26.13.0, development feedback only; the pinned Node 24.22.2 runtime is not used or qualified.
+  The unchanged non-CI scheduling spikes are not rerun. No native compile or load, no real shared
+  memory, process launch, state, broker, bot, Telegram, credentials, PR, archive, merge or publish.
+  Prettier is not run because this worktree has no installed dev dependencies and no install is
+  authorized; row 12 covers the maintained format check. Real IPC timing, native build/load and
+  restart stay rows 13-16. Blocker: none.
 
 ## 10. Entry-point restrictions and concurrent behavior
 
@@ -779,9 +806,9 @@ credential admission (3, 9).
 
 ## Actual and anticipated blockers
 
-- Actual blocker for the current row: none. Row 8.3 was reopened after CoS found the launch still ran
-  inline on the parent settlement thread; the corrected two-phase source and its units are verified
-  above. Current is restored to 9.1, which is not started in this checkpoint.
+- Actual blocker for the current row: none. Row 9.1 is verified above with 116/116 focused unit
+  cases, parse, strict validation and reused unchanged evidence. Current is 10.1, which builds on the
+  satisfied 6.1 and 9.1 prerequisites.
 - Recorded prerequisite correction (closed): row 8.3 was reopened after its first Done mark because
   `availability.js` called `launchOwnershipChild` synchronously and the addon ran `CreateProcessW`
   inline in the exported N-API call. The correction prepares the closeable claim first and runs the

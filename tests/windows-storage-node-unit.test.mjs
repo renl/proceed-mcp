@@ -290,6 +290,8 @@ const { createToolExecutor } = await import('../src/mcp/execution.js');
 // the affected storage collaborators remain real.
 let runtimeEvents;
 let onBind;
+let drainFault;
+let logs;
 mock.module('../src/broker/portable.js', {
   namedExports: {
     createPortableBroker: () => ({
@@ -312,7 +314,10 @@ mock.module('../src/broker/portable-server.js', {
         },
         markReady: () => runtimeEvents.push('ready'),
         beginDrain: () => runtimeEvents.push('drain'),
-        close: async () => runtimeEvents.push('server-close'),
+        close: async () => {
+          runtimeEvents.push('server-close');
+          if (drainFault === 'listener') throw failure('EIO');
+        },
       };
     },
   },
@@ -321,7 +326,10 @@ mock.module('../src/broker/expiry-schedule.js', {
   namedExports: {
     startExpirySchedule: () => ({
       failed: false,
-      stop: async () => runtimeEvents.push('schedule-stop'),
+      stop: async () => {
+        runtimeEvents.push('schedule-stop');
+        if (drainFault === 'schedule') throw failure('EIO');
+      },
     }),
   },
 });
@@ -329,7 +337,10 @@ mock.module('../src/telegram/portable-poller.js', {
   namedExports: {
     createPortableTelegramPoller: () => ({
       start: () => runtimeEvents.push('telegram-start'),
-      stop: async () => runtimeEvents.push('telegram-stop'),
+      stop: async () => {
+        runtimeEvents.push('telegram-stop');
+        if (drainFault === 'poller') throw failure('EIO');
+      },
     }),
   },
 });
@@ -345,6 +356,8 @@ async function unit(body, platform = 'win32') {
   memory = new Map();
   effects = [];
   hooks = {};
+  drainFault = null;
+  logs = [];
   serial = 0;
   const root = platform === 'win32' ? 'C:\\' : '/';
   put(root, '', 'directory', { mode: 0o755, uid: 0 });
@@ -954,6 +967,118 @@ test('WIN-OWNERSHIP-PARTICIPATE: enrolled state refuses a non-secure start befor
     );
     noWindowsPolicy();
   });
+});
+
+test('WIN-DRAIN: the fence precedes the async drain, only exact release closes the handle last', async (t) => {
+  const startEnrolledRuntime = (paths) =>
+    startPortableRuntime({
+      paths,
+      config: { broker: { port: 43189 }, owners: [] },
+      secure: true,
+      telegram: { getUpdates: async () => [] },
+      loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+      logger: (line) => logs.push(line),
+    });
+
+  await t.test('complete drain keeps the fence synchronous and the close order exact', () =>
+    unit(async (paths) => {
+      existing(paths);
+      put(paths.enrollmentFile, enrolledRecord(paths));
+      put(paths.lifetimeLockFile, `${'a1'.repeat(16)}\n`);
+      runtimeEvents = [];
+      const runtime = await startEnrolledRuntime(paths);
+      hooks.after = (name, args) => {
+        if (name === 'unlink' && args[0] === paths.brokerLockFile) runtimeEvents.push('record-release');
+      };
+      const stop = runtime.stop();
+      assert.equal(runtime.ready, false, 'local readiness is withdrawn by the synchronous fence');
+      assert.equal(runtime.stop(), stop, 'stop is idempotent');
+      assert.ok(runtimeEvents.includes('drain'), 'new business admission is fenced synchronously');
+      assert.ok(runtimeEvents.includes('telegram-stop'), 'owned workers are fenced synchronously');
+      assert.equal(
+        runtimeEvents.includes('schedule-stop'),
+        false,
+        'no drain step is awaited synchronously',
+      );
+      await stop;
+      assert.ok(runtimeEvents.indexOf('drain') < runtimeEvents.indexOf('telegram-stop'));
+      assert.ok(runtimeEvents.indexOf('telegram-stop') < runtimeEvents.indexOf('schedule-stop'));
+      assert.ok(runtimeEvents.indexOf('schedule-stop') < runtimeEvents.indexOf('broker-close'));
+      assert.ok(runtimeEvents.indexOf('broker-close') < runtimeEvents.indexOf('server-close'));
+      assert.ok(runtimeEvents.indexOf('server-close') < runtimeEvents.indexOf('record-release'));
+      assert.ok(runtimeEvents.indexOf('record-release') < runtimeEvents.indexOf('lifetime-close'));
+      assert.equal(memory.has(paths.brokerLockFile), false, 'the exact record is released');
+      assert.equal(memory.has(paths.lifetimeLockFile), true, 'the stable lock object is never unlinked');
+      assert.deepEqual(logs, [], 'a complete exact release reports nothing');
+      noWindowsPolicy();
+    }));
+
+  await t.test('a changed record is preserved and reported as an incomplete release', () =>
+    unit(async (paths) => {
+      existing(paths);
+      put(paths.enrollmentFile, enrolledRecord(paths));
+      put(paths.lifetimeLockFile, `${'a1'.repeat(16)}\n`);
+      const runtime = await startEnrolledRuntime(paths);
+      const published = Buffer.from(entry(paths.brokerLockFile).bytes);
+      // Same bytes, different object identity: the exact-record proof fails.
+      put(paths.brokerLockFile, published);
+      runtimeEvents = [];
+      await runtime.stop();
+      assert.equal(memory.has(paths.brokerLockFile), true, 'the changed record is preserved');
+      assert.equal(
+        effects.some(([name, target]) => name === 'unlink' && target === paths.brokerLockFile),
+        false,
+        'no unlink is attempted for an unproven record',
+      );
+      assert.ok(runtimeEvents.includes('lifetime-close'), 'the handle closes after the complete drain');
+      assert.ok(logs.some((line) => line.includes('release is incomplete')));
+      noWindowsPolicy();
+    }));
+
+  await t.test('a release failure preserves the record and reports the incomplete release', () =>
+    unit(async (paths) => {
+      existing(paths);
+      put(paths.enrollmentFile, enrolledRecord(paths));
+      put(paths.lifetimeLockFile, `${'a1'.repeat(16)}\n`);
+      const runtime = await startEnrolledRuntime(paths);
+      hooks.before = (name, args) => {
+        if (name === 'unlink' && args[0] === paths.brokerLockFile) throw failure('EACCES');
+      };
+      runtimeEvents = [];
+      await runtime.stop();
+      assert.equal(memory.has(paths.brokerLockFile), true, 'the record is preserved');
+      assert.ok(runtimeEvents.includes('lifetime-close'), 'the handle closes after the complete drain');
+      assert.ok(logs.some((line) => line.includes('release is incomplete')));
+      assert.ok(logs.every((line) => !line.includes(raw)), 'no private error text is reported');
+      noWindowsPolicy();
+    }));
+
+  await t.test('a drain that cannot be established preserves the record and holds exclusion', () =>
+    unit(async (paths) => {
+      existing(paths);
+      put(paths.enrollmentFile, enrolledRecord(paths));
+      put(paths.lifetimeLockFile, `${'a1'.repeat(16)}\n`);
+      const runtime = await startEnrolledRuntime(paths);
+      drainFault = 'poller';
+      runtimeEvents = [];
+      await runtime.stop();
+      assert.equal(memory.has(paths.brokerLockFile), true, 'the record is preserved');
+      assert.equal(
+        effects.some(([name, target]) => name === 'unlink' && target === paths.brokerLockFile),
+        false,
+        'release is not attempted after an incomplete drain',
+      );
+      assert.ok(runtimeEvents.includes('schedule-stop'), 'the remaining drain steps still run');
+      assert.ok(runtimeEvents.includes('server-close'));
+      assert.equal(
+        runtimeEvents.includes('lifetime-close'),
+        false,
+        'exclusion stays held while this process may still act',
+      );
+      assert.ok(logs.some((line) => line.includes('drain did not complete')));
+      assert.ok(logs.every((line) => !line.includes(raw)), 'no private error text is reported');
+      noWindowsPolicy();
+    }));
 });
 
 test('WIN-RECOVERY-REPLACE: a verified retained participating record is replaced once under held exclusion', async () => {
