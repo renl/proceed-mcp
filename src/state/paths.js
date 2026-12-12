@@ -32,6 +32,9 @@ export function statePaths(stateDir) {
     // and non-secret; it is not the broker ownership record.
     enrollmentFile: join(dir, 'enrollment.json'),
     brokerLockFile: join(dir, 'broker.lock'),
+    // Dedicated stable lock object for the OS-enforced lifetime exclusion. It
+    // is separate from the replaceable broker ownership record.
+    lifetimeLockFile: join(dir, 'lifetime.lock'),
     journalFile: join(dir, 'journal.log'),
   };
 }

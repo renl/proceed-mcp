@@ -11,7 +11,7 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 3 of 22 - Current (`3.1`).** Rows 1-2 Done. Row 3 Current. Rows 4-22 Not started.
+**Status: Step 4 of 22 - Current (`4.1`).** Rows 1-3 Done. Row 4 Current. Rows 5-22 Not started.
 
 After `19.1` archives this change, this file moves into the archive and becomes read-only. Receipts
 for `19.2`, `20.1` and `21.1` are recorded on the PR or status log, never by editing archived
@@ -97,7 +97,7 @@ content.
 
 ## 3. Native lifetime-exclusion source
 
-- [ ] 3.1 Implement the native lifetime-lock source and its injectable JS binding. **Current.**
+- [x] 3.1 Implement the native lifetime-lock source and its injectable JS binding. **Done.**
   Owner: SE. Work: add `native/ownership/` Node-API 8 addon source for a dedicated stable lock
   object. Open the existing object with data-read access, no sharing, open-existing disposition, no
   inheritance, reparse refusal, and handle-relative verified directory, volume-serial and file-ID
@@ -110,11 +110,26 @@ content.
   sources. No Windows-only module is imported on other platforms. Covers R6 and the unchanged
   Windows ordinary-access constraint in M2. Prerequisite: 1.1. The injected-adapter units and source
   parse do not need a compiler or the pinned runtime. The prebuilt artifact build is row 13.
+  Evidence: `native/ownership/proceed-ownership.cc` opens the existing stable lock relative to a
+  verified state directory with data-read access, no sharing, open-existing disposition, no
+  inheritance and reparse refusal. It returns volume-serial/file-ID identity, reads and compares the
+  persisted generation, roots one handle outside garbage collection, and has no delete, rename or
+  duplicate path. `src/state/lifetime-lock.js`, `src/state/native-ownership.js` and the
+  `lifetime.lock` path in `src/state/paths.js` provide the injectable binding and the fixed
+  `prebuilds/win32-x64/proceed-ownership.node` loader. `node --test
+  tests/lifetime-lock-unit.test.mjs` -> 15/15 pass (12 top-level tests plus 3 refusal cases).
+  Adjacent `tests/enrollment-unit.test.mjs` -> 4/4 and the combined run -> 19/19 pass.
+  `node scripts/build.mjs` -> 62 production modules parse. Local Node v26.13.0, development feedback
+  only; the pinned Node 24.22.2 runtime is not used or qualified. No native build/load, integration
+  run, real state, broker, bot, Telegram or credentials. Prettier is not run in this row because this
+  worktree has no installed dev dependencies and no install is authorized; row 12 covers the
+  maintained format check. This covers the R6 source binding and the unchanged Windows
+  ordinary-access constraint in M2. It does not prove native build/load or restart.
 
 ## 4. First broker and pair enrollment verification
 
 - [ ] 4.1 Verify exact enrollment at the first broker start, including the `pair` launch path.
-  Owner: SE. Work: `runPair` can launch the broker through `awaitSecureAvailability` and
+  **Current.** Owner: SE. Work: `runPair` can launch the broker through `awaitSecureAvailability` and
   `launchAutomaticBroker` before the pairing challenge. Verify enrollment from the row 2 provenance
   before journal access or polling on that first start. Create or verify the stable lock only for the
   first verified enrollment of fresh state. Require the row 3 binding, trusted state and lock
@@ -418,7 +433,7 @@ credential admission (3, 9).
 
 ## Actual and anticipated blockers
 
-- Actual blocker for the current row: none. Row 3.1 is executable with the existing checkout and
+- Actual blocker for the current row: none. Row 4.1 is executable with the existing checkout and
   unit tooling. Its injected-adapter units and source parse need no compiler or pinned runtime.
 - Anticipated blocker for rows 13-16: the qualified Node 24.22.2 runtime and headers are absent.
   Resolution owner: CoS with user scoped authorization. Resume trigger: the pinned runtime and

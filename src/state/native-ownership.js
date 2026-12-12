@@ -1,0 +1,62 @@
+// Fixed-path loader for the admitted native lifetime-lock addon.
+//
+// The artifact is one Windows x64 prebuilt at
+// prebuilds/win32-x64/proceed-ownership.node relative to the installed package.
+// There is no path search, user-selected binary, download or compiler fallback.
+// This module never imports the native binary at module load, so other platforms
+// keep ordinary non-enrolled behavior without a Windows-only import.
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { blockedPrerequisite } from '../errors.js';
+
+export const NATIVE_OWNERSHIP_INSTALL_PATH = 'prebuilds/win32-x64/proceed-ownership.node';
+
+export function nativeOwnershipPath() {
+  return fileURLToPath(new URL(`../../${NATIVE_OWNERSHIP_INSTALL_PATH}`, import.meta.url));
+}
+
+function unavailable(message, cause) {
+  const error = blockedPrerequisite(message, 'LIFETIME_LOCK_UNAVAILABLE');
+  if (cause !== undefined) error.cause = cause;
+  return error;
+}
+
+// Returns the injectable adapter shape expected by `openLifetimeLock`. The
+// optional require and platform values are injection points for unit evidence
+// only; callers at guarded broker startup use the defaults.
+export function loadNativeOwnershipAdapter({
+  platform = process.platform,
+  arch = process.arch,
+  requireModule = createRequire(import.meta.url),
+} = {}) {
+  if (platform !== 'win32' || arch !== 'x64') {
+    throw unavailable(
+      'the native lifetime lock is available only on supported Windows x64; ordinary non-enrolled startup is unchanged (LIFETIME_LOCK_UNAVAILABLE)',
+    );
+  }
+  const binaryPath = nativeOwnershipPath();
+  let addon;
+  try {
+    addon = requireModule(binaryPath);
+  } catch (cause) {
+    throw unavailable(
+      `the admitted native lifetime lock could not be loaded from ${binaryPath}; enrolled startup is refused (LIFETIME_LOCK_UNAVAILABLE)`,
+      cause,
+    );
+  }
+  if (
+    addon === null ||
+    typeof addon !== 'object' ||
+    typeof addon.openLifetimeLock !== 'function' ||
+    typeof addon.closeLifetimeLock !== 'function'
+  ) {
+    throw unavailable(
+      `the admitted native lifetime lock at ${binaryPath} does not export the required operations; enrolled startup is refused (LIFETIME_LOCK_UNAVAILABLE)`,
+    );
+  }
+  return Object.freeze({
+    open: addon.openLifetimeLock,
+    close: addon.closeLifetimeLock,
+    binaryPath,
+  });
+}
