@@ -90,6 +90,17 @@ let current = 'setup',
   state;
 let stopped = false;
 let windowsProofDetail = null;
+// Fixed adapter-end classification for the one diagnostic interruption
+// repetition. Only these product tool codes are retained; any other value stays
+// the existing generic marker, so no product message or identifier is published.
+const FIXED_TOOL_CODES = new Set([
+  'BROKER_INSTANCE_CONFLICT',
+  'BROKER_NOT_READY',
+  'BROKER_UNAVAILABLE',
+  'INVALID_ARGUMENT',
+  'STORAGE_FAILURE',
+  'UNSUPPORTED_HOST',
+]);
 const outerTimer = setTimeout(() => {
   if (windowsInterruption) {
     // No enclosing container removes a namespace here. Kill only processes this
@@ -551,18 +562,31 @@ async function windowsInterruptionProof() {
   detail.absentSamples = absentSamples;
   detail.samplerError = samplerError;
   detail.postKind = outcome.kind;
+  const toolCode = outcome.frame?.result?.structuredContent?.error?.code;
   detail.postError =
     outcome.kind !== 'response'
       ? outcome.kind
       : outcome.frame?.result?.isError === true
-        ? (outcome.frame.result.structuredContent?.error?.code ?? 'TOOL_ERROR')
+        ? FIXED_TOOL_CODES.has(toolCode)
+          ? toolCode
+          : 'TOOL_ERROR'
         : null;
   detail.phase = 'post-loss-observe';
   await new Promise((done) => setTimeout(done, 5000));
   const afterCall = await manifestEvents();
-  detail.recoveryStarts = afterCall.filter(
+  const successorStarts = afterCall.filter(
     (event) => event.event === 'start' && event.at >= killedAt && event.pid !== adapterPid,
-  ).length;
+  );
+  detail.recoveryStarts = successorStarts.length;
+  // Fixed successor outcome only: the numeric exit code or UNKNOWN, and a fixed
+  // uncaught classification token or UNKNOWN. No message, trace, stderr or path.
+  const successorPids = new Set(successorStarts.map((event) => event.pid));
+  detail.successorExitCodes = afterCall
+    .filter((event) => event.event === 'exit' && successorPids.has(event.pid))
+    .map((event) => (Number.isInteger(event.code) ? event.code : 'UNKNOWN'));
+  detail.successorUncaughtCodes = afterCall
+    .filter((event) => event.event === 'uncaught' && successorPids.has(event.pid))
+    .map((event) => (typeof event.code === 'string' ? event.code : 'UNKNOWN'));
   detail.liveOwnedProcesses = new Set(
     afterCall
       .filter((event) => event.event === 'start')

@@ -79,7 +79,47 @@ record({
   command: process.argv[2],
   at: Date.now(),
 });
-process.once('exit', () => record({ event: 'exit', pid: process.pid }));
+// Fixed, secret-free failure classification for the one diagnostic interruption
+// repetition. Only a token from this closed set is retained; every other value
+// becomes UNKNOWN, so no product message, path, identifier or output is captured.
+const FIXED_ERROR_CODES = new Set([
+  'BROKER_INSTANCE_CONFLICT',
+  'BROKER_RECOVERY_UNCERTAIN',
+  'BROKER_STARTUP_TIMEOUT',
+  'BROKER_UNAVAILABLE',
+  'INVALID_ARGUMENT',
+  'INVALID_NATIVE_LAUNCH_REQUEST',
+  'INVALID_PARTICIPATION_EVIDENCE',
+  'LIFETIME_LOCK_UNAVAILABLE',
+  'PREREQUISITE_UNAVAILABLE',
+  'PROTECTION_UNVERIFIED',
+  'STATE_NOT_OWNED',
+  'STORAGE_FAILURE',
+  'TELEGRAM_CREDENTIAL_UNAVAILABLE',
+  'EACCES',
+  'EBUSY',
+  'EEXIST',
+  'EIO',
+  'EISDIR',
+  'EMFILE',
+  'ENFILE',
+  'ENOENT',
+  'ENOSPC',
+  'ENOTDIR',
+  'EPERM',
+]);
+const fixedErrorCode = (value) =>
+  typeof value === 'string' && FIXED_ERROR_CODES.has(value) ? value : 'UNKNOWN';
+// Observe the process outcome only. The exit code is a fixed numeric CLI contract
+// value; a signal termination has no numeric code and is reported as UNKNOWN.
+process.once('exit', (code) =>
+  record({ event: 'exit', pid: process.pid, code: Number.isInteger(code) ? code : 'UNKNOWN' }),
+);
+// A monitor never changes the exception or exit semantics; the message and stack
+// are never read. Only the fixed classification token above is retained.
+process.on('uncaughtExceptionMonitor', (error) =>
+  record({ event: 'uncaught', pid: process.pid, code: fixedErrorCode(error?.code) }),
+);
 // Witness actual public publication/admission, not periodic polling alone.
 // Fixed metadata only. Never retain response bodies or startup output.
 const stdoutWrite = process.stdout.write.bind(process.stdout);
