@@ -14,6 +14,13 @@ import http from 'node:http';
 import tls from 'node:tls';
 import { readSecureOwnership } from '../state/ownership.js';
 
+// A secure publication is either the earlier secure schema or the participating
+// schema that binds enrolled state. Any other record version is not a secure
+// broker this client may use.
+function secureRecord(record) {
+  return record?.schemaVersion === 2 || record?.schemaVersion === 3;
+}
+
 export class LocalRequestError extends Error {
   constructor(code, message, { explicitFile = false, credentialProvenance = null } = {}) {
     super(message);
@@ -280,7 +287,7 @@ function openSecureSocket({ port, psk, timeoutMs, signal = undefined }) {
 async function stableRecord(lock) {
   if (lock.path === undefined) return null;
   const current = await readSecureOwnership(lock.path);
-  if (current.absent === true || current.schemaVersion !== 2) {
+  if (current.absent === true || !secureRecord(current)) {
     throw conflictingChannel('the broker ownership record is no longer usable');
   }
   if (!current.bytes.equals(lock.bytes)) {
@@ -439,7 +446,7 @@ export async function secureExchange({
   // before any protected read, so no caller can pass a number that behaves as a
   // ceiling.
   assertExchangeMode(mode, timeoutMs);
-  if (lock === undefined || lock.schemaVersion !== 2) {
+  if (lock === undefined || !secureRecord(lock)) {
     throw conflictingChannel('the broker ownership record is not a secure publication');
   }
   if (signal?.aborted === true) {
@@ -563,10 +570,12 @@ export function createSecureLocalClient({
       if (lock.absent === true) {
         throw new LocalRequestError('BROKER_UNAVAILABLE', 'the broker is not running');
       }
-      if (lock.schemaVersion !== 2) {
+      if (!secureRecord(lock)) {
         throw new LocalRequestError(
           'BROKER_INSTANCE_CONFLICT',
-          'the broker uses the legacy channel; stop it and restart with secure mode',
+          lock.schemaVersion === 1
+            ? 'the broker uses the legacy channel; stop it and restart with secure mode'
+            : 'the broker ownership record is not a secure publication',
         );
       }
       return secureExchange({

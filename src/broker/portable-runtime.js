@@ -116,6 +116,25 @@ export async function startPortableRuntime({
       assertNotExpired();
     }
 
+    // A participating broker publishes the versioned record that binds the exact
+    // enrolled state. Non-enrolled state keeps its ordinary record. An enrolled
+    // state with no secure channel cannot publish a participating record, so it
+    // refuses before ownership publication or journal access instead of
+    // downgrading to an ordinary record.
+    if (enrollment !== null && channelKey === null) {
+      throw blockedPrerequisite(
+        'this state is enrolled for the participating release and requires the secure local channel; start the guarded secure broker instead (BROKER_INSTANCE_CONFLICT)',
+        'BROKER_INSTANCE_CONFLICT',
+      );
+    }
+    const participation =
+      enrollment === null
+        ? undefined
+        : {
+            state_identity: enrollment.session.identity.directory,
+            lock_identity: enrollment.session.identity.lock,
+            generation: enrollment.session.generation,
+          };
     ownership = await acquireStateOwnership({
       lockFile: paths.brokerLockFile,
       port: config.broker.port,
@@ -123,6 +142,7 @@ export async function startPortableRuntime({
         channelKey === null
           ? undefined
           : { protocol: 'tls-psk-v1', psk: channelKey.toString('hex') },
+      participation,
     });
     // Expiry while ownership was pending releases only this candidate's exact
     // record, before any journal or listener exists.

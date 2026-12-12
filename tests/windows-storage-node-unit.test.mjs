@@ -655,6 +655,11 @@ test('WIN-ENROLL-LEGACY: state without provenance keeps ordinary startup and nev
     try {
       assert.equal(memory.has(paths.lifetimeLockFile), false, 'no stable lock is created');
       assert.equal(memory.has(paths.enrollmentFile), false, 'no enrollment is written');
+      assert.equal(
+        (await ownership.readSecureOwnership(paths.brokerLockFile)).schemaVersion,
+        2,
+        'ordinary non-enrolled secure startup keeps the earlier secure record',
+      );
       assert.ok(runtimeEvents.includes('recover'), 'ordinary startup still runs');
     } finally {
       await runtime.stop();
@@ -759,6 +764,83 @@ test('WIN-OWNERSHIP: acquire, secure read and exact-instance release without pro
     );
     assert.equal(await lock.release(), true);
     assert.equal(memory.has(paths.brokerLockFile), false);
+    noWindowsPolicy();
+  });
+});
+
+test('WIN-OWNERSHIP-PARTICIPATE: enrolled startup publishes a participating record bound to the state', async () => {
+  await unit(async (paths) => {
+    existing(paths);
+    put(paths.enrollmentFile, enrolledRecord(paths));
+    put(paths.lifetimeLockFile, `${'a1'.repeat(16)}\n`);
+    runtimeEvents = [];
+    const runtime = await startPortableRuntime({
+      paths,
+      config: { broker: { port: 43189 }, owners: [] },
+      secure: true,
+      telegram: null,
+      loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+    });
+    try {
+      const published = JSON.parse(entry(paths.brokerLockFile).bytes.toString('utf8'));
+      assert.equal(published.schema_version, 3, 'the enrolled broker publishes the participating record');
+      assert.deepEqual(published.participation, {
+        release: ownership.PARTICIPATING_RELEASE,
+        lifetime_protocol: ownership.PARTICIPATING_LIFETIME_PROTOCOL,
+        state_identity: LIFETIME_DIRECTORY,
+        lock_identity: LIFETIME_LOCK,
+        generation: 'a1'.repeat(16),
+      });
+      assert.equal(published.channel.protocol, 'tls-psk-v1');
+      const record = await ownership.readSecureOwnership(paths.brokerLockFile);
+      assert.equal(record.schemaVersion, 3);
+      assert.equal(record.instance, runtime.instance);
+      const participating = await ownership.readParticipatingOwnership(paths.brokerLockFile, {
+        expected: {
+          generation: 'a1'.repeat(16),
+          state_identity: LIFETIME_DIRECTORY,
+          lock_identity: LIFETIME_LOCK,
+          bytes: record.bytes,
+        },
+      });
+      assert.equal(participating.instance, runtime.instance, 'the exact record is admitted');
+    } finally {
+      await runtime.stop();
+    }
+    assert.equal(memory.has(paths.brokerLockFile), false, 'clean stop releases the record');
+    assert.ok(memory.has(paths.lifetimeLockFile), 'the stable lock object is never unlinked');
+    noWindowsPolicy();
+  });
+});
+
+test('WIN-OWNERSHIP-PARTICIPATE: enrolled state refuses a non-secure start before ownership or journal', async () => {
+  await unit(async (paths) => {
+    existing(paths);
+    put(paths.enrollmentFile, enrolledRecord(paths));
+    put(paths.lifetimeLockFile, `${'a1'.repeat(16)}\n`);
+    runtimeEvents = [];
+    await assert.rejects(
+      startPortableRuntime({
+        paths,
+        config: { broker: { port: 43189 }, owners: [] },
+        secure: false,
+        telegram: null,
+        loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+      }),
+      (error) => secretFree(error) && error.code === 'BROKER_INSTANCE_CONFLICT',
+    );
+    assert.equal(memory.has(paths.brokerLockFile), false, 'no ownership record is published');
+    assert.equal(runtimeEvents.includes('recover'), false, 'no journal recovery runs');
+    assert.equal(runtimeEvents.includes('ready'), false, 'readiness is never published');
+    assert.equal(
+      effects.some(
+        ([effectName, target]) =>
+          target === paths.journalFile &&
+          ['open', 'readFile', 'handle.readFile'].includes(effectName),
+      ),
+      false,
+      'no journal content is accessed',
+    );
     noWindowsPolicy();
   });
 });

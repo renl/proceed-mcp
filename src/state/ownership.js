@@ -7,13 +7,18 @@
 //
 // Secure local mode publishes a per-instance random channel key only inside this
 // exclusively created record. The schema-1 record stays exactly as it was for
-// legacy foreground serving, which gains no key publication.
+// legacy foreground serving, which gains no key publication. A participating
+// broker for enrolled state publishes schema 3, which adds the exact release,
+// lifetime protocol, state and lock identity, and persisted generation that the
+// recovery design verifies. Non-enrolled secure startup keeps schema 2.
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { blockedPrerequisite, storageFailure } from '../errors.js';
+import manifest from '../../package.json' with { type: 'json' };
+import { blockedPrerequisite, invalidArgument, storageFailure } from '../errors.js';
 import { utcTimestamp } from '../util/values.js';
+import { LIFETIME_LOCK_GENERATION_PATTERN } from './lifetime-lock.js';
 import { assertProtectedAncestors, removeExactCreated } from './path-trust.js';
 import { readStorageFile, verifyStorageIdentity, verifyStorageObject } from './protection.js';
 
@@ -22,10 +27,56 @@ const CHANNEL_PROTOCOL = 'tls-psk-v1';
 const CHANNEL_KEY_PATTERN = /^[a-f0-9]{64}$/;
 const INSTANCE_PATTERN = /^[a-f0-9]{32}$/;
 const MAX_RECORD_BYTES = 4096;
+const LEGACY_RECORD_SCHEMA = 1;
+const SECURE_RECORD_SCHEMA = 2;
+const PARTICIPATING_RECORD_SCHEMA = 3;
+const VOLUME_SERIAL_PATTERN = /^[0-9a-f]{16}$/;
+const FILE_ID_PATTERN = /^[a-f0-9]{32}$/;
+const PARTICIPATING_RELEASE_PATTERN = /^[A-Za-z0-9@._/+-]{1,128}$/;
+const RECORD_KEYS = Object.freeze([
+  'channel',
+  'instance',
+  'pid',
+  'port',
+  'schema_version',
+  'started_at',
+]);
+const PARTICIPATING_RECORD_KEYS = Object.freeze([
+  'channel',
+  'instance',
+  'participation',
+  'pid',
+  'port',
+  'schema_version',
+  'started_at',
+]);
+const PARTICIPATION_KEYS = Object.freeze([
+  'generation',
+  'lifetime_protocol',
+  'lock_identity',
+  'release',
+  'state_identity',
+]);
 
-function formatOwnershipRecord({ pid, port, startedAt, instance, channel }) {
+// The participating release binds its own exact package identity. A record
+// published by a different build is a different participation proof, so a
+// mixed-version or downgraded state is refused rather than adopted.
+export const PARTICIPATING_RELEASE = `${manifest.name}@${manifest.version}`;
+export const PARTICIPATING_LIFETIME_PROTOCOL = 'ntfs-no-share-handle-v1';
+
+function sameKeys(value, expected) {
+  const keys = Object.keys(value).sort();
+  return keys.length === expected.length && keys.every((key, index) => key === expected[index]);
+}
+
+function formatOwnershipRecord({ pid, port, startedAt, instance, channel, participation }) {
   const record = {
-    schema_version: channel === undefined ? 1 : 2,
+    schema_version:
+      participation !== undefined
+        ? PARTICIPATING_RECORD_SCHEMA
+        : channel === undefined
+          ? LEGACY_RECORD_SCHEMA
+          : SECURE_RECORD_SCHEMA,
     pid,
     port,
     started_at: startedAt,
@@ -34,7 +85,59 @@ function formatOwnershipRecord({ pid, port, startedAt, instance, channel }) {
   if (channel !== undefined) {
     record.channel = { protocol: channel.protocol, psk: channel.psk };
   }
+  if (participation !== undefined) {
+    record.participation = {
+      release: PARTICIPATING_RELEASE,
+      lifetime_protocol: PARTICIPATING_LIFETIME_PROTOCOL,
+      state_identity: participation.state_identity,
+      lock_identity: participation.lock_identity,
+      generation: participation.generation,
+    };
+  }
   return `${JSON.stringify(record)}\n`;
+}
+
+function identityProblem(identity, label) {
+  if (identity === null || typeof identity !== 'object' || Array.isArray(identity)) {
+    return `the participation ${label} identity must be an object`;
+  }
+  if (!sameKeys(identity, ['fileId', 'volumeSerial'])) {
+    return `the participation ${label} identity has unsupported fields`;
+  }
+  if (
+    typeof identity.volumeSerial !== 'string' ||
+    !VOLUME_SERIAL_PATTERN.test(identity.volumeSerial)
+  ) {
+    return `the participation ${label} volume identity is invalid`;
+  }
+  if (typeof identity.fileId !== 'string' || !FILE_ID_PATTERN.test(identity.fileId)) {
+    return `the participation ${label} object identity is invalid`;
+  }
+  return null;
+}
+
+// Schema 3 always carries the secure channel, so participation evidence without
+// a channel is refused instead of downgrading the record version.
+function participationProblem(participation, channel) {
+  if (channel === undefined) {
+    return 'a participating ownership record requires the secure channel';
+  }
+  if (participation === null || typeof participation !== 'object' || Array.isArray(participation)) {
+    return 'the participation evidence must be an object';
+  }
+  if (!sameKeys(participation, ['generation', 'lock_identity', 'state_identity'])) {
+    return 'the participation evidence has unsupported fields';
+  }
+  if (
+    typeof participation.generation !== 'string' ||
+    !LIFETIME_LOCK_GENERATION_PATTERN.test(participation.generation)
+  ) {
+    return 'the participation generation must be 1-128 non-secret identifier characters';
+  }
+  return (
+    identityProblem(participation.state_identity, 'state directory') ??
+    identityProblem(participation.lock_identity, 'stable lock')
+  );
 }
 
 function channelProblem(channel) {
@@ -83,9 +186,15 @@ async function assertRecordPath(lockFile, fail) {
 // against the same directory cannot both acquire it even when they are
 // configured with different ports. The record is flushed before the caller
 // opens the journal.
-export async function acquireStateOwnership({ lockFile, port, channel }) {
+export async function acquireStateOwnership({ lockFile, port, channel, participation }) {
   const problem = channelProblem(channel);
   if (problem !== null) throw storageFailure(problem, 'PROTECTION_UNVERIFIED');
+  if (participation !== undefined) {
+    const participationFailure = participationProblem(participation, channel);
+    if (participationFailure !== null) {
+      throw invalidArgument(participationFailure, 'INVALID_PARTICIPATION_EVIDENCE');
+    }
+  }
   // The secure record carries a secret, so its whole path is trusted before the
   // exclusive create: a redirected or replaceable ancestry refuses first and no
   // record is created at all. On Windows the target itself must also be existing
@@ -106,6 +215,7 @@ export async function acquireStateOwnership({ lockFile, port, channel }) {
     startedAt: utcTimestamp(),
     instance,
     channel,
+    participation,
   });
 
   let handle;
@@ -311,26 +421,20 @@ export async function readSecureOwnership(lockFile) {
   } catch {
     throw conflictRecord('the broker ownership record is not valid JSON');
   }
-  if (record?.schema_version === 1) {
-    return { schemaVersion: 1, bytes, path: lockFile };
+  if (record?.schema_version === LEGACY_RECORD_SCHEMA) {
+    return { schemaVersion: LEGACY_RECORD_SCHEMA, bytes, path: lockFile };
   }
-  if (record?.schema_version !== 2) {
+  const participating = record?.schema_version === PARTICIPATING_RECORD_SCHEMA;
+  if (record?.schema_version !== SECURE_RECORD_SCHEMA && !participating) {
     throw conflictRecord('the broker ownership record declares an unsupported schema');
   }
-  const keys = Object.keys(record).sort();
-  if (
-    keys.length !== 6 ||
-    keys[0] !== 'channel' ||
-    keys[1] !== 'instance' ||
-    keys[2] !== 'pid' ||
-    keys[3] !== 'port' ||
-    keys[4] !== 'schema_version' ||
-    keys[5] !== 'started_at'
-  ) {
+  if (!sameKeys(record, participating ? PARTICIPATING_RECORD_KEYS : RECORD_KEYS)) {
     throw conflictRecord('the broker ownership record does not have the supported shape');
   }
-  const channelKeys = Object.keys(record.channel ?? {}).sort();
-  if (channelKeys.length !== 2 || channelKeys[0] !== 'protocol' || channelKeys[1] !== 'psk') {
+  if (record.channel === null || typeof record.channel !== 'object') {
+    throw conflictRecord('the broker channel publication is not supported');
+  }
+  if (!sameKeys(record.channel, ['protocol', 'psk'])) {
     throw conflictRecord('the broker channel publication is not supported');
   }
   if (
@@ -351,5 +455,103 @@ export async function readSecureOwnership(lockFile) {
   if (typeof record.started_at !== 'string') {
     throw conflictRecord('the broker start time is malformed');
   }
-  return { ...record, schemaVersion: 2, bytes, path: lockFile };
+  if (participating) assertParticipatingRecord(record.participation);
+  return { ...record, schemaVersion: record.schema_version, bytes, path: lockFile };
+}
+
+// One participating record has exactly one shape. A record that carries the
+// version but not the bound release, protocol, identity and generation evidence
+// is refused instead of being read as an ordinary secure record.
+function assertParticipatingRecord(participation) {
+  if (participation === null || typeof participation !== 'object' || Array.isArray(participation)) {
+    throw conflictRecord('the broker participation record is malformed');
+  }
+  if (!sameKeys(participation, PARTICIPATION_KEYS)) {
+    throw conflictRecord('the broker participation record is not supported');
+  }
+  if (
+    typeof participation.release !== 'string' ||
+    !PARTICIPATING_RELEASE_PATTERN.test(participation.release)
+  ) {
+    throw conflictRecord('the broker participating release is malformed');
+  }
+  if (participation.lifetime_protocol !== PARTICIPATING_LIFETIME_PROTOCOL) {
+    throw conflictRecord('the broker lifetime protocol is not supported');
+  }
+  if (
+    typeof participation.generation !== 'string' ||
+    !LIFETIME_LOCK_GENERATION_PATTERN.test(participation.generation)
+  ) {
+    throw conflictRecord('the broker lifetime generation is malformed');
+  }
+  assertRecordedIdentity(participation.state_identity, 'state directory');
+  assertRecordedIdentity(participation.lock_identity, 'stable lock');
+}
+
+function assertRecordedIdentity(identity, label) {
+  if (identity === null || typeof identity !== 'object' || Array.isArray(identity)) {
+    throw conflictRecord(`the broker participation ${label} identity is missing`);
+  }
+  if (!sameKeys(identity, ['fileId', 'volumeSerial'])) {
+    throw conflictRecord(`the broker participation ${label} identity is not supported`);
+  }
+  if (
+    typeof identity.volumeSerial !== 'string' ||
+    !VOLUME_SERIAL_PATTERN.test(identity.volumeSerial) ||
+    typeof identity.fileId !== 'string' ||
+    !FILE_ID_PATTERN.test(identity.fileId)
+  ) {
+    throw conflictRecord(`the broker participation ${label} identity is malformed`);
+  }
+}
+
+function identityMismatch(actual, expected) {
+  if (expected === undefined) return false;
+  if (expected === null || typeof expected !== 'object') return true;
+  return actual.volumeSerial !== expected.volumeSerial || actual.fileId !== expected.fileId;
+}
+
+// Reads the record a participating broker published for this exact enrolled
+// state. Absence is reported so a caller can distinguish a clean stop, but it is
+// never participation proof: a legacy record, an earlier-release record, and
+// malformed, changed or mismatched evidence all refuse as ownership authority.
+export async function readParticipatingOwnership(lockFile, { expected } = {}) {
+  const record = await readSecureOwnership(lockFile);
+  if (record.absent === true) return record;
+  if (record.schemaVersion === LEGACY_RECORD_SCHEMA) {
+    throw blockedPrerequisite(
+      'the broker ownership record is a legacy record; its broker must be stopped through its own operator interface (BROKER_INSTANCE_CONFLICT)',
+      'BROKER_INSTANCE_CONFLICT',
+    );
+  }
+  if (record.schemaVersion === SECURE_RECORD_SCHEMA) {
+    throw blockedPrerequisite(
+      'the broker ownership record was published by an earlier release without participating enrollment; it is not adopted for this state (BROKER_INSTANCE_CONFLICT)',
+      'BROKER_INSTANCE_CONFLICT',
+    );
+  }
+  const participation = record.participation;
+  if (participation.release !== PARTICIPATING_RELEASE) {
+    throw blockedPrerequisite(
+      'the broker participation record belongs to another release; mixed-version or downgraded state is refused (BROKER_INSTANCE_CONFLICT)',
+      'BROKER_INSTANCE_CONFLICT',
+    );
+  }
+  if (
+    (expected?.generation !== undefined && expected.generation !== participation.generation) ||
+    identityMismatch(participation.state_identity, expected?.state_identity) ||
+    identityMismatch(participation.lock_identity, expected?.lock_identity)
+  ) {
+    throw blockedPrerequisite(
+      'the broker participation record does not match the verified enrolled state; ownership is left untouched (BROKER_INSTANCE_CONFLICT)',
+      'BROKER_INSTANCE_CONFLICT',
+    );
+  }
+  if (expected?.bytes !== undefined && !Buffer.from(expected.bytes).equals(record.bytes)) {
+    throw blockedPrerequisite(
+      'the broker ownership record changed during admission; ownership is left untouched (BROKER_INSTANCE_CONFLICT)',
+      'BROKER_INSTANCE_CONFLICT',
+    );
+  }
+  return record;
 }

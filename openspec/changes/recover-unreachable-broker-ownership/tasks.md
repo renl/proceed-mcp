@@ -11,7 +11,7 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 5 of 22 - Current (`5.1`).** Rows 1-4 Done. Row 5 Current. Rows 6-22 Not started.
+**Status: Step 6 of 22 - Current (`6.1`).** Rows 1-5 Done. Row 6 Current. Rows 7-22 Not started.
 
 After `19.1` archives this change, this file moves into the archive and becomes read-only. Receipts
 for `19.2`, `20.1` and `21.1` are recorded on the PR or status log, never by editing archived
@@ -168,8 +168,8 @@ content.
 
 ## 5. Participating ownership record version
 
-- [ ] 5.1 Publish and read the participating ownership record that binds the exact state.
-  **Current.** Owner: SE. Work: add the participating record version binding release, lifetime protocol, state identity,
+- [x] 5.1 Publish and read the participating ownership record that binds the exact state.
+  **Done.** Owner: SE. Work: add the participating record version binding release, lifetime protocol, state identity,
   lock identity, generation, instance and secure channel. Update participating readers together.
   Refuse schema 1 (legacy), schema 2 (earlier release, not enrolled), malformed, changed or uncertain
   records. Record absence after clean stop never admits enrolled startup. Ordinary non-enrolled
@@ -177,6 +177,37 @@ content.
   `src/cli/main.js`. Verify: extend `tests/windows-storage-node-unit.test.mjs` and add
   `tests/participating-record-unit.test.mjs`. `node --test` on both passes. Covers R4, R5 and the
   legacy-upgrade boundary. Prerequisites: 3.1 (lock identity) and 4.1 (verified enrollment).
+  Evidence: `ownership.js` publishes schema 3 when verified enrollment and the secure channel are
+  both present. The record binds `release` (`@meshimize/proceed-mcp@<version>` from the package
+  manifest), the `ntfs-no-share-handle-v1` lifetime protocol, state-directory and stable-lock
+  `volumeSerial`/`fileId` identities, the persisted generation, the existing instance and the secure
+  channel. `readSecureOwnership` validates the exact schema-3 shape and still returns schema 1 and 2
+  for their existing ordinary uses. The new `readParticipatingOwnership` refuses schema 1, schema 2
+  (earlier release without participating enrollment), a different release, malformed evidence, and
+  changed bytes/identity/generation, and reports absence without treating it as participation proof.
+  `portable-runtime` publishes schema 3 only under verified enrollment and refuses an enrolled
+  non-secure start before ownership or journal work; non-enrolled secure startup still publishes
+  schema 2. `local-client` accepts the participating schema for the secure exchange while keeping
+  the legacy refusal. `path` resolution needed no change beyond the existing `broker.lock` and
+  `lifetime.lock` entries, and `main.js` needed no change because `secureRecordOrThrow` already
+  accepts every non-legacy secure record and defers participation to the guarded runtime.
+  `node --experimental-test-module-mocks --test tests/windows-storage-node-unit.test.mjs
+  tests/participating-record-unit.test.mjs` -> 113/113 pass (95 extended windows-storage cases plus
+  18 new record cases). `node --test tests/participating-record-unit.test.mjs` -> 18/18 pass.
+  Affected adjacent: `authenticated-readiness-deadline`, `ordinary-exchange-deadline`,
+  `wait-exchange-deadline` and `local-client-abort` -> 67/67 pass; `startup-token-environment` and
+  `cold-start-credential-diagnostic` -> 69/69 pass; `concurrent-owner-adapters-unit`,
+  `portable-wait-unit` and `portable-execution-cancel` -> 92/92 pass. `node scripts/build.mjs` -> 62
+  production modules parse. `openspec validate recover-unreachable-broker-ownership --strict` ->
+  valid. Local Node v26.13.0, development feedback only; the pinned Node 24.22.2 runtime is not used
+  or qualified. Prettier is not run because this worktree has no installed dev dependencies and no
+  install is authorized; row 12 covers the maintained format check. No native build/load, real
+  state, broker, bot, Telegram, credentials or `pair` run. The non-CI scheduling spikes
+  `tests/portable-runtime-scheduling.test.mjs` and `tests/portable-scheduling-callbacks.test.mjs`
+  fail on this host, and the recorded `SCHED-CORRUPT` failure reproduces with the row edits stashed on
+  unmodified HEAD, so they are pre-existing environment/runtime failures, not row 5.1 regressions;
+  they are not in the maintained CI file lists and remain unverified here. Covers R4, R5 and the
+  legacy-upgrade boundary. Retained-record replacement stays for rows 6-8.
 
 ## 6. Normal-MCP recovery admission
 
@@ -457,8 +488,8 @@ credential admission (3, 9).
 
 ## Actual and anticipated blockers
 
-- Actual blocker for the current row: none. Row 5.1 is executable with the existing checkout and
-  unit tooling. Its record and refusal units need no compiler or pinned runtime.
+- Actual blocker for the current row: none. Row 6.1 is executable with the existing checkout and
+  unit tooling. Its admission units need no compiler or pinned runtime.
 - Recorded prerequisite correction: none. Row 2 provenance and row 3 binding were sufficient for row
   4.1; no upstream defect or reorder was found.
 - Anticipated blocker for rows 13-16: the qualified Node 24.22.2 runtime and headers are absent.
