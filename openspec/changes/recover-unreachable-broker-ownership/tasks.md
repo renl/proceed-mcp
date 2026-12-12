@@ -11,10 +11,10 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 8 of 22 - Current (`8.1`).** Rows 1-7 Done. Row 8.1 was reopened after
-independent review: its environment-digest and deadline-only settlement is not call-bound
-authority and does not serialize caller cancellation against each effect. Row 8 is Current and
-is the sole Current row. Row 9.1 is Not started and depends on 8.1. Rows 10-22 Not started.
+**Status: Step 9 of 22 - Current (`9.1`).** Rows 1-8 Done. Row 8.1 was reopened after
+independent review and corrected: the environment digest and deadline were withdrawn as
+authority, and each automatic attempt now obtains one private call-bound grant per named effect.
+Row 9.1 is Current. Rows 10-22 Not started.
 
 After `19.1` archives this change, this file moves into the archive and becomes read-only. Receipts
 for `19.2`, `20.1` and `21.1` are recorded on the PR or status log, never by editing archived
@@ -346,8 +346,8 @@ content.
 
 ## 8. Admission-boundary cancellation and deadline settlement
 
-- [ ] 8.1 Bind cancellation and the original deadline to a call-bound admission boundary.
-  **Reopened as the sole Current - prerequisite defect in the first pass.** Owner: SE. The first
+- [x] 8.1 Bind cancellation and the original deadline to a call-bound admission boundary.
+  **Done after correction; the reopen history is retained.** Owner: SE. The first
   pass (`47937b2`) marked this row Done on an environment-only recovery context
   (`PROCEED_RECOVERY_OBSERVATION`, a lowercase SHA-256 digest) plus the propagated absolute
   deadline. That is not call-bound authority. A detached child accepts the environment as its
@@ -382,11 +382,50 @@ content.
   transition does not prove readiness or rollback` scenarios. Prerequisites: 6.1 and 7.1.
   Portable synthetic units prove the decision and ordering semantics only, not real IPC timing,
   native replacement or reboot persistence; rows 13-16 keep that qualification.
+  **Correction evidence - Done.** The safe correction `2ccb03e` withdrew the environment-only
+  production authority: `run serve` refuses an unbound recovery observation before it constructs a
+  runtime, and the spawn evidence was extended. The reconciliation added
+  `src/broker/launch-admission.js`. `awaitSecureAvailability` generates one random 16-byte attempt
+  per candidate, passes it through `launchAutomaticBroker` and `spawnDetachedBroker`, strips
+  inherited attempt values, and answers that exact child's requests synchronously from
+  `ensureActive`: a request observed after cancellation or expiry is denied, and a request whose
+  attempt does not match this child is never answered. `runServe` requires `process.connected` and
+  `process.send`, refuses a missing or malformed attempt, deadline or channel, and constructs the
+  child admission from the exact attempt and original deadline. `startPortableRuntime` refuses
+  retained-record recovery without the admission channel, requests one one-shot grant for the
+  replacement commit, journal open, and readiness plus worker start, and keeps only the synchronous
+  local expiry check between the grant and the effect. `replaceExactOwnershipRecord` awaits
+  `submissionAdmission` after the final prior-record verification and before the synchronous commit
+  decision and the one bound native rename. An environment digest alone, a deadline, a diagnostic
+  report or a missing channel admits nothing.
+  `node --test tests/launch-admission-unit.test.mjs tests/recovery-admission-unit.test.mjs
+  tests/authenticated-readiness-deadline.test.mjs tests/recovery-replacement-unit.test.mjs
+  tests/participating-record-unit.test.mjs tests/lifetime-lock-unit.test.mjs
+  tests/enrollment-unit.test.mjs` -> 117/117 pass.
+  `node --experimental-test-module-mocks --test tests/windows-storage-node-unit.test.mjs
+  tests/startup-token-environment.test.mjs tests/cold-start-credential-diagnostic.test.mjs` ->
+  178/178 pass, including denied replacement, journal and readiness grants with no journal, no
+  poller, the prior record intact, and the per-attempt spawn binding. Adjacent `node --test
+  tests/concurrent-owner-adapters-unit.test.mjs tests/portable-wait-unit.test.mjs
+  tests/portable-execution-cancel.test.mjs tests/ordinary-exchange-deadline.test.mjs
+  tests/wait-exchange-deadline.test.mjs tests/local-client-abort.test.mjs` -> 141/141 pass.
+  `node scripts/build.mjs` -> 63 production modules parse. `openspec validate
+  recover-unreachable-broker-ownership --strict` -> valid. Local Node v26.13.0, development
+  feedback only; the pinned Node 24.22.2 runtime is not used or qualified. Prettier is not run
+  because this worktree has no installed dev dependencies and no install is authorized; row 12
+  covers the maintained format check. No native build/load, live state, broker, bot, Telegram,
+  credentials, spawned candidate, PR, archive, merge or publish. Limits: the synthetic units prove
+  the parent decision order and the child's no-await effect ordering; they do not prove real
+  cross-process IPC timing, the native replacement or reboot persistence, which remain rows 13-16.
+  The private channel is one per attempt. No cross-process revocation protocol is introduced: a
+  grant is issued only while the attempt is active, and a later boundary needs a fresh grant.
+  Covers R6 and the two named scenarios. Drain and release under exclusion stay in 9.1 and
+  entry-point restrictions in 10.1.
 
 ## 9. Exclusion across operation, drain and release
 
-- [ ] 9.1 Hold exclusion through journal work, polling and the complete drain. **Not started.
-  Prerequisites: 7.1 and 8.1; 8.1 is Current.** Owner: SE. Work: hold
+- [ ] 9.1 Hold exclusion through journal work, polling and the complete drain. **Current.
+  Prerequisites: 7.1 and 8.1.** Owner: SE. Work: hold
   the lifetime handle across journal open, validation, replay, due expiry, readiness and polling with
   the committed cursor. Publish the successor's fresh channel key. Keep the existing authenticated
   `GET /v1/ready` exchange and final matching-instance check. Withdraw readiness, fence admission and

@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { mock, test } from 'node:test';
 import { win32, posix } from 'node:path';
 import { Readable } from 'node:stream';
+import { blockedPrerequisite } from '../src/errors.js';
 
 let memory;
 let effects;
@@ -441,6 +442,25 @@ function syntheticOwnershipReplacement() {
         published: true,
         identity: { volumeSerial: '0123456789abcdef', fileId: '3'.repeat(32) },
       };
+    },
+  };
+}
+
+// Synthetic call-bound admission for the runtime tests. It records the boundary
+// order and can withdraw one named boundary, so the tests exercise the runtime's
+// no-effect-after-denial contract without a real parent or IPC channel.
+function syntheticAdmission({ denyAt = null } = {}) {
+  const requests = [];
+  return {
+    requests,
+    async request(boundary) {
+      requests.push(boundary);
+      if (denyAt === boundary) {
+        throw blockedPrerequisite(
+          'synthetic admission withdrawn (BROKER_UNAVAILABLE)',
+          'BROKER_UNAVAILABLE',
+        );
+      }
     },
   };
 }
@@ -894,18 +914,25 @@ test('WIN-RECOVERY-REPLACE: a verified retained participating record is replaced
     const priorBytes = Buffer.from(prior.bytes);
     runtimeEvents = [];
     const replacement = syntheticOwnershipReplacement();
+    const admission = syntheticAdmission();
     const runtime = await startPortableRuntime({
       paths,
       config: { broker: { port: 43189 }, owners: [] },
       secure: true,
       telegram: null,
       loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+      admission,
       recovery: {
         observation: createHash('sha256').update(priorBytes).digest('hex'),
         replacement,
       },
     });
     try {
+      assert.deepEqual(
+        admission.requests,
+        ['replacement', 'journal', 'ready'],
+        'each named effect follows its own call-bound grant',
+      );
       assert.equal(replacement.requests.length, 1, 'exactly one bound replacement');
       const request = replacement.requests[0];
       assert.equal(request.stateDir, paths.stateDir, 'the verified state directory is bound');
@@ -989,6 +1016,7 @@ test('WIN-RECOVERY-REPLACE: a changed, non-participating or unbound record refus
             secure: true,
             telegram: null,
             loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+            admission: syntheticAdmission(),
             recovery,
           }),
           fault === 'unbound'
@@ -1091,6 +1119,7 @@ test('WIN-ADMISSION: a delayed retained observation past the deadline cannot sub
         startupDeadlineAt: deadline,
         startupNow: () => clock,
         loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+        admission: syntheticAdmission(),
         recovery: {
           observation: createHash('sha256').update(priorBytes).digest('hex'),
           replacement,
@@ -1104,6 +1133,181 @@ test('WIN-ADMISSION: a delayed retained observation past the deadline cannot sub
       priorBytes,
       'the retained record is untouched',
     );
+    assert.equal(runtimeEvents.includes('recover'), false, 'no journal recovery runs');
+    assert.equal(runtimeEvents.includes('ready'), false, 'readiness is never published');
+    noWindowsPolicy();
+  });
+});
+
+test('WIN-ADMISSION: a denied replacement grant leaves the prior record and starts no work', async () => {
+  await unit(async (paths) => {
+    existing(paths);
+    put(paths.enrollmentFile, enrolledRecord(paths));
+    put(paths.lifetimeLockFile, `${'a1'.repeat(16)}\n`);
+    const prior = await ownership.acquireStateOwnership({
+      lockFile: paths.brokerLockFile,
+      port: 43189,
+      channel,
+      participation: {
+        state_identity: LIFETIME_DIRECTORY,
+        lock_identity: LIFETIME_LOCK,
+        generation: 'a1'.repeat(16),
+      },
+    });
+    const priorBytes = Buffer.from(prior.bytes);
+    runtimeEvents = [];
+    const replacement = syntheticOwnershipReplacement();
+    const admission = syntheticAdmission({ denyAt: 'replacement' });
+    await assert.rejects(
+      startPortableRuntime({
+        paths,
+        config: { broker: { port: 43189 }, owners: [] },
+        secure: true,
+        telegram: { getUpdates: async () => [] },
+        loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+        admission,
+        recovery: {
+          observation: createHash('sha256').update(priorBytes).digest('hex'),
+          replacement,
+        },
+      }),
+      (error) => secretFree(error) && error.code === 'BROKER_UNAVAILABLE',
+    );
+    assert.deepEqual(admission.requests, ['replacement']);
+    assert.equal(replacement.requests.length, 0, 'no successor is submitted');
+    assert.deepEqual(entry(paths.brokerLockFile).bytes, priorBytes, 'the prior record survives');
+    assert.equal(runtimeEvents.includes('recover'), false, 'no journal recovery runs');
+    assert.equal(runtimeEvents.includes('ready'), false, 'readiness is never published');
+    assert.equal(runtimeEvents.includes('telegram-start'), false, 'no poller starts');
+    noWindowsPolicy();
+  });
+});
+
+test('WIN-ADMISSION: a denied journal grant refuses before journal access or readiness', async () => {
+  await unit(async (paths) => {
+    existing(paths);
+    put(paths.enrollmentFile, enrolledRecord(paths));
+    put(paths.lifetimeLockFile, `${'a1'.repeat(16)}\n`);
+    runtimeEvents = [];
+    const admission = syntheticAdmission({ denyAt: 'journal' });
+    await assert.rejects(
+      startPortableRuntime({
+        paths,
+        config: { broker: { port: 43189 }, owners: [] },
+        secure: true,
+        telegram: { getUpdates: async () => [] },
+        loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+        admission,
+      }),
+      (error) => secretFree(error) && error.code === 'BROKER_UNAVAILABLE',
+    );
+    assert.deepEqual(admission.requests, ['journal']);
+    assert.equal(runtimeEvents.includes('recover'), false, 'no journal recovery runs');
+    assert.equal(runtimeEvents.includes('ready'), false, 'readiness is never published');
+    assert.equal(runtimeEvents.includes('telegram-start'), false, 'no poller starts');
+    assert.equal(
+      effects.some(
+        ([effectName, target]) =>
+          target === paths.journalFile &&
+          ['open', 'readFile', 'handle.readFile'].includes(effectName),
+      ),
+      false,
+      'a denied boundary cannot open the journal',
+    );
+    assert.equal(memory.has(paths.brokerLockFile), false, 'the failed attempt releases its record');
+    noWindowsPolicy();
+  });
+});
+
+test('WIN-ADMISSION: an ordinary automatic start takes journal and readiness grants before work', async () => {
+  await unit(async (paths) => {
+    existing(paths);
+    put(paths.enrollmentFile, enrolledRecord(paths));
+    put(paths.lifetimeLockFile, `${'a1'.repeat(16)}\n`);
+    runtimeEvents = [];
+    const admission = syntheticAdmission();
+    const runtime = await startPortableRuntime({
+      paths,
+      config: { broker: { port: 43189 }, owners: [] },
+      secure: true,
+      telegram: { getUpdates: async () => [] },
+      loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+      admission,
+    });
+    try {
+      assert.deepEqual(admission.requests, ['journal', 'ready']);
+      assert.equal(runtimeEvents.includes('recover'), true);
+      assert.equal(runtimeEvents.includes('ready'), true);
+      assert.equal(runtimeEvents.includes('telegram-start'), true);
+    } finally {
+      await runtime.stop();
+    }
+    assert.equal(memory.has(paths.brokerLockFile), false, 'clean stop releases the record');
+    noWindowsPolicy();
+  });
+});
+
+test('WIN-ADMISSION: a denied readiness grant refuses readiness and worker start', async () => {
+  await unit(async (paths) => {
+    existing(paths);
+    put(paths.enrollmentFile, enrolledRecord(paths));
+    put(paths.lifetimeLockFile, `${'a1'.repeat(16)}\n`);
+    runtimeEvents = [];
+    const admission = syntheticAdmission({ denyAt: 'ready' });
+    await assert.rejects(
+      startPortableRuntime({
+        paths,
+        config: { broker: { port: 43189 }, owners: [] },
+        secure: true,
+        telegram: { getUpdates: async () => [] },
+        loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+        admission,
+      }),
+      (error) => secretFree(error) && error.code === 'BROKER_UNAVAILABLE',
+    );
+    assert.deepEqual(admission.requests, ['journal', 'ready']);
+    assert.equal(runtimeEvents.includes('bind'), true, 'the listener setup preceded readiness');
+    assert.equal(runtimeEvents.includes('ready'), false, 'readiness is never published');
+    assert.equal(runtimeEvents.includes('telegram-start'), false, 'no poller starts');
+    assert.equal(memory.has(paths.brokerLockFile), false, 'the failed attempt releases its record');
+    noWindowsPolicy();
+  });
+});
+
+test('WIN-ADMISSION: recovery without a call-bound admission refuses before reading the retained record', async () => {
+  await unit(async (paths) => {
+    existing(paths);
+    put(paths.enrollmentFile, enrolledRecord(paths));
+    put(paths.lifetimeLockFile, `${'a1'.repeat(16)}\n`);
+    const prior = await ownership.acquireStateOwnership({
+      lockFile: paths.brokerLockFile,
+      port: 43189,
+      channel,
+      participation: {
+        state_identity: LIFETIME_DIRECTORY,
+        lock_identity: LIFETIME_LOCK,
+        generation: 'a1'.repeat(16),
+      },
+    });
+    const priorBytes = Buffer.from(prior.bytes);
+    runtimeEvents = [];
+    const replacement = syntheticOwnershipReplacement();
+    await assert.rejects(
+      startPortableRuntime({
+        paths,
+        config: { broker: { port: 43189 }, owners: [] },
+        secure: true,
+        telegram: null,
+        loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+        recovery: {
+          observation: createHash('sha256').update(priorBytes).digest('hex'),
+          replacement,
+        },
+      }),
+      (error) => secretFree(error) && error.code === 'BROKER_INSTANCE_CONFLICT',
+    );
+    assert.equal(replacement.requests.length, 0, 'no successor is submitted');
+    assert.deepEqual(entry(paths.brokerLockFile).bytes, priorBytes, 'the prior record survives');
     assert.equal(runtimeEvents.includes('recover'), false, 'no journal recovery runs');
     assert.equal(runtimeEvents.includes('ready'), false, 'readiness is never published');
     noWindowsPolicy();

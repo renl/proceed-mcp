@@ -201,6 +201,70 @@ test('REPLACE-PRIOR: a commit-boundary refusal leaves the prior record and publi
   assert.ok(current.bytes.equals(prior.bytes), 'the prior record survives before commit');
 });
 
+test('REPLACE-DENY: a withdrawn call-bound grant submits nothing and preserves the prior record', async (t) => {
+  const paths = await freshState(t);
+  const prior = await retainedRecord(paths);
+  const replacement = boundReplacement(paths);
+  const order = [];
+  const refusal = blockedPrerequisite('synthetic admission withdrawn', 'BROKER_UNAVAILABLE');
+
+  await assert.rejects(
+    replaceExactOwnershipRecord({
+      lockFile: paths.brokerLockFile,
+      expected: { ...expected, bytes: prior.bytes },
+      exclusion: heldExclusion(paths),
+      successor: successor(),
+      assertAdmitted: () => {
+        order.push('sync');
+      },
+      submissionAdmission: async () => {
+        order.push('grant');
+        throw refusal;
+      },
+      replacement,
+    }),
+    (error) => error === refusal,
+  );
+
+  assert.deepEqual(order, ['sync', 'grant'], 'the commit grant was refused after staging admission');
+  assert.equal(replacement.calls.length, 0, 'no submission follows a withdrawn grant');
+  const current = await readSecureOwnership(paths.brokerLockFile);
+  assert.ok(current.bytes.equals(prior.bytes), 'the prior record survives');
+  assert.equal(
+    current.instance,
+    prior.instance,
+    'an abandoned staging sibling is never adopted as ownership',
+  );
+});
+
+test('REPLACE-GRANT: the call-bound grant is the last await before the sync commit gate', async (t) => {
+  const paths = await freshState(t);
+  const prior = await retainedRecord(paths);
+  const replacement = boundReplacement(paths);
+  const order = [];
+
+  await replaceExactOwnershipRecord({
+    lockFile: paths.brokerLockFile,
+    expected: { ...expected, bytes: prior.bytes },
+    exclusion: heldExclusion(paths),
+    successor: successor(),
+    assertAdmitted: () => {
+      order.push('sync');
+    },
+    submissionAdmission: async () => {
+      order.push('grant');
+    },
+    replacement,
+  });
+
+  assert.deepEqual(
+    order,
+    ['sync', 'grant', 'sync'],
+    'staging admission, then the grant, then the synchronous commit decision',
+  );
+  assert.equal(replacement.calls.length, 1);
+});
+
 test('REPLACE-LATE: a non-synchronous commit admission cannot submit the replacement', async (t) => {
   const paths = await freshState(t);
   const prior = await retainedRecord(paths);

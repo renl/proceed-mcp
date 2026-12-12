@@ -70,6 +70,7 @@ export async function startPortableRuntime({
   // evidence can settle a delayed prerequisite without real elapsed time.
   startupNow = () => Date.now(),
   loadEnrollmentAdapter = null,
+  admission = null,
   recovery = null,
 } = {}) {
   // The automatic child receives the caller's original absolute budget, not a
@@ -81,6 +82,14 @@ export async function startPortableRuntime({
   const expired = () => startupDeadlineAt !== null && startupNow() >= startupDeadlineAt;
   const assertNotExpired = () => {
     if (expired()) throw startupTimeout();
+  };
+  // An automatic attempt must obtain one grant from its launching attempt for each
+  // side-effect submission. The grant is the last await before the effect, so a
+  // cancellation or expiry decided at the parent boundary stops that effect. A
+  // manual foreground start supplies no admission channel and keeps its existing
+  // deadline-only behavior.
+  const requestAdmission = async (boundary) => {
+    if (admission !== null) await admission.request(boundary);
   };
 
   assertNotExpired();
@@ -150,12 +159,19 @@ export async function startPortableRuntime({
       channelKey === null ? undefined : { protocol: 'tls-psk-v1', psk: channelKey.toString('hex') };
     if (recovery !== null && recovery !== undefined) {
       // Private recovery admission seam: only a normal-MCP attempt that already
-      // verified the exact retained record may reach this branch. Without it the
-      // runtime keeps its ordinary behavior and still refuses an existing record.
-      // The successor is staged, re-verified at the commit boundary, and committed
-      // through the bound native replacement that re-opens the verified directory
-      // and target. A missing binding refuses: there is no pathname rename fallback
+      // verified the exact retained record and holds a call-bound admission channel
+      // may reach this branch. Without both, the runtime keeps its ordinary
+      // behavior and still refuses an existing record. The successor is staged,
+      // re-verified at the commit boundary, and committed through the bound native
+      // replacement that re-opens the verified directory and target. A missing
+      // binding or admission channel refuses: there is no pathname rename fallback
       // and no unguarded start.
+      if (admission === null || typeof admission.request !== 'function') {
+        throw blockedPrerequisite(
+          'retained-record recovery requires the call-bound private launch admission boundary; enrolled recovery is refused (BROKER_INSTANCE_CONFLICT)',
+          'BROKER_INSTANCE_CONFLICT',
+        );
+      }
       if (enrollment === null) {
         throw blockedPrerequisite(
           'retained-record recovery requires verified enrollment for this state (BROKER_INSTANCE_CONFLICT)',
@@ -217,10 +233,12 @@ export async function startPortableRuntime({
           channel,
           participation,
         },
-        // The original startup deadline remains an admission gate at the commit
-        // boundary; the caller's cancellation stays a parent-side gate because a
-        // detached child is not a revocation protocol.
+        // The original startup deadline remains the local synchronous gate at the
+        // commit boundary. The call-bound grant is requested after the final prior
+        // record verification and immediately before that gate, so a cancelled or
+        // expired attempt cannot submit the successor.
         assertAdmitted: assertNotExpired,
+        submissionAdmission: () => admission.request('replacement'),
         replacement: recovery.replacement,
       });
     } else {
@@ -249,9 +267,10 @@ export async function startPortableRuntime({
 
     // A journal declaring another format is refused by its own reader; nothing
     // in this path migrates, truncates or resets it. Opening can also discard an
-    // incomplete tail, so the admission gate is the last step before the access:
-    // a delayed credential or ownership prerequisite cannot open the journal after
-    // the original deadline.
+    // incomplete tail, so the call-bound grant is the last await before the access.
+    // Only the synchronous local expiry check remains between the grant and the
+    // effect: a cancelled or expired attempt cannot open the journal.
+    await requestAdmission('journal');
     assertNotExpired();
     journal = await Journal.open(paths.journalFile);
     assertNotExpired();
@@ -300,11 +319,13 @@ export async function startPortableRuntime({
       throw storageFailure('the broker could not bind its loopback port', 'STORAGE_FAILURE', cause);
     }
     // Final readiness and the worker start that follows are one admission boundary.
-    // The last gate runs after every delayed prerequisite (listener setup and the
-    // final storage verification) and before either side effect, with no await in
-    // between: a late completion cannot publish readiness or start polling.
+    // After every delayed prerequisite (listener setup and the final storage
+    // verification), the call-bound grant is the last await. Only the synchronous
+    // local expiry check remains before readiness publication and the synchronous
+    // worker starts, so a cancelled or expired attempt cannot publish or poll.
     assertNotExpired();
     await verifyOwnerOnly([paths.stateDir, paths.credentialsDir, paths.journalFile]);
+    await requestAdmission('ready');
     assertNotExpired();
     server.markReady();
     schedule = startExpirySchedule({ broker, logger });

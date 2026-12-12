@@ -32,7 +32,7 @@ mock.module('../src/broker/availability.js', {
     ...availability,
     async awaitSecureAvailability({ launch }) {
       scenario.availability++;
-      if (!scenario.reuse) await launch({ deadlineAt });
+      if (!scenario.reuse) await launch({ deadlineAt, attempt: 'a'.repeat(32) });
       return { instance: 'synthetic-instance' };
     },
   },
@@ -189,6 +189,7 @@ function assertSpawn(result, mode, envToken) {
   assert.deepEqual(options.stdio, ['ignore', 'ignore', 'ignore', 'ipc']);
   assert.equal(resolve(options.cwd), resolve('.'));
   assert.equal(options.env.PROCEED_STARTUP_DEADLINE_AT, String(deadlineAt));
+  assert.equal(options.env.PROCEED_STARTUP_ATTEMPT, 'a'.repeat(32));
   assert.equal(options.env[TOKEN], envToken);
   assert.equal(
     options.env.UNIT_AMBIENT,
@@ -295,6 +296,7 @@ test('file-mode spawn strips Windows token casing without changing caller enviro
     [TOKEN]: CANARY,
     proceed_telegram_bot_token: CANARY,
     Proceed_Telegram_Bot_Token: CANARY,
+    PROCEED_STARTUP_ATTEMPT: 'd'.repeat(32),
     UNIT_UNRELATED: 'retained',
   };
   const before = { ...environment };
@@ -313,16 +315,23 @@ test('file-mode spawn strips Windows token casing without changing caller enviro
     undefined,
     'an ordinary launch carries no recovery attempt input',
   );
+  assert.equal(
+    child.PROCEED_STARTUP_ATTEMPT,
+    undefined,
+    'an ordinary spawn cannot carry a stale private attempt identity',
+  );
   if (process.platform === 'win32') {
     assert.ok(!Object.keys(child).some((key) => key.toUpperCase() === TOKEN));
   }
 });
 
-test('a recovery launch binds only the observed digest and replaces stale attempt inputs', () => {
+test('a recovery launch binds the observed digest and one private attempt, replacing stale inputs', () => {
   scenario = { spawns: [], unrefs: 0 };
   const observation = 'c'.repeat(64);
+  const attempt = 'b'.repeat(32);
   const environment = {
     PROCEED_RECOVERY_OBSERVATION: 'd'.repeat(64),
+    PROCEED_STARTUP_ATTEMPT: 'e'.repeat(32),
     PROCEED_STARTUP_DEADLINE_AT: '1',
     UNIT_UNRELATED: 'retained',
   };
@@ -333,11 +342,13 @@ test('a recovery launch binds only the observed digest and replaces stale attemp
     cwd: resolve('.'),
     environment,
     deadlineAt,
+    attempt,
     recovery: { observation },
   });
   assert.deepEqual(environment, before, 'the caller environment is never mutated');
   const child = scenario.spawns[0][2].env;
   assert.equal(child.PROCEED_RECOVERY_OBSERVATION, observation);
+  assert.equal(child.PROCEED_STARTUP_ATTEMPT, attempt);
   assert.equal(child.PROCEED_STARTUP_DEADLINE_AT, String(deadlineAt));
   assert.equal(child.UNIT_UNRELATED, 'retained');
 });

@@ -11,6 +11,11 @@ import { EventEmitter } from 'node:events';
 import { registerHooks } from 'node:module';
 import { after, afterEach, beforeEach, test } from 'node:test';
 import { blockedPrerequisite } from '../src/errors.js';
+import {
+  LAUNCH_ADMISSION_DENY,
+  LAUNCH_ADMISSION_GRANT,
+  LAUNCH_ADMISSION_REQUEST,
+} from '../src/broker/launch-admission.js';
 
 const source = (path) => new URL(`../src/${path}`, import.meta.url).href;
 const RELEASE = '@meshimize/proceed-mcp@9.9.9';
@@ -206,10 +211,21 @@ after(() => {
 });
 
 const launchRecorder = (onLaunch = null) => {
-  return ({ deadlineAt, recovery }) => {
-    fake.launches.push({ deadlineAt, recovery });
-    onLaunch?.();
-    return null;
+  return ({ deadlineAt, attempt, recovery }) => {
+    const child = new EventEmitter();
+    child.attempt = attempt;
+    child.sent = [];
+    child.connected = true;
+    child.send = (message, callback) => {
+      child.sent.push(message);
+      callback?.(null);
+    };
+    child.disconnect = () => {
+      child.connected = false;
+    };
+    fake.launches.push({ deadlineAt, attempt, recovery });
+    onLaunch?.(child);
+    return child;
   };
 };
 const call = (overrides = {}) =>
@@ -325,6 +341,124 @@ test('a cancelled caller cannot authorize continuation, but another caller uses 
   const adopted = await call({ admitRetainedRecovery: true, launch: launchRecorder() });
   assert.equal(adopted, record, 'the second caller adopts only the authenticated record');
   assert.equal(fake.launches.length, 0, 'the live broker needs no candidate');
+});
+
+test('the parent grants one bound admission while the attempt is active', async () => {
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  let child = null;
+  await assert.rejects(
+    call({
+      admitRetainedRecovery: true,
+      launch: launchRecorder((value) => {
+        child = value;
+        queueMicrotask(() =>
+          child.emit('message', {
+            type: LAUNCH_ADMISSION_REQUEST,
+            attempt: child.attempt,
+            id: '1',
+            boundary: 'journal',
+          }),
+        );
+      }),
+    }),
+    (error) => error.code === 'BROKER_RECOVERY_UNCERTAIN',
+  );
+  assert.equal(child.sent.length, 1, 'exactly one decision replies to one request');
+  assert.equal(child.sent[0].type, LAUNCH_ADMISSION_GRANT);
+  assert.equal(child.sent[0].attempt, child.attempt);
+  assert.equal(child.sent[0].id, '1');
+});
+
+test('cancellation before a boundary decision denies that boundary', async () => {
+  const controller = new AbortController();
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  let child = null;
+  await assert.rejects(
+    call({
+      admitRetainedRecovery: true,
+      signal: controller.signal,
+      launch: launchRecorder((value) => {
+        child = value;
+        queueMicrotask(() => {
+          controller.abort();
+          child.emit('message', {
+            type: LAUNCH_ADMISSION_REQUEST,
+            attempt: child.attempt,
+            id: '2',
+            boundary: 'journal',
+          });
+        });
+      }),
+    }),
+    (error) => error.code === 'BROKER_RECOVERY_UNCERTAIN',
+  );
+  assert.equal(child.sent.length, 1);
+  assert.equal(child.sent[0].type, LAUNCH_ADMISSION_DENY);
+});
+
+test('expiry before a boundary decision denies that boundary', async () => {
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  let child = null;
+  await assert.rejects(
+    call({
+      admitRetainedRecovery: true,
+      launch: launchRecorder((value) => {
+        child = value;
+        queueMicrotask(() => {
+          advance(300);
+          child.emit('message', {
+            type: LAUNCH_ADMISSION_REQUEST,
+            attempt: child.attempt,
+            id: '3',
+            boundary: 'ready',
+          });
+        });
+      }),
+    }),
+    (error) => error.code === 'BROKER_RECOVERY_UNCERTAIN',
+  );
+  assert.equal(child.sent.length, 1);
+  assert.equal(child.sent[0].type, LAUNCH_ADMISSION_DENY);
+});
+
+test('a request for another attempt is never answered', async () => {
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  let child = null;
+  await assert.rejects(
+    call({
+      admitRetainedRecovery: true,
+      launch: launchRecorder((value) => {
+        child = value;
+        queueMicrotask(() =>
+          child.emit('message', {
+            type: LAUNCH_ADMISSION_REQUEST,
+            attempt: 'b'.repeat(32),
+            id: '4',
+            boundary: 'journal',
+          }),
+        );
+      }),
+    }),
+    (error) => error.code === 'BROKER_RECOVERY_UNCERTAIN',
+  );
+  assert.equal(child.sent.length, 0, 'an unbound request receives no grant or denial');
+});
+
+test('an ordinary automatic launch is also bound to one private attempt', async () => {
+  fake.records = [{ absent: true }];
+  fake.exchanges = [];
+  fake.probes = ['refused'];
+  await assert.rejects(
+    call({ launch: launchRecorder() }),
+    (error) => error.code === 'BROKER_STARTUP_TIMEOUT',
+  );
+  assert.equal(fake.launches.length, 1);
+  assert.match(fake.launches[0].attempt, /^[a-f0-9]{32}$/);
+  assert.equal(fake.launches[0].recovery, null);
 });
 
 test('the original deadline wins over a late admission prerequisite', async () => {

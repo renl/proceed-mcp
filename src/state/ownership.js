@@ -364,6 +364,7 @@ export async function replaceExactOwnershipRecord({
   exclusion,
   successor,
   assertAdmitted = null,
+  submissionAdmission = null,
   replacement = null,
 } = {}) {
   if (typeof lockFile !== 'string' || lockFile.trim() === '') {
@@ -467,11 +468,15 @@ export async function replaceExactOwnershipRecord({
   let committed = false;
   try {
     // Commit boundary while the exclusion handle is held. The exact prior record is
-    // re-read first, then the admission decision is synchronous and is the last
-    // step before the one submitted rename: no awaited prerequisite can separate a
-    // late completion from the commit. A record that changed is never overwritten
-    // and its newer bytes are never adopted.
+    // re-read first. A call-bound grant is then obtained as the last await, and the
+    // local admission decision is synchronous and is the last step before the one
+    // submitted rename: no awaited prerequisite can separate a late completion from
+    // the commit. A record that changed is never overwritten and its newer bytes are
+    // never adopted.
     await verifyPrior();
+    if (typeof submissionAdmission === 'function') {
+      await submissionAdmission();
+    }
     if (typeof assertAdmitted === 'function') {
       const admission = assertAdmitted();
       if (admission !== null && typeof admission?.then === 'function') {

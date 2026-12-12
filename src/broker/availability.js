@@ -7,7 +7,7 @@
 // only adopted after the authenticated secure channel and a matching lifecycle
 // envelope; an open port, a record or a successful spawn never stands in for that.
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { connect } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { blockedPrerequisite, storageFailure } from '../errors.js';
@@ -18,6 +18,7 @@ import {
   readSecureOwnership,
 } from '../state/ownership.js';
 import { TELEGRAM_TOKEN_ENV } from '../config/portable-config.js';
+import { LAUNCH_ATTEMPT_ENV, answerLaunchAdmission } from './launch-admission.js';
 import { lifecycleEnvelopeProblem } from './lifecycle-envelope.js';
 
 export const STARTUP_BUDGET_MS = 150_000;
@@ -171,6 +172,7 @@ function launchEnvironment(environment, environmentToken = null) {
     if (upper === TELEGRAM_TOKEN_ENV) continue;
     if (upper === STARTUP_DEADLINE_ENV) continue;
     if (upper === STARTUP_RECOVERY_OBSERVATION_ENV) continue;
+    if (upper === LAUNCH_ATTEMPT_ENV) continue;
     child[key] = value;
   }
   if (typeof environmentToken === 'string' && environmentToken !== '') {
@@ -193,11 +195,18 @@ export function spawnDetachedBroker({
   environmentToken = null,
   cwd,
   deadlineAt = null,
+  attempt = null,
   recovery = null,
 }) {
   const childEnvironment = launchEnvironment(environment, environmentToken);
   if (typeof deadlineAt === 'number' && Number.isFinite(deadlineAt)) {
     childEnvironment[STARTUP_DEADLINE_ENV] = String(Math.round(deadlineAt));
+  }
+  // Every automatic launch is bound to a private attempt identity. The identity is
+  // not authority on its own: the child must still receive each boundary decision
+  // over this exact child's IPC channel while the parent attempt is active.
+  if (typeof attempt === 'string' && attempt !== '') {
+    childEnvironment[LAUNCH_ATTEMPT_ENV] = attempt;
   }
   // An attempt that observed one exact retained record passes only that record's
   // digest, never its bytes, channel key, pid or path. The child must observe the
@@ -228,7 +237,7 @@ export function spawnDetachedBroker({
 // diagnostic candidate, and a mismatched first message, an exit, a lost channel
 // or a spawn error closes the path with no classification. A close after receipt
 // keeps the accepted report. Releasing never waits for child exit or IPC teardown.
-function bindStartupReport(child) {
+function bindStartupReport(child, { attempt = null, isActive = null } = {}) {
   let report = null;
   let open = true;
   const release = () => {
@@ -246,6 +255,11 @@ function bindStartupReport(child) {
   };
   function accept(message) {
     if (!open) return;
+    // One-shot admission decisions are answered synchronously on this exact
+    // attempt's IPC channel. The parent's event loop is the serialization point:
+    // a request observed after cancellation or expiry is denied, and the child
+    // never acts without a grant.
+    if (answerLaunchAdmission(message, { attempt, child, isActive })) return;
     if (report === null && message === STARTUP_CREDENTIAL_REPORT) {
       report = STARTUP_CREDENTIAL_REPORT;
     }
@@ -307,9 +321,13 @@ export async function awaitSecureAvailability({
     launched = true;
     if (recovery !== null) recoverySubmitted = true;
     logger(message);
-    const child = launch({ deadlineAt: Date.now() + remaining(), recovery });
+    // Every candidate carries its own attempt identity. The parent answers that
+    // candidate's admission requests from `ensureActive`, so cancellation and
+    // expiry are decided on this event loop, not inferred from environment input.
+    const attempt = randomBytes(16).toString('hex');
+    const child = launch({ deadlineAt: Date.now() + remaining(), attempt, recovery });
     if (child !== null && typeof child?.on === 'function') {
-      receiver = bindStartupReport(child);
+      receiver = bindStartupReport(child, { attempt, isActive: ensureActive });
     }
   };
   try {
