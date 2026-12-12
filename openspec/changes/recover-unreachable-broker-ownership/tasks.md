@@ -11,12 +11,12 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 17 of 24 - Current (`15.1`).** Rows 1-7, 8.1, 8.2, 8.3, 9.1, 10.1, 11.1, 12.1,
-13.1 and 14.1 Done.
+**Status: Step 18 of 24 - Current (`16.1`).** Rows 1-7, 8.1, 8.2, 8.3, 9.1, 10.1, 11.1, 12.1,
+13.1, 14.1 and 15.1 Done.
 Section 8 is split into three independently finishable source results in real prerequisite order:
 the shared effect-claim cell and its synchronous claim protocol (8.1), the exact-child native launch
 that creates and transfers that cell (8.2), and the effect wiring that withdraws the queued IPC grant
-and the safe refusal (8.3). Rows 15.1-24 Not started. Row 11.1 recorded the maintained CI selection
+and the safe refusal (8.3). Rows 16.1-24 Not started. Row 11.1 recorded the maintained CI selection
 decision: the changed existing affected files are already CI-selected, the new units stay local-only
 under the recorded workflow-push denial, and no binding contract requires new CI registration.
 
@@ -771,15 +771,43 @@ before the claim invariants exist.
 
 ## 15. Verified prebuilt load
 
-- [ ] 15.1 Verify a clean prebuilt load under the qualified runtime. Owner: SE. Work: load the
-  artifact only by the fixed installed-package path at guarded broker startup. Refuse enrolled
+- [x] 15.1 Verify a clean prebuilt load under the qualified runtime. **Done.** Owner: SE. Work: load
+  the artifact only by the fixed installed-package path at guarded broker startup. Refuse enrolled
   startup before journal or poller work when the binary is missing, incompatible, unloadable, or the
   runtime, platform or state binding is unverified. Never retry through unguarded startup. Verify: a
   clean load under Windows 11 x64 with Node 24.22.2, plus refusal cases for missing, incompatible and
   unloadable artifacts. Record the result. Covers R5 and the load half of R4. Prerequisites: 13.1
   and 14.1, and the Node 24.22.2 runtime installed under separate scoped authorization. Anticipated
-  actual blocker: the missing Node 24.22.2 runtime. Record an unrun check as unverified, never
-  passed.
+  actual blocker was the missing Node 24.22.2 runtime. Record an unrun check as unverified, never
+  passed. Evidence: the exact tracked artifact `prebuilds/win32-x64/proceed-ownership.node` is
+  78,336 bytes, SHA-256
+  `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d`. The clean load used only the
+  staged official portable runtime
+  `.scratch/node-v24.22.2-win-x64-inputs/node-v24.22.2-win-x64/node.exe` (`process.version`
+  `v24.22.2`, `platform` `win32`, `arch` `x64`, `napi` `10`, `modules` `137`), not an install, and
+  the real fixed-path loader `loadNativeOwnershipAdapter()` from `src/state/native-ownership.js`
+  with its default injections. It ran with an allowlisted clean environment (only `SystemRoot`,
+  `WINDIR`, `SystemDrive`, a `System32`-only `PATH`, `TEMP`/`TMP` under ignored `.scratch/`, and
+  `NUMBER_OF_PROCESSORS`; no credentials or user state). Command: `<portable node.exe>
+  --input-type=module --eval 'import {loadNativeOwnershipAdapter,nativeOwnershipPath} from
+  "./src/state/native-ownership.js"; const a=loadNativeOwnershipAdapter(); console.log(JSON.stringify(
+  {node:process.version,platform:process.platform,arch:process.arch,napi:process.versions.napi,
+  modules:process.versions.modules,binaryPath:nativeOwnershipPath(),open:typeof a.open,
+  close:typeof a.close,replace:typeof a.replace,launch:typeof a.launch,
+  openChild:a.openChild===null?null:typeof a.openChild,frozen:Object.isFrozen(a)}))'`. Output: exit
+  0; the loader returned the frozen adapter with `binaryPath` equal to the fixed path and `open`,
+  `close`, `replace` and `launch` all `function`, plus the optional `openChild` `function`. This
+  proves the tracked prebuilt loads from the fixed installed-package path and its Node-API 8 module
+  registers all four required exports under the NAPI 10 pinned runtime. Refusal cases: `node --test
+  tests/lifetime-lock-unit.test.mjs` under the same portable runtime -> 15/15 pass, exit 0,
+  including the `NATIVE-LOADER` refusals for other platforms with no binary import, an injected load
+  failure, and missing replacement and launch exports, all `LIFETIME_LOCK_UNAVAILABLE` with
+  `exitCode` 3. Those refusals use an injected `requireModule`, so this row opens no lifetime lock,
+  replaces no record, launches no child, touches no state and starts no broker. Covers R5 and the
+  load half of R4 at the addon export/ABI boundary. Not claimed here: native lock
+  open/contend/replace/launch behavior, real shared-memory or `CreateProcessW` execution, restart
+  persistence, a real broker, state, bot or Telegram, the installed package, archive, merge or
+  publish. The staged portable inputs are retained for row 16. Blocker: none.
 
 ## 16. One representative isolated interruption proof
 
@@ -925,9 +953,10 @@ credential admission (3, 9).
 - Actual blocker for the current row: none. Row 13.1 built the Windows x64 prebuilt from the
   verified portable Node 24.22.2 input with MSVC 14.51.36231, and row 14.1 admitted exactly that
   artifact in the package `files` allowlist and the installed-byte digest, with the dry-run listing
-  verified. Row 14.1 is Done, so Current is 15.1. Earlier evidence retained: row 12.1 on the final
-  pre-archive candidate (`fe6c47b`) passed 473 grouped unit cases, build parse and strict validation,
-  all exit 0. The full-repo formatter check is unrun because no dev dependencies are installed and no
+  verified. Rows 14.1 and 15.1 are Done, so Current is 16.1. Earlier evidence retained: row 12.1 on
+  the final pre-archive candidate (`fe6c47b`) passed 473 grouped unit cases, build parse and strict
+  validation, all exit 0. The full-repo formatter check is unrun because no dev dependencies are
+  installed and no
   install is authorized; it is not a CI gate (CI checks only `ci.yml`), so it is recorded as unrun,
   not a failure. The eight new unit files stay local-only under the recorded workflow-push denial. No
   binding contract requires new CI registration, so this is recorded, not a failed check.
@@ -944,13 +973,13 @@ credential admission (3, 9).
   now runs only through the bound native replacement, and a missing binding refuses. Rows 2-6
   supplied valid provenance, enrollment, lock, participating record and admission evidence; that
   evidence is retained.
-- Anticipated blocker for rows 15-16 (14.1 no longer blocked): the verified portable Node 24.22.2
-  input is staged, so row 15.1 can attempt the clean load without a compiler, and row 16.1 keeps its
-  own prerequisites and authorizations. Locally present toolchain: Visual Studio
-  Build Tools 2026 / MSVC 14.51.36231. Unverified and never passed here: a clean prebuilt load under
-  the pinned runtime (15.1), the single isolated interruption proof (16.1), and any native behavior
-  of the artifact. The retained `.scratch` input and `.scratch/native-ownership-build/` outputs are
-  ignored and are disposed by SE, the sole custodian, after the last native row or with the worktree.
+- Anticipated blocker for row 16 (15.1 no longer blocked): the verified portable Node 24.22.2 input
+  is staged and the clean prebuilt load passed in 15.1, so row 16.1 keeps only its own authorization
+  and single-run limits. Locally present toolchain: Visual Studio Build Tools 2026 / MSVC
+  14.51.36231. Unverified and never passed here: the single isolated interruption proof (16.1), a
+  real broker and restart, and the native lock, launch and restart behavior of the artifact. The
+  retained `.scratch` input and `.scratch/native-ownership-build/` outputs are ignored and are
+  disposed by SE, the sole custodian, after the last native row or with the worktree.
 - Anticipated blocker for rows 19.2-20: a workflow-file push may be denied, as a prior one was. This
   branch does not change `.github/workflows/ci.yml`, so the row 19.2 push carries no workflow-file
   change and the recorded workflow-push denial should not trigger. If any push or PR creation is
