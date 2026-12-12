@@ -283,7 +283,7 @@ test('a queued grant resolves after cancellation and is not proof of effect subm
   assert.equal(setup.scheduler.size, 0, 'each settled boundary releases its timer');
 });
 
-test('the production wiring requires the private channel and has no environment-only fallback', async () => {
+test('the ordinary path keeps the private channel and the recovery path uses the shared claim', async () => {
   const main = await readFile(new URL('../src/cli/main.js', import.meta.url), 'utf8');
   const runtime = await readFile(new URL('../src/broker/portable-runtime.js', import.meta.url), 'utf8');
   const ownership = await readFile(new URL('../src/state/ownership.js', import.meta.url), 'utf8');
@@ -292,38 +292,41 @@ test('the production wiring requires the private channel and has no environment-
     'utf8',
   );
 
+  // The ordinary absent-record launch keeps its private IPC attempt and admission.
   assert.match(main, /createLaunchAdmission\(/);
   assert.match(main, /process\.connected !== true/);
   assert.match(main, /admission,/);
   assert.match(main, /launchAttemptFrom\(env\)/);
-  assert.match(runtime, /if \(admission === null \|\| typeof admission\.request !== 'function'\)/);
   assert.match(runtime, /await requestAdmission\('journal'\)/);
   assert.match(runtime, /await requestAdmission\('ready'\)/);
-  assert.match(runtime, /submissionAdmission: \(\) => admission\.request\('replacement'\)/);
-  assert.match(ownership, /await submissionAdmission\(\)/);
+
+  // The retained-record recovery path is the exact-child native launch, and the
+  // child consumes the shared cell through the private bootstrap frame.
+  assert.match(main, /launchOwnershipChild\(/);
+  assert.match(main, /openChildEffectClaim\(/);
+  assert.match(main, /readBootstrapFrame\(/);
+  assert.match(main, /recoveryObservation !== null/);
+  assert.match(availability, /launchRecovery/);
+  assert.match(availability, /startRecoveryCandidate\(/);
   assert.equal(
-    /assertNotExpired:\s*assertNotExpired[\s\S]{0,120}replacement:\s*recovery\.replacement/.test(
+    /admission\.request\('replacement'\)/.test(runtime),
+    false,
+    'the queued IPC grant no longer stands in for the replacement effect',
+  );
+
+  // Each recovery effect is one synchronous shared-cell claim. The replacement
+  // claim is the last synchronous step at the commit boundary, never an await.
+  assert.match(runtime, /claimCommit: \(\) => claim\.claim\('replacement'\)/);
+  assert.match(runtime, /claimEffect\('journal'\)/);
+  assert.match(runtime, /claimEffect\('ready'\)/);
+  assert.match(ownership, /typeof claimCommit === 'function'/);
+  assert.match(ownership, /claimCommit\(\)/);
+  assert.equal(
+    /assertNotExpired:\s*assertNotExpired[\s\S]{0,160}replacement:\s*recovery\.replacement/.test(
       runtime,
     ),
     false,
     'the replacement never falls back to a deadline-only admission',
-  );
-  // The guarded recovery effect wiring is withdrawn from production: the normal-MCP
-  // entry refuses a recovery observation, and availability never launches a
-  // recovery candidate. The runtime primitive stays for its isolated unit evidence
-  // but is not reachable from the normal-MCP path until a shared effect claim exists.
-  assert.match(main, /recoveryObservation !== null/);
-  assert.match(main, /effect-bound admission decision shared with cancellation/);
-  assert.equal(
-    /recovery:\s*recoveryObservation/.test(main),
-    false,
-    'the normal-MCP entry no longer forwards a recovery observation to the runtime',
-  );
-  assert.match(availability, /effect-bound admission decision shared with cancellation/);
-  assert.equal(
-    /startCandidate\('starting one recovery candidate/.test(availability),
-    false,
-    'availability launches no recovery candidate while the effect claim is missing',
   );
 });
 

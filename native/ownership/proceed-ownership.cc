@@ -1000,6 +1000,8 @@ constexpr size_t kCellAttemptBytes = 16;
 constexpr size_t kMaxChildArguments = 64;
 constexpr size_t kMaxChildArgumentChars = 4096;
 constexpr size_t kMaxChildCommandLineChars = 32767;
+constexpr size_t kMaxChildEnvironmentKeys = 512;
+constexpr size_t kMaxChildEnvironmentChars = 32768;
 constexpr DWORD kFrameMagic = 0x46425850;  // 'PXBF' in little-endian order
 constexpr WORD kFrameVersion = 1;
 constexpr DWORD kFrameBytes = 48;
@@ -1099,6 +1101,49 @@ bool AttemptBytes(const std::string& attempt, unsigned char* out) {
   return true;
 }
 
+// Build one bounded wide environment block from the selected child environment.
+// The parent already removed inherited tokens and re-added only the selected
+// source; this function treats every value as opaque and never classifies or
+// records it. The block is double-NUL terminated as CreateProcessW requires.
+bool ReadEnvironmentBlock(napi_env env, napi_value value, std::wstring* out) {
+  napi_valuetype type;
+  if (napi_typeof(env, value, &type) != napi_ok || type != napi_object) return false;
+  napi_value keys;
+  if (napi_get_property_names(env, value, &keys) != napi_ok) return false;
+  uint32_t length = 0;
+  if (napi_get_array_length(env, keys, &length) != napi_ok || length > kMaxChildEnvironmentKeys) {
+    return false;
+  }
+  size_t total = 0;
+  for (uint32_t index = 0; index < length; ++index) {
+    napi_value key_value;
+    napi_value item_value;
+    if (napi_get_element(env, keys, index, &key_value) != napi_ok) return false;
+    napi_valuetype key_type;
+    if (napi_typeof(env, key_value, &key_type) != napi_ok || key_type != napi_string) return false;
+    std::wstring key;
+    if (!GetWide(env, key_value, &key) || key.empty() ||
+        key.find(L'\0') != std::wstring::npos || key.find(L'=') != std::wstring::npos) {
+      return false;
+    }
+    if (napi_get_property(env, value, key_value, &item_value) != napi_ok) return false;
+    napi_valuetype item_type;
+    if (napi_typeof(env, item_value, &item_type) != napi_ok || item_type != napi_string) {
+      return false;
+    }
+    std::wstring item;
+    if (!GetWide(env, item_value, &item) || item.find(L'\0') != std::wstring::npos) return false;
+    total += key.size() + item.size() + 2;
+    if (total > kMaxChildEnvironmentChars) return false;
+    out->append(key);
+    out->push_back(L'=');
+    out->append(item);
+    out->push_back(L'\0');
+  }
+  out->push_back(L'\0');
+  return true;
+}
+
 struct LaunchResources {
   HANDLE section = nullptr;
   void* view = nullptr;
@@ -1130,15 +1175,27 @@ struct LaunchResources {
 
 struct CellMapping {
   unsigned char* view = nullptr;
+  bool released = false;
 };
+
+void ReleaseCellMapping(CellMapping* mapping) {
+  if (mapping == nullptr || mapping->released) return;
+  mapping->released = true;
+  if (mapping->view != nullptr) {
+    UnmapViewOfFile(mapping->view);
+    mapping->view = nullptr;
+  }
+}
 
 void CleanupCellMapping(void* data) {
   auto* mapping = static_cast<CellMapping*>(data);
-  if (mapping == nullptr) return;
-  if (mapping->view != nullptr) UnmapViewOfFile(mapping->view);
+  ReleaseCellMapping(mapping);
   delete mapping;
 }
 
+// Operations follow the 8.1 adapter convention: the first argument is the cell
+// handle and is ignored; the offset follows. The mapping pointer is the callback
+// data, so an unbound call through the copied function reference stays valid.
 bool CellOffset(napi_env env, napi_value value, uint32_t* offset) {
   if (napi_get_value_uint32(env, value, offset) != napi_ok) return false;
   if (*offset % 4 != 0) return false;
@@ -1146,12 +1203,12 @@ bool CellOffset(napi_env env, napi_value value, uint32_t* offset) {
 }
 
 napi_value CellReadUInt32(napi_env env, napi_callback_info info) {
-  size_t argc = 1;
-  napi_value argv[1];
+  size_t argc = 2;
+  napi_value argv[2];
   void* data = nullptr;
   uint32_t offset = 0;
   if (napi_get_cb_info(env, info, &argc, argv, nullptr, &data) != napi_ok || data == nullptr ||
-      argc < 1 || !CellOffset(env, argv[0], &offset)) {
+      argc < 2 || !CellOffset(env, argv[1], &offset)) {
     Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell read request is out of bounds");
     return nullptr;
   }
@@ -1168,14 +1225,14 @@ napi_value CellReadUInt32(napi_env env, napi_callback_info info) {
 }
 
 napi_value CellOrUInt32(napi_env env, napi_callback_info info) {
-  size_t argc = 2;
-  napi_value argv[2];
+  size_t argc = 3;
+  napi_value argv[3];
   void* data = nullptr;
   uint32_t offset = 0;
   uint32_t mask = 0;
   if (napi_get_cb_info(env, info, &argc, argv, nullptr, &data) != napi_ok || data == nullptr ||
-      argc < 2 || !CellOffset(env, argv[0], &offset) ||
-      napi_get_value_uint32(env, argv[1], &mask) != napi_ok) {
+      argc < 3 || !CellOffset(env, argv[1], &offset) ||
+      napi_get_value_uint32(env, argv[2], &mask) != napi_ok) {
     Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell decision request is out of bounds");
     return nullptr;
   }
@@ -1191,6 +1248,19 @@ napi_value CellOrUInt32(napi_env env, napi_callback_info info) {
   napi_value result;
   if (napi_create_uint32(env, static_cast<uint32_t>(previous), &result) != napi_ok) return nullptr;
   return result;
+}
+
+// Per-attempt release. Environment teardown is not successful attempt cleanup, so
+// the launching attempt can free its own mapping when it settles.
+napi_value CellRelease(napi_env env, napi_callback_info info) {
+  size_t argc = 0;
+  void* data = nullptr;
+  if (napi_get_cb_info(env, info, &argc, nullptr, nullptr, &data) != napi_ok || data == nullptr) {
+    Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell release request is invalid");
+    return nullptr;
+  }
+  ReleaseCellMapping(static_cast<CellMapping*>(data));
+  return nullptr;
 }
 
 napi_value LaunchOwnershipChild(napi_env env, napi_callback_info info) {
@@ -1212,13 +1282,15 @@ napi_value LaunchOwnershipChild(napi_env env, napi_callback_info info) {
   napi_value cwd_value;
   napi_value attempt_value;
   napi_value image_value;
+  napi_value environment_value;
   if (napi_get_named_property(env, argv[0], "command", &command_value) != napi_ok ||
       napi_get_named_property(env, argv[0], "args", &args_value) != napi_ok ||
       napi_get_named_property(env, argv[0], "cwd", &cwd_value) != napi_ok ||
       napi_get_named_property(env, argv[0], "attempt", &attempt_value) != napi_ok ||
-      napi_get_named_property(env, argv[0], "cellImage", &image_value) != napi_ok) {
+      napi_get_named_property(env, argv[0], "cellImage", &image_value) != napi_ok ||
+      napi_get_named_property(env, argv[0], "environment", &environment_value) != napi_ok) {
     Throw(env, "LAUNCH_INVALID_REQUEST",
-          "command, args, cwd, attempt and cellImage are required");
+          "command, args, cwd, attempt, cellImage and environment are required");
     return nullptr;
   }
 
@@ -1265,6 +1337,15 @@ napi_value LaunchOwnershipChild(napi_env env, napi_callback_info info) {
   if (std::memcmp(image_bytes + kCellAttemptOffset, attempt_bytes, kCellAttemptBytes) != 0) {
     Throw(env, "LAUNCH_INVALID_REQUEST",
           "the effect-claim cell image is bound to a different launch attempt");
+    return nullptr;
+  }
+
+  // The selected child environment is supplied for every automatic launch so the
+  // child keeps ordinary configuration and credential-source behavior. The parent
+  // keeps the block alive through CreateProcessW, which copies it.
+  std::wstring environment_block;
+  if (!ReadEnvironmentBlock(env, environment_value, &environment_block)) {
+    Throw(env, "LAUNCH_INVALID_REQUEST", "the exact-child environment is malformed");
     return nullptr;
   }
 
@@ -1351,12 +1432,14 @@ napi_value LaunchOwnershipChild(napi_env env, napi_callback_info info) {
   startup.StartupInfo.hStdError = resources.null_output;
   startup.lpAttributeList = attribute_list;
   PROCESS_INFORMATION process{};
-  const DWORD flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | DETACHED_PROCESS;
-  // The exact child, started suspended and detached. No shell is involved and no
-  // environment block or extra value is supplied.
+  const DWORD flags =
+      EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | DETACHED_PROCESS | CREATE_UNICODE_ENVIRONMENT;
+  // The exact child, started suspended and detached. No shell is involved. The
+  // child receives only the selected environment block (not the parent's raw
+  // environment), and no attempt or handle value travels in it.
   const BOOL created =
       CreateProcessW(command.c_str(), command_line.data(), nullptr, nullptr, TRUE, flags,
-                     /*lpEnvironment=*/nullptr, cwd.c_str(), &startup.StartupInfo, &process);
+                     environment_block.data(), cwd.c_str(), &startup.StartupInfo, &process);
   DeleteProcThreadAttributeList(attribute_list);
   if (!created) {
     Throw(env, "LAUNCH_PROCESS_FAILED", "the exact broker child could not be started");
@@ -1415,6 +1498,7 @@ napi_value LaunchOwnershipChild(napi_env env, napi_callback_info info) {
   napi_value cell_length;
   napi_value read_function;
   napi_value or_function;
+  napi_value release_function;
   napi_value result;
   bool built =
       napi_create_object(env, &result) == napi_ok &&
@@ -1432,9 +1516,12 @@ napi_value LaunchOwnershipChild(napi_env env, napi_callback_info info) {
                            &read_function) == napi_ok &&
       napi_create_function(env, "orUInt32", NAPI_AUTO_LENGTH, CellOrUInt32, mapping,
                            &or_function) == napi_ok &&
+      napi_create_function(env, "release", NAPI_AUTO_LENGTH, CellRelease, mapping,
+                           &release_function) == napi_ok &&
       napi_set_named_property(env, cell, "byteLength", cell_length) == napi_ok &&
       napi_set_named_property(env, cell, "readUInt32", read_function) == napi_ok &&
       napi_set_named_property(env, cell, "orUInt32", or_function) == napi_ok &&
+      napi_set_named_property(env, cell, "release", release_function) == napi_ok &&
       napi_set_named_property(env, result, "attempt", attempt_result) == napi_ok &&
       napi_set_named_property(env, result, "pid", pid_result) == napi_ok &&
       napi_set_named_property(env, result, "frameBytes", frame_result) == napi_ok &&
@@ -1463,6 +1550,260 @@ napi_value LaunchOwnershipChild(napi_env env, napi_callback_info info) {
   return result;
 }
 
+// ---------------------------------------------------------------------------
+// Exact-child consumption of the transferred shared cell (row 8.3).
+//
+// The child received the section handle and a SYNCHRONIZE-only parent handle in
+// the bounded bootstrap frame. It maps the section read/write, closes the section
+// handle (the mapping keeps the section alive), and exposes the 8.1 child decision
+// operations. The parent handle is released with the mapping; environment teardown
+// is only a last resort. The cell is never executable.
+// ---------------------------------------------------------------------------
+
+struct ChildClaim {
+  unsigned char* view = nullptr;
+  HANDLE parent_handle = nullptr;
+  bool released = false;
+};
+
+void ReleaseChildClaim(ChildClaim* claim) {
+  if (claim == nullptr || claim->released) return;
+  claim->released = true;
+  if (claim->view != nullptr) {
+    UnmapViewOfFile(claim->view);
+    claim->view = nullptr;
+  }
+  if (claim->parent_handle != nullptr) {
+    CloseHandle(claim->parent_handle);
+    claim->parent_handle = nullptr;
+  }
+}
+
+void CleanupChildClaim(void* data) {
+  auto* claim = static_cast<ChildClaim*>(data);
+  ReleaseChildClaim(claim);
+  delete claim;
+}
+
+bool ChildOffset(napi_env env, napi_value value, uint32_t width, uint32_t* offset) {
+  if (napi_get_value_uint32(env, value, offset) != napi_ok) return false;
+  if (*offset % width != 0) return false;
+  return *offset <= kCellBytes - width;
+}
+
+napi_value ChildReadUInt32(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
+  void* data = nullptr;
+  uint32_t offset = 0;
+  if (napi_get_cb_info(env, info, &argc, argv, nullptr, &data) != napi_ok || data == nullptr ||
+      argc < 2 || !ChildOffset(env, argv[1], 4, &offset)) {
+    Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell child read is out of bounds");
+    return nullptr;
+  }
+  auto* claim = static_cast<ChildClaim*>(data);
+  if (claim->view == nullptr) {
+    Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell is not mapped");
+    return nullptr;
+  }
+  const LONG value =
+      InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(claim->view + offset), 0, 0);
+  napi_value result;
+  if (napi_create_uint32(env, static_cast<uint32_t>(value), &result) != napi_ok) return nullptr;
+  return result;
+}
+
+napi_value ChildReadBytes(napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value argv[3];
+  void* data = nullptr;
+  uint32_t offset = 0;
+  uint32_t length = 0;
+  if (napi_get_cb_info(env, info, &argc, argv, nullptr, &data) != napi_ok || data == nullptr ||
+      argc < 3 || napi_get_value_uint32(env, argv[1], &offset) != napi_ok ||
+      napi_get_value_uint32(env, argv[2], &length) != napi_ok || length == 0 ||
+      offset > kCellBytes || length > kCellBytes - offset) {
+    Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell child byte read is out of bounds");
+    return nullptr;
+  }
+  auto* claim = static_cast<ChildClaim*>(data);
+  if (claim->view == nullptr) {
+    Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell is not mapped");
+    return nullptr;
+  }
+  napi_value result;
+  if (napi_create_buffer_copy(env, length, claim->view + offset, nullptr, &result) != napi_ok) {
+    return nullptr;
+  }
+  return result;
+}
+
+napi_value ChildReadBigUInt64(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
+  void* data = nullptr;
+  uint32_t offset = 0;
+  if (napi_get_cb_info(env, info, &argc, argv, nullptr, &data) != napi_ok || data == nullptr ||
+      argc < 2 || !ChildOffset(env, argv[1], 8, &offset)) {
+    Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell child deadline read is out of bounds");
+    return nullptr;
+  }
+  auto* claim = static_cast<ChildClaim*>(data);
+  if (claim->view == nullptr) {
+    Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell is not mapped");
+    return nullptr;
+  }
+  uint64_t value = 0;
+  std::memcpy(&value, claim->view + offset, sizeof(value));
+  napi_value result;
+  if (napi_create_bigint_uint64(env, value, &result) != napi_ok) return nullptr;
+  return result;
+}
+
+napi_value ChildCompareAndSetUInt32(napi_env env, napi_callback_info info) {
+  size_t argc = 4;
+  napi_value argv[4];
+  void* data = nullptr;
+  uint32_t offset = 0;
+  uint32_t expected = 0;
+  uint32_t next = 0;
+  if (napi_get_cb_info(env, info, &argc, argv, nullptr, &data) != napi_ok || data == nullptr ||
+      argc < 4 || !ChildOffset(env, argv[1], 4, &offset) ||
+      napi_get_value_uint32(env, argv[2], &expected) != napi_ok ||
+      napi_get_value_uint32(env, argv[3], &next) != napi_ok) {
+    Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell child decision request is invalid");
+    return nullptr;
+  }
+  auto* claim = static_cast<ChildClaim*>(data);
+  if (claim->view == nullptr) {
+    Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell is not mapped");
+    return nullptr;
+  }
+  // One interlocked compare-and-set: a parent close that already won the control
+  // word makes this return the changed value, which the caller refuses.
+  const LONG previous = InterlockedCompareExchange(
+      reinterpret_cast<volatile LONG*>(claim->view + offset), static_cast<LONG>(next),
+      static_cast<LONG>(expected));
+  napi_value result;
+  if (napi_create_uint32(env, static_cast<uint32_t>(previous), &result) != napi_ok) return nullptr;
+  return result;
+}
+
+napi_value ChildRelease(napi_env env, napi_callback_info info) {
+  size_t argc = 0;
+  void* data = nullptr;
+  if (napi_get_cb_info(env, info, &argc, nullptr, nullptr, &data) != napi_ok || data == nullptr) {
+    Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell child release request is invalid");
+    return nullptr;
+  }
+  ReleaseChildClaim(static_cast<ChildClaim*>(data));
+  return nullptr;
+}
+
+napi_value OpenOwnershipClaimChild(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 1) {
+    Throw(env, "CLAIM_OPEN_INVALID_REQUEST", "the child claim open request is required");
+    return nullptr;
+  }
+  napi_valuetype options_type;
+  napi_typeof(env, argv[0], &options_type);
+  if (options_type != napi_object) {
+    Throw(env, "CLAIM_OPEN_INVALID_REQUEST", "the child claim open request must be an object");
+    return nullptr;
+  }
+  napi_value section_value;
+  napi_value parent_value;
+  napi_value attempt_value;
+  if (napi_get_named_property(env, argv[0], "sectionHandle", &section_value) != napi_ok ||
+      napi_get_named_property(env, argv[0], "parentHandle", &parent_value) != napi_ok ||
+      napi_get_named_property(env, argv[0], "attempt", &attempt_value) != napi_ok) {
+    Throw(env, "CLAIM_OPEN_INVALID_REQUEST", "sectionHandle, parentHandle and attempt are required");
+    return nullptr;
+  }
+  uint64_t section_bits = 0;
+  uint64_t parent_bits = 0;
+  bool lossless = false;
+  if (napi_get_value_bigint_uint64(env, section_value, &section_bits, &lossless) != napi_ok ||
+      !lossless ||
+      napi_get_value_bigint_uint64(env, parent_value, &parent_bits, &lossless) != napi_ok ||
+      !lossless) {
+    Throw(env, "CLAIM_OPEN_INVALID_REQUEST", "the transferred handles are malformed");
+    return nullptr;
+  }
+  std::string attempt;
+  unsigned char attempt_bytes[kCellAttemptBytes] = {};
+  if (!GetUtf8(env, attempt_value, &attempt) || !AttemptBytes(attempt, attempt_bytes)) {
+    Throw(env, "CLAIM_OPEN_INVALID_REQUEST", "the expected attempt identity is malformed");
+    return nullptr;
+  }
+  HANDLE section = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(section_bits));
+  HANDLE parent = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(parent_bits));
+  if (section == nullptr || section == INVALID_HANDLE_VALUE) {
+    Throw(env, "CLAIM_OPEN_INVALID_REQUEST", "the transferred section handle is invalid");
+    return nullptr;
+  }
+  void* view = MapViewOfFile(section, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, kCellBytes);
+  if (view == nullptr) {
+    Throw(env, "CLAIM_OPEN_FAILED", "the transferred shared claim section could not be mapped");
+    return nullptr;
+  }
+  // The section handle is no longer needed; the mapping keeps the section alive.
+  CloseHandle(section);
+  auto* bytes = static_cast<unsigned char*>(view);
+  uint32_t magic = 0;
+  uint32_t version = 0;
+  std::memcpy(&magic, bytes + kCellMagicOffset, sizeof(magic));
+  std::memcpy(&version, bytes + kCellVersionOffset, sizeof(version));
+  if (magic != kCellMagic || version != kCellVersion ||
+      std::memcmp(bytes + kCellAttemptOffset, attempt_bytes, kCellAttemptBytes) != 0) {
+    UnmapViewOfFile(view);
+    if (parent != nullptr) CloseHandle(parent);
+    Throw(env, "CLAIM_OPEN_FAILED",
+          "the transferred shared claim cell is malformed or bound to another attempt");
+    return nullptr;
+  }
+  auto* claim = new ChildClaim{bytes, parent, false};
+  napi_value cell;
+  napi_value cell_length;
+  napi_value read_function;
+  napi_value bytes_function;
+  napi_value deadline_function;
+  napi_value cas_function;
+  napi_value release_function;
+  bool built =
+      napi_create_object(env, &cell) == napi_ok &&
+      napi_create_uint32(env, kCellBytes, &cell_length) == napi_ok &&
+      napi_create_function(env, "readUInt32", NAPI_AUTO_LENGTH, ChildReadUInt32, claim,
+                           &read_function) == napi_ok &&
+      napi_create_function(env, "readBytes", NAPI_AUTO_LENGTH, ChildReadBytes, claim,
+                           &bytes_function) == napi_ok &&
+      napi_create_function(env, "readBigUInt64", NAPI_AUTO_LENGTH, ChildReadBigUInt64, claim,
+                           &deadline_function) == napi_ok &&
+      napi_create_function(env, "compareAndSetUInt32", NAPI_AUTO_LENGTH, ChildCompareAndSetUInt32,
+                           claim, &cas_function) == napi_ok &&
+      napi_create_function(env, "release", NAPI_AUTO_LENGTH, ChildRelease, claim,
+                           &release_function) == napi_ok &&
+      napi_set_named_property(env, cell, "byteLength", cell_length) == napi_ok &&
+      napi_set_named_property(env, cell, "readUInt32", read_function) == napi_ok &&
+      napi_set_named_property(env, cell, "readBytes", bytes_function) == napi_ok &&
+      napi_set_named_property(env, cell, "readBigUInt64", deadline_function) == napi_ok &&
+      napi_set_named_property(env, cell, "compareAndSetUInt32", cas_function) == napi_ok &&
+      napi_set_named_property(env, cell, "release", release_function) == napi_ok;
+  if (!built) {
+    delete claim;
+    Throw(env, "CLAIM_OPEN_FAILED", "the child claim operations could not be created");
+    return nullptr;
+  }
+  if (napi_add_env_cleanup_hook(env, CleanupChildClaim, claim) != napi_ok) {
+    delete claim;
+    Throw(env, "CLAIM_OPEN_FAILED", "the child claim lifetime could not be registered");
+    return nullptr;
+  }
+  return cell;
+}
+
 }  // namespace
 
 NAPI_MODULE_INIT() {
@@ -1470,6 +1811,7 @@ NAPI_MODULE_INIT() {
   napi_value close_function;
   napi_value replace_function;
   napi_value launch_function;
+  napi_value open_child_function;
   napi_create_function(env, "openLifetimeLock", NAPI_AUTO_LENGTH, OpenLifetimeLock, nullptr,
                        &open_function);
   napi_create_function(env, "closeLifetimeLock", NAPI_AUTO_LENGTH, CloseLifetimeLock, nullptr,
@@ -1478,9 +1820,12 @@ NAPI_MODULE_INIT() {
                        nullptr, &replace_function);
   napi_create_function(env, "launchOwnershipChild", NAPI_AUTO_LENGTH, LaunchOwnershipChild,
                        nullptr, &launch_function);
+  napi_create_function(env, "openOwnershipClaimChild", NAPI_AUTO_LENGTH, OpenOwnershipClaimChild,
+                       nullptr, &open_child_function);
   napi_set_named_property(env, exports, "openLifetimeLock", open_function);
   napi_set_named_property(env, exports, "closeLifetimeLock", close_function);
   napi_set_named_property(env, exports, "replaceOwnershipRecord", replace_function);
   napi_set_named_property(env, exports, "launchOwnershipChild", launch_function);
+  napi_set_named_property(env, exports, "openOwnershipClaimChild", open_child_function);
   return exports;
 }

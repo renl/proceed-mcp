@@ -17,9 +17,13 @@ import {
   BOOTSTRAP_FRAME_BYTES,
   BOOTSTRAP_FRAME_HANDLES,
   BOOTSTRAP_FRAME_LAYOUT,
+  BOOTSTRAP_FRAME_MAGIC,
   BOOTSTRAP_FRAME_MAX_BYTES,
+  BOOTSTRAP_FRAME_VERSION,
   launchOwnershipChild,
   MAX_CHILD_ARGUMENTS,
+  openChildEffectClaim,
+  readBootstrapFrame,
 } from '../src/state/native-launch.js';
 
 const ATTEMPT = '0123456789abcdef0123456789abcdef';
@@ -45,6 +49,7 @@ function validCell() {
     byteLength: EFFECT_CLAIM_CELL_BYTES,
     readUInt32: () => 0,
     orUInt32: () => 0,
+    release: () => {},
   };
 }
 
@@ -79,6 +84,9 @@ function request() {
     cwd: CWD,
     attempt: ATTEMPT,
     deadlineTicks: DEADLINE,
+    // A selected child environment map. The token value is synthetic and never
+    // inspected by the launch module.
+    environment: { PATH: 'C:\\Windows', PROCEED_SELECTED: 'synthetic-selection' },
   };
 }
 
@@ -90,17 +98,26 @@ test('LAUNCH-REQUEST: the native request carries no handle and no attempt in arg
   const sent = calls[0];
   assert.deepEqual(
     Object.keys(sent).sort(),
-    ['args', 'attempt', 'cellImage', 'command', 'cwd'],
-    'the request carries only the fixed launch inputs; there is no environment or handle field',
+    ['args', 'attempt', 'cellImage', 'command', 'cwd', 'environment'],
+    'the request carries only the fixed launch inputs, the selected environment and no raw handle field',
   );
   assert.equal(sent.command, COMMAND);
   assert.equal(sent.cwd, CWD);
   assert.equal(sent.attempt, ATTEMPT);
   assert.ok(Buffer.isBuffer(sent.cellImage));
   assert.equal(sent.cellImage.length, EFFECT_CLAIM_CELL_BYTES);
+  assert.deepEqual(sent.environment, {
+    PATH: 'C:\\Windows',
+    PROCEED_SELECTED: 'synthetic-selection',
+  });
+  assert.ok(Object.isFrozen(sent.environment), 'the child environment is passed as a frozen copy');
   assert.ok(
     sent.args.every((argument) => !argument.includes(ATTEMPT)),
     'the attempt identity never travels in the child arguments',
+  );
+  assert.ok(
+    Object.values(sent.environment).every((value) => !value.includes(ATTEMPT)),
+    'the attempt identity never travels in the child environment',
   );
   assert.ok(Object.isFrozen(sent.args));
 
@@ -112,6 +129,10 @@ test('LAUNCH-REQUEST: the native request carries no handle and no attempt in arg
   assert.equal(launch.cell.byteLength, EFFECT_CLAIM_CELL_BYTES);
   assert.equal(typeof launch.cell.readUInt32, 'function');
   assert.equal(typeof launch.cell.orUInt32, 'function');
+  assert.equal(typeof launch.cell.release, 'function', 'the parent owns per-attempt release');
+  assert.equal(typeof launch.claim.close, 'function');
+  assert.equal(typeof launch.claim.release, 'function');
+  assert.equal(launch.claim.deadlineTicks, DEADLINE);
 });
 
 test('LAUNCH-CELL-IMAGE: the published image is the open 8.1 cell with the shared deadline', () => {
@@ -324,15 +345,34 @@ test('LAUNCH-SOURCE: the addon creates a non-executable cell and transfers exact
   assert.equal(BOOTSTRAP_FRAME_LAYOUT.sectionHandle, 16);
   assert.equal(BOOTSTRAP_FRAME_LAYOUT.parentHandle, 24);
 
-  // No attempt value travels through arguments or the environment.
+  // No attempt value travels through arguments or the environment. The selected
+  // child environment is passed as one bounded block, never the parent raw block.
   assert.doesNotMatch(source, /PROCEED_STARTUP_ATTEMPT/);
   assert.doesNotMatch(source, /EnvironmentVariableW/);
-  assert.match(source, /\/\*lpEnvironment=\*\/nullptr/, 'inherits no custom environment block');
+  assert.match(source, /CREATE_UNICODE_ENVIRONMENT/, 'passes one selected environment block');
+  assert.match(source, /environment_block\.data\(\)/, 'the selected environment reaches the child');
+  assert.doesNotMatch(
+    source,
+    /GetEnvironmentStrings/,
+    'the child never inherits the parent raw environment',
+  );
 
   // The parent-side cell decision is one interlocked OR, not read-then-write.
   assert.match(source, /InterlockedOr\s*\(/);
   assert.match(source, /InterlockedExchange\s*\(/, 'publishes the magic last');
   assert.match(source, /napi_add_env_cleanup_hook/);
+
+  // The launching attempt owns per-attempt release, not only environment teardown.
+  assert.match(source, /CellRelease/);
+  assert.match(source, /ReleaseCellMapping/);
+
+  // The exact child maps the transferred cell and releases its handles; the child
+  // boundary decision is one interlocked compare-and-set.
+  assert.match(source, /openOwnershipClaimChild/);
+  assert.match(source, /MapViewOfFile\(section, FILE_MAP_READ \| FILE_MAP_WRITE/);
+  assert.match(source, /ChildCompareAndSetUInt32/);
+  assert.match(source, /InterlockedCompareExchange/);
+  assert.match(source, /ReleaseChildClaim/);
 
   // The portable seam passes no OS handle and never relies on a Node spawn that
   // could not accept one. Environment-based coordination is not used either.
@@ -343,4 +383,104 @@ test('LAUNCH-SOURCE: the addon creates a non-executable cell and transfers exact
   assert.doesNotMatch(seam, /child_process|spawn\(/, 'no Node spawn path carries the cell');
   assert.doesNotMatch(seam, /process\.env/, 'no launch value travels in the environment');
   assert.doesNotMatch(seam, /nativeHandle|\bhandle\s*:/, 'no raw OS handle is a request field');
+});
+
+function frameBytes(overrides = {}) {
+  const {
+    attempt = ATTEMPT,
+    magic = BOOTSTRAP_FRAME_MAGIC,
+    version = BOOTSTRAP_FRAME_VERSION,
+    byteLength = BOOTSTRAP_FRAME_BYTES,
+    sectionHandle = 0x1234n,
+    parentHandle = 0x5678n,
+  } = overrides;
+  const frame = Buffer.alloc(BOOTSTRAP_FRAME_BYTES);
+  frame.writeUInt32LE(magic >>> 0, BOOTSTRAP_FRAME_LAYOUT.magic);
+  frame.writeUInt16LE(version, BOOTSTRAP_FRAME_LAYOUT.version);
+  frame.writeUInt32LE(byteLength, BOOTSTRAP_FRAME_LAYOUT.byteLength);
+  frame.writeBigUInt64LE(sectionHandle, BOOTSTRAP_FRAME_LAYOUT.sectionHandle);
+  frame.writeBigUInt64LE(parentHandle, BOOTSTRAP_FRAME_LAYOUT.parentHandle);
+  Buffer.from(attempt, 'hex').copy(frame, BOOTSTRAP_FRAME_LAYOUT.attempt);
+  return frame;
+}
+
+function validChildCell({ onRelease = null, onCas = null } = {}) {
+  return {
+    byteLength: EFFECT_CLAIM_CELL_BYTES,
+    readUInt32: (_cell, offset) => {
+      if (offset === EFFECT_CLAIM_FIELD.magic) return EFFECT_CLAIM_MAGIC;
+      if (offset === EFFECT_CLAIM_FIELD.version) return EFFECT_CLAIM_VERSION;
+      return 0;
+    },
+    readBytes: () => Buffer.from(ATTEMPT, 'hex'),
+    readBigUInt64: () => DEADLINE,
+    compareAndSetUInt32: (_cell, _offset, _expected, _next) => (onCas ? onCas() : 0),
+    release: () => onRelease?.(),
+  };
+}
+
+test('CHILD-BOOTSTRAP: the consumer validates the frame and opens the transferred cell', () => {
+  const frame = readBootstrapFrame(frameBytes());
+  assert.deepEqual(frame, {
+    attempt: ATTEMPT,
+    sectionHandle: 0x1234n,
+    parentHandle: 0x5678n,
+  });
+
+  const released = [];
+  const calls = [];
+  const cell = validChildCell({ onRelease: () => released.push('release') });
+  const adapter = {
+    openChild(request) {
+      calls.push(request);
+      return cell;
+    },
+  };
+  const opened = openChildEffectClaim({ adapter, frame, now: () => 0n });
+  assert.equal(opened.attempt, ATTEMPT);
+  assert.equal(opened.deadlineTicks, DEADLINE);
+  assert.deepEqual(calls, [{ sectionHandle: 0x1234n, parentHandle: 0x5678n, attempt: ATTEMPT }]);
+  assert.deepEqual(opened.claim('journal'), { boundary: 'journal' });
+  opened.release();
+  assert.deepEqual(released, ['release'], 'the mapped child handles are released per attempt');
+});
+
+test('CHILD-BOOTSTRAP-REFUSE: a malformed frame or a missing child open refuses', () => {
+  for (const bad of [
+    frameBytes({ magic: BOOTSTRAP_FRAME_MAGIC + 1 }),
+    frameBytes({ version: BOOTSTRAP_FRAME_VERSION + 1 }),
+    frameBytes({ byteLength: BOOTSTRAP_FRAME_BYTES - 1 }),
+    frameBytes().subarray(0, BOOTSTRAP_FRAME_BYTES - 1),
+  ]) {
+    assert.throws(() => readBootstrapFrame(bad), { code: 'BROKER_UNAVAILABLE' });
+  }
+  assert.throws(() => readBootstrapFrame('not-bytes'), { code: 'BROKER_UNAVAILABLE' });
+
+  const frame = readBootstrapFrame(frameBytes());
+  assert.throws(() => openChildEffectClaim({ frame, now: () => 0n }), {
+    code: 'BROKER_UNAVAILABLE',
+  });
+  assert.throws(() => openChildEffectClaim({ adapter: {}, frame, now: () => 0n }), {
+    code: 'BROKER_UNAVAILABLE',
+  });
+  assert.throws(
+    () => openChildEffectClaim({ adapter: { openChild: () => null }, frame, now: () => 0n }),
+    { code: 'BROKER_UNAVAILABLE' },
+  );
+});
+
+test('PARENT-RELEASE: the launching attempt releases its own mapping per attempt', () => {
+  const released = [];
+  const receipt = validReceipt({
+    cell: {
+      byteLength: EFFECT_CLAIM_CELL_BYTES,
+      readUInt32: () => 0,
+      orUInt32: () => 0,
+      release: () => released.push('release'),
+    },
+  });
+  const { adapter } = captureAdapter(receipt);
+  const launch = launchOwnershipChild({ adapter, ...request() });
+  launch.claim.release();
+  assert.deepEqual(released, ['release']);
 });

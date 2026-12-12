@@ -365,6 +365,7 @@ export async function replaceExactOwnershipRecord({
   successor,
   assertAdmitted = null,
   submissionAdmission = null,
+  claimCommit = null,
   replacement = null,
 } = {}) {
   if (typeof lockFile !== 'string' || lockFile.trim() === '') {
@@ -474,16 +475,29 @@ export async function replaceExactOwnershipRecord({
     // the commit. A record that changed is never overwritten and its newer bytes are
     // never adopted.
     await verifyPrior();
-    if (typeof submissionAdmission === 'function') {
-      await submissionAdmission();
-    }
-    if (typeof assertAdmitted === 'function') {
-      const admission = assertAdmitted();
-      if (admission !== null && typeof admission?.then === 'function') {
+    if (typeof claimCommit === 'function') {
+      // Synchronous shared-cell claim: the last step before the effect. A parent
+      // cancellation or expiry that closed the cell throws here with no await
+      // between the decision and the replacement.
+      const claimed = claimCommit();
+      if (claimed !== null && typeof claimed?.then === 'function') {
         throw storageFailure(
-          'the ownership replacement admission boundary did not decide synchronously at the commit; the commit is refused',
+          'the ownership replacement claim boundary did not decide synchronously at the commit; the commit is refused',
           'STORAGE_FAILURE',
         );
+      }
+    } else {
+      if (typeof submissionAdmission === 'function') {
+        await submissionAdmission();
+      }
+      if (typeof assertAdmitted === 'function') {
+        const admission = assertAdmitted();
+        if (admission !== null && typeof admission?.then === 'function') {
+          throw storageFailure(
+            'the ownership replacement admission boundary did not decide synchronously at the commit; the commit is refused',
+            'STORAGE_FAILURE',
+          );
+        }
       }
     }
     let receipt;

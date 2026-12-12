@@ -6,6 +6,7 @@
 // normal MCP startup". Mock transports do not prove real TLS, a native lock or a
 // real Windows recovery.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { registerHooks } from 'node:module';
 import { after, afterEach, beforeEach, test } from 'node:test';
@@ -54,6 +55,7 @@ const fake = {
   participatingCosts: [],
   afterParticipating: null,
   launches: [],
+  recoveryLaunches: [],
   reads: [],
   delays: [],
   logs: [],
@@ -178,6 +180,7 @@ beforeEach(() => {
   fake.afterParticipating = null;
   fake.participatingReads = 0;
   fake.launches = [];
+  fake.recoveryLaunches = [];
   fake.reads = [];
   fake.delays = [];
   fake.logs = [];
@@ -222,6 +225,35 @@ const launchRecorder = (onLaunch = null) => {
     return child;
   };
 };
+
+// The retained-record recovery launch returns one shared effect-claim cell whose
+// parent controller records the claimed boundaries and can be closed. No child
+// process or native mapping is created: this is the parent decision boundary only.
+const recoveryRecorder = (onLaunch = null) => {
+  return ({ deadlineAt, attempt, recovery, deadlineTicks }) => {
+    const claim = {
+      attempt,
+      deadlineTicks,
+      closed: false,
+      released: false,
+      claimed: { replacement: false, journal: false, ready: false },
+      inspect() {
+        return { closed: this.closed, claimed: { ...this.claimed } };
+      },
+      close() {
+        const wasClosed = this.closed;
+        this.closed = true;
+        return !wasClosed;
+      },
+      release() {
+        this.released = true;
+      },
+    };
+    fake.recoveryLaunches.push({ deadlineAt, attempt, recovery, deadlineTicks, claim });
+    onLaunch?.(claim);
+    return { attempt, pid: 4242, frameBytes: 48, cell: {}, claim };
+  };
+};
 const call = (overrides = {}) =>
   awaitSecureAvailability({
     lockFile: record.path,
@@ -240,7 +272,7 @@ test('reuses an authenticated matching broker before any recovery launch', async
   assert.equal(fake.probes.length, 0, 'reuse-first needs no occupancy probe');
 });
 
-test('refuses a retained participating record without an effect-bound claim and launches nothing', async () => {
+test('refuses a retained participating record without an effect-bound launch and launches nothing', async () => {
   fake.exchanges = ['unreachable'];
   fake.probes = ['refused'];
   await assert.rejects(
@@ -249,16 +281,17 @@ test('refuses a retained participating record without an effect-bound claim and 
       assert.equal(
         error.code,
         'BROKER_INSTANCE_CONFLICT',
-        'a retained record is refused when recovery has no effect-bound admission',
+        'a retained record is refused when recovery has no effect-bound launch',
       );
       assert.equal(/rollback|unchanged state|no effect/i.test(error.message), false);
       assert.equal(error.message.includes(token), false);
-      assert.match(error.message, /effect-bound admission decision shared with cancellation/);
+      assert.match(error.message, /effect-bound exact-child launch/);
       assert.match(error.message, /left untouched/);
       return true;
     },
   );
-  assert.equal(fake.launches.length, 0, 'no recovery candidate is launched');
+  assert.equal(fake.launches.length, 0, 'no ordinary candidate is launched');
+  assert.equal(fake.recoveryLaunches.length, 0, 'no recovery candidate is launched');
   assert.equal(fake.probes.length > 0, true, 'a definite refusal was observed before refusing');
   assert.deepEqual(fake.records[0].bytes, record.bytes, 'the retained record is untouched');
 });
@@ -469,4 +502,65 @@ test('a live holder reporting not-ready is waited on, never displaced', async ()
   const adopted = await call({ admitRetainedRecovery: true, launch: launchRecorder() });
   assert.equal(adopted, record);
   assert.equal(fake.launches.length, 0, 'a starting broker is waited on, not replaced');
+});
+
+test('a definite refusal launches exactly one effect-bound recovery candidate', async () => {
+  fake.exchanges = ['unreachable', 'ready'];
+  fake.probes = ['refused'];
+  const adopted = await call({ admitRetainedRecovery: true, launchRecovery: recoveryRecorder() });
+  assert.equal(adopted, record);
+  assert.equal(fake.recoveryLaunches.length, 1, 'exactly one recovery candidate');
+  const launched = fake.recoveryLaunches[0];
+  assert.match(launched.attempt, /^[a-f0-9]{32}$/);
+  assert.equal(typeof launched.deadlineTicks, 'bigint', 'the shared cell carries one monotonic deadline');
+  assert.equal(
+    launched.recovery.observation,
+    createHash('sha256').update(record.bytes).digest('hex'),
+    'the candidate is bound to the exact observed record digest',
+  );
+  assert.equal(launched.claim.closed, true, 'settlement closes the shared cell');
+  assert.equal(launched.claim.released, true, 'settlement releases the per-attempt mapping');
+});
+
+test('a parent cancellation closes the shared cell before any effect', async () => {
+  const controller = new AbortController();
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  await assert.rejects(
+    call({
+      admitRetainedRecovery: true,
+      signal: controller.signal,
+      launchRecovery: recoveryRecorder(() => controller.abort()),
+    }),
+    (error) => error.code === 'BROKER_UNAVAILABLE',
+  );
+  assert.equal(fake.recoveryLaunches.length, 1, 'one candidate was launched');
+  assert.equal(
+    fake.recoveryLaunches[0].claim.closed,
+    true,
+    'cancellation closed the cell synchronously at the cancellation effect',
+  );
+});
+
+test('a submitted replacement with unknown outcome reports uncertainty and never claims rollback', async () => {
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  await assert.rejects(
+    call({
+      admitRetainedRecovery: true,
+      budgetMs: 150,
+      launchRecovery: recoveryRecorder((claim) => {
+        // The child claimed the replacement boundary before this attempt settled;
+        // its outcome is now unknown to the parent.
+        claim.claimed.replacement = true;
+      }),
+    }),
+    (error) => {
+      assert.equal(error.code, 'BROKER_UNAVAILABLE');
+      assert.match(error.message, /unknown/);
+      assert.equal(/rollback/i.test(error.message), false, 'no rollback is claimed');
+      return true;
+    },
+  );
+  assert.equal(fake.recoveryLaunches.length, 1, 'no relaunch after settlement');
 });

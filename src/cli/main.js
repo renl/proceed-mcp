@@ -2,7 +2,7 @@
 // `doctor` remains a documented target that this build does not implement, so
 // it fails as an invalid command rather than pretending to check anything.
 import { join, resolve } from 'node:path';
-import { writeSync } from 'node:fs';
+import { readSync, writeSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { TELEGRAM_TOKEN_ENV } from '../config/portable-config.js';
@@ -15,6 +15,7 @@ import {
 } from '../errors.js';
 import {
   awaitSecureAvailability,
+  automaticChildEnvironment,
   probeOccupancy,
   spawnDetachedBroker,
   startupConflict,
@@ -26,6 +27,12 @@ import {
   STARTUP_RECOVERY_OBSERVATION_ENV,
   RECOVERY_OBSERVATION_PATTERN,
 } from '../broker/availability.js';
+import {
+  BOOTSTRAP_FRAME_BYTES,
+  launchOwnershipChild,
+  openChildEffectClaim,
+  readBootstrapFrame,
+} from '../state/native-launch.js';
 import { createLaunchAdmission, launchAttemptFrom } from '../broker/launch-admission.js';
 import { lifecycleEnvelopeProblem } from '../broker/lifecycle-envelope.js';
 import {
@@ -475,6 +482,25 @@ function enrollmentAdapterLoader() {
   return loadNativeOwnershipAdapter();
 }
 
+// Read exactly one bounded bootstrap frame from the exact child's stdin. The native
+// launcher wrote it before resuming this process, so the read is satisfied without
+// waiting on the parent; a short or absent frame is refused by the frame parser.
+function readBootstrapFrameBytes() {
+  const buffer = Buffer.alloc(BOOTSTRAP_FRAME_BYTES);
+  let offset = 0;
+  while (offset < buffer.length) {
+    let count;
+    try {
+      count = readSync(0, buffer, offset, buffer.length - offset, null);
+    } catch {
+      break;
+    }
+    if (count <= 0) break;
+    offset += count;
+  }
+  return offset === buffer.length ? buffer : buffer.subarray(0, offset);
+}
+
 async function runServe(argv, { stdout, stderr, env }) {
   const { positionals, options, flags } = parseArguments(argv, {
     valueOptions: ['state-dir', TOKEN_FILE_OPTION],
@@ -486,19 +512,17 @@ async function runServe(argv, { stdout, stderr, env }) {
   const paths = commandStatePaths(options, env);
   const config = await loadPortableConfiguration(paths);
   const logger = (message) => stderr.write(`proceed-mcp: ${message}\n`);
-  // Every automatic launch is bound to a private attempt identity. The environment
-  // digest is only the exact-record observation; it is not authority to replace,
-  // open the journal or start workers. Each of those boundaries must receive a
-  // grant from this attempt over the exact child's IPC channel.
+  // The ordinary automatic launch is bound to a private attempt identity and
+  // receives each boundary decision over the exact child's IPC channel. A
+  // retained-record recovery child instead receives one shared effect-claim cell
+  // through the exact-child native launch; its observation digest is private input,
+  // never authority. Neither value alone may replace, open the journal or start
+  // workers.
   const launchAttempt = launchAttemptFrom(env);
   const recoveryObservation = recoveryObservationFrom(env);
-  // The guarded recovery effect wiring is withdrawn until an admission decision
-  // can be shared synchronously with cancellation. A queued IPC grant cannot prove
-  // that replacement, journal access or polling was submitted before the caller
-  // cancelled, so production recovery refuses and leaves the record untouched.
-  if (recoveryObservation !== null) {
+  if (recoveryObservation !== null && launchAttempt !== null) {
     throw blockedPrerequisite(
-      'retained-record recovery requires an effect-bound admission decision shared with cancellation; this attempt is refused and ownership is left untouched (BROKER_INSTANCE_CONFLICT)',
+      'the retained-record recovery child must be the native exact-child launch; this startup is refused (BROKER_INSTANCE_CONFLICT)',
       'BROKER_INSTANCE_CONFLICT',
     );
   }
@@ -554,6 +578,23 @@ async function runServe(argv, { stdout, stderr, env }) {
       'BROKER_INSTANCE_CONFLICT',
     );
   }
+  // The retained-record recovery child receives the shared effect-claim cell only
+  // through the bounded private bootstrap frame on stdin. Reading the frame and
+  // opening the native mapping happens before any credential load, ownership or
+  // journal work, and the transferred handles are released once the cell is
+  // mapped. The child then takes one synchronous claim before each named effect.
+  let childClaim = null;
+  let recovery = null;
+  if (recoveryObservation !== null) {
+    const nativeAdapter = loadNativeOwnershipAdapter();
+    const frame = readBootstrapFrame(readBootstrapFrameBytes());
+    childClaim = openChildEffectClaim({
+      adapter: nativeAdapter,
+      frame,
+      now: () => process.hrtime.bigint(),
+    });
+    recovery = { observation: recoveryObservation, replacement: nativeAdapter };
+  }
   let admission = null;
   if (launchAttempt !== null) {
     if (process.connected !== true || typeof process.send !== 'function') {
@@ -592,6 +633,7 @@ async function runServe(argv, { stdout, stderr, env }) {
       // unchanged: the report is a diagnostic, not a recovery path.
       reportStartupCredentialFailure(error, startupDeadlineAt);
       admission?.close();
+      childClaim?.release();
       throw error;
     }
   }
@@ -611,9 +653,14 @@ async function runServe(argv, { stdout, stderr, env }) {
       startupDeadlineAt,
       loadEnrollmentAdapter: enrollmentAdapterLoader,
       admission,
+      claim: childClaim?.claim ?? null,
+      recovery,
     });
   } finally {
     admission?.close();
+    // The shared claim mapping and transferred handles are released once the
+    // runtime has started (or failed); process exit is not attempt cleanup.
+    childClaim?.release();
     closeStartupReportChannel();
   }
 
@@ -775,18 +822,59 @@ function environmentTokenFrom(env) {
 // environment value, then the existing default file. A selected-source failure
 // never falls back, and only the selected environment value travels to the child,
 // never into arguments or a serialized launch description.
-function launchAutomaticBroker({ paths, file, env, deadlineAt, attempt = null, recovery = null }) {
+function launchAutomaticBroker({
+  paths,
+  file,
+  env,
+  deadlineAt,
+  attempt = null,
+  recovery = null,
+  deadlineTicks = null,
+}) {
   const environmentToken = file === undefined ? environmentTokenFrom(env) : null;
   const selectedFile =
     file ??
     (environmentToken === null ? defaultCredentialFile({ stateDir: paths.stateDir }) : null);
+  const args =
+    environmentToken === null
+      ? ['serve', '--telegram-token-file', selectedFile, '--state-dir', paths.stateDir]
+      : ['serve', '--secure-local', '--state-dir', paths.stateDir];
+  // The retained-record recovery candidate is the exact child started by the
+  // admitted native launch, so it receives the shared effect-claim cell and the
+  // attempt only through that private coordination. The ordinary absent-record
+  // launch keeps its existing detached spawn and private IPC report path.
+  if (recovery !== null && recovery !== undefined) {
+    try {
+      return launchOwnershipChild({
+        adapter: loadNativeOwnershipAdapter(),
+        command: packageEntryPoint(),
+        args,
+        cwd: PACKAGE_ROOT,
+        attempt,
+        deadlineTicks,
+        // The selected child environment preserves ordinary configuration and
+        // credential-source selection; it is passed opaquely and never inspected.
+        environment: automaticChildEnvironment({
+          environment: env,
+          environmentToken,
+          deadlineAt,
+          attempt,
+          recovery,
+          includeAttempt: false,
+        }),
+      });
+    } catch (error) {
+      if (error?.name === 'CliError') throw error;
+      throw blockedPrerequisite(
+        'the recovery broker could not be launched for automatic startup; inspect "proceed-mcp status" before a new attempt (BROKER_UNAVAILABLE)',
+        'BROKER_UNAVAILABLE',
+      );
+    }
+  }
   try {
     return spawnDetachedBroker({
       executable: packageEntryPoint(),
-      args:
-        environmentToken === null
-          ? ['serve', '--telegram-token-file', selectedFile, '--state-dir', paths.stateDir]
-          : ['serve', '--secure-local', '--state-dir', paths.stateDir],
+      args,
       cwd: PACKAGE_ROOT,
       environment: env,
       environmentToken,
@@ -941,6 +1029,16 @@ async function runMcp(argv, { env }) {
       admitRetainedRecovery: true,
       launch: ({ deadlineAt, attempt, recovery }) =>
         launchAutomaticBroker({ paths, file, env, deadlineAt, attempt, recovery }),
+      launchRecovery: ({ deadlineAt, attempt, recovery, deadlineTicks }) =>
+        launchAutomaticBroker({
+          paths,
+          file,
+          env,
+          deadlineAt,
+          attempt,
+          recovery,
+          deadlineTicks,
+        }),
     });
   const acquireAvailability = () => {
     if (adoptedAvailability !== null) return Promise.resolve(adoptedAvailability);

@@ -75,6 +75,11 @@ export function loadNativeOwnershipAdapter({
     close: addon.closeLifetimeLock,
     replace: addon.replaceOwnershipRecord,
     launch: addon.launchOwnershipChild,
+    // Exact-child consumption of the transferred shared cell. It is optional at
+    // load time so the lifetime-lock and replacement paths keep their existing
+    // contract; the recovery child requires it and refuses when it is absent.
+    openChild:
+      typeof addon.openOwnershipClaimChild === 'function' ? addon.openOwnershipClaimChild : null,
     binaryPath,
   });
 }

@@ -6,6 +6,12 @@ import { createHash } from 'node:crypto';
 import { mock, test } from 'node:test';
 import { win32, posix } from 'node:path';
 import { Readable } from 'node:stream';
+import {
+  EFFECT_CLAIM_CELL_BYTES,
+  EFFECT_CLAIM_CLOSED,
+  createEffectClaim,
+  openEffectClaim,
+} from '../src/broker/effect-claim.js';
 import { blockedPrerequisite } from '../src/errors.js';
 
 let memory;
@@ -465,6 +471,60 @@ function syntheticAdmission({ denyAt = null } = {}) {
   };
 }
 
+// Synthetic shared effect claim for the retained-record recovery runtime tests. It
+// is fully synchronous, records the boundary order in which the child claimed, and
+// can withdraw one boundary (a parent that closed the cell first).
+function syntheticClaim({ denyAt = null } = {}) {
+  const requests = [];
+  return {
+    requests,
+    claim(boundary) {
+      requests.push(boundary);
+      if (denyAt === boundary) {
+        throw blockedPrerequisite(
+          'synthetic shared claim withdrawn (BROKER_UNAVAILABLE)',
+          'BROKER_UNAVAILABLE',
+        );
+      }
+      return { boundary };
+    },
+  };
+}
+
+// One real in-memory shared cell: the 8.1 parent controller and the 8.1 child
+// protocol over the same buffer. This exercises the actual claim decision at the
+// runtime effect boundaries without a native section or Windows API.
+function inMemoryCell({ attempt, deadlineTicks, cas = null } = {}) {
+  const buffer = Buffer.alloc(EFFECT_CLAIM_CELL_BYTES);
+  const parentAdapter = {
+    create: () => ({ cell: buffer }),
+    writeUInt32: (cell, offset, value) => cell.writeUInt32LE(value >>> 0, offset),
+    writeBytes: (cell, offset, bytes) => Buffer.from(bytes).copy(cell, offset),
+    writeBigUInt64: (cell, offset, value) => cell.writeBigUInt64LE(value, offset),
+    readUInt32: (cell, offset) => cell.readUInt32LE(offset),
+    orUInt32: (cell, offset, mask) => {
+      const previous = cell.readUInt32LE(offset);
+      cell.writeUInt32LE((previous | mask) >>> 0, offset);
+      return previous;
+    },
+  };
+  const childAdapter = {
+    readUInt32: (cell, offset) => cell.readUInt32LE(offset),
+    readBytes: (cell, offset, length) => cell.subarray(offset, offset + length),
+    readBigUInt64: (cell, offset) => cell.readBigUInt64LE(offset),
+    compareAndSetUInt32:
+      cas ??
+      ((cell, offset, expected, next) => {
+        const seen = cell.readUInt32LE(offset);
+        if (seen === expected) cell.writeUInt32LE(next >>> 0, offset);
+        return seen;
+      }),
+  };
+  const parent = createEffectClaim({ attempt, deadlineTicks, adapter: parentAdapter });
+  const child = openEffectClaim({ attempt, adapter: childAdapter, cell: buffer, now: () => 0n });
+  return { buffer, parent, child };
+}
+
 function enrollmentRecord(paths, extra = {}) {
   return `${JSON.stringify(
     {
@@ -914,14 +974,14 @@ test('WIN-RECOVERY-REPLACE: a verified retained participating record is replaced
     const priorBytes = Buffer.from(prior.bytes);
     runtimeEvents = [];
     const replacement = syntheticOwnershipReplacement();
-    const admission = syntheticAdmission();
+    const claim = syntheticClaim();
     const runtime = await startPortableRuntime({
       paths,
       config: { broker: { port: 43189 }, owners: [] },
       secure: true,
       telegram: null,
       loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
-      admission,
+      claim,
       recovery: {
         observation: createHash('sha256').update(priorBytes).digest('hex'),
         replacement,
@@ -929,9 +989,9 @@ test('WIN-RECOVERY-REPLACE: a verified retained participating record is replaced
     });
     try {
       assert.deepEqual(
-        admission.requests,
+        claim.requests,
         ['replacement', 'journal', 'ready'],
-        'each named effect follows its own call-bound grant',
+        'each named effect takes one synchronous shared claim in order',
       );
       assert.equal(replacement.requests.length, 1, 'exactly one bound replacement');
       const request = replacement.requests[0];
@@ -1016,7 +1076,7 @@ test('WIN-RECOVERY-REPLACE: a changed, non-participating or unbound record refus
             secure: true,
             telegram: null,
             loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
-            admission: syntheticAdmission(),
+            claim: syntheticClaim(),
             recovery,
           }),
           fault === 'unbound'
@@ -1119,7 +1179,7 @@ test('WIN-ADMISSION: a delayed retained observation past the deadline cannot sub
         startupDeadlineAt: deadline,
         startupNow: () => clock,
         loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
-        admission: syntheticAdmission(),
+        claim: syntheticClaim(),
         recovery: {
           observation: createHash('sha256').update(priorBytes).digest('hex'),
           replacement,
@@ -1157,7 +1217,7 @@ test('WIN-ADMISSION: a denied replacement grant leaves the prior record and star
     const priorBytes = Buffer.from(prior.bytes);
     runtimeEvents = [];
     const replacement = syntheticOwnershipReplacement();
-    const admission = syntheticAdmission({ denyAt: 'replacement' });
+    const claim = syntheticClaim({ denyAt: 'replacement' });
     await assert.rejects(
       startPortableRuntime({
         paths,
@@ -1165,7 +1225,7 @@ test('WIN-ADMISSION: a denied replacement grant leaves the prior record and star
         secure: true,
         telegram: { getUpdates: async () => [] },
         loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
-        admission,
+        claim,
         recovery: {
           observation: createHash('sha256').update(priorBytes).digest('hex'),
           replacement,
@@ -1173,7 +1233,7 @@ test('WIN-ADMISSION: a denied replacement grant leaves the prior record and star
       }),
       (error) => secretFree(error) && error.code === 'BROKER_UNAVAILABLE',
     );
-    assert.deepEqual(admission.requests, ['replacement']);
+    assert.deepEqual(claim.requests, ['replacement']);
     assert.equal(replacement.requests.length, 0, 'no successor is submitted');
     assert.deepEqual(entry(paths.brokerLockFile).bytes, priorBytes, 'the prior record survives');
     assert.equal(runtimeEvents.includes('recover'), false, 'no journal recovery runs');
@@ -1970,4 +2030,67 @@ test('TOKEN: syntax, ordinary parsing and private memory input retain independen
     );
     assert.deepEqual(effects, []);
   });
+});
+
+test('WIN-CLAIM-ORDER: a close before a claim and a close that wins the CAS both suppress the replacement effect', async (t) => {
+  for (const ordering of ['closed-first', 'cas-loses']) {
+    await t.test(ordering, () =>
+      unit(async (paths) => {
+        existing(paths);
+        put(paths.enrollmentFile, enrolledRecord(paths));
+        put(paths.lifetimeLockFile, `${'a1'.repeat(16)}\n`);
+        const prior = await ownership.acquireStateOwnership({
+          lockFile: paths.brokerLockFile,
+          port: 43189,
+          channel,
+          participation: {
+            state_identity: LIFETIME_DIRECTORY,
+            lock_identity: LIFETIME_LOCK,
+            generation: 'a1'.repeat(16),
+          },
+        });
+        const priorBytes = Buffer.from(prior.bytes);
+        runtimeEvents = [];
+        const attempt = 'c'.repeat(32);
+        // The 'cas-loses' adapter simulates the parent close winning the interlocked
+        // decision after the child's read but before its compare-and-set.
+        const cas =
+          ordering === 'cas-loses'
+            ? (cell, offset) => {
+                const closed = cell.readUInt32LE(offset) | EFFECT_CLAIM_CLOSED;
+                cell.writeUInt32LE(closed >>> 0, offset);
+                return closed;
+              }
+            : null;
+        const { parent, child } = inMemoryCell({ attempt, deadlineTicks: 10_000n, cas });
+        // The 'closed-first' ordering closes the cell before the first claim.
+        if (ordering === 'closed-first') parent.close();
+        const replacement = syntheticOwnershipReplacement();
+        await assert.rejects(
+          startPortableRuntime({
+            paths,
+            config: { broker: { port: 43189 }, owners: [] },
+            secure: true,
+            telegram: null,
+            loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
+            claim: child,
+            recovery: {
+              observation: createHash('sha256').update(priorBytes).digest('hex'),
+              replacement,
+            },
+          }),
+          (error) => secretFree(error) && error.code === 'BROKER_UNAVAILABLE',
+        );
+        assert.equal(replacement.requests.length, 0, 'no replacement effect is submitted');
+        assert.deepEqual(
+          entry(paths.brokerLockFile).bytes,
+          priorBytes,
+          'the prior record survives',
+        );
+        assert.equal(runtimeEvents.includes('recover'), false, 'no journal recovery runs');
+        assert.equal(runtimeEvents.includes('ready'), false, 'readiness is never published');
+        assert.equal(runtimeEvents.includes('telegram-start'), false, 'no poller starts');
+      }),
+    );
+  }
 });

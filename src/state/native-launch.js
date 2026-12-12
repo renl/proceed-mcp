@@ -18,12 +18,16 @@ import {
   EFFECT_CLAIM_FIELD,
   EFFECT_CLAIM_MAGIC,
   EFFECT_CLAIM_VERSION,
+  attachParentEffectClaim,
+  openEffectClaim,
 } from '../broker/effect-claim.js';
 import { blockedPrerequisite, invalidArgument } from '../errors.js';
 
 export const NATIVE_LAUNCH_ATTEMPT_PATTERN = /^[a-f0-9]{32}$/;
 export const MAX_CHILD_ARGUMENTS = 64;
 export const MAX_CHILD_ARGUMENT_CHARS = 4096;
+export const MAX_CHILD_ENVIRONMENT_KEYS = 512;
+export const MAX_CHILD_ENVIRONMENT_CHARS = 32_768;
 
 // Fixed private bootstrap frame written by the native side to the child's stdin.
 // It carries only the two child-local handles and the expected attempt identity.
@@ -89,6 +93,40 @@ function requireArguments(args, attempt) {
   return Object.freeze([...args]);
 }
 
+// The selected child environment is passed opaquely. It preserves the ordinary
+// credential-source selection the parent already computed (an inherited token is
+// removed and only the selected source is re-added by the caller). This module
+// never reads, classifies or logs a credential value: it only bounds the map and
+// forbids the attempt identity and NUL bytes, both of which must not travel here.
+function requireEnvironment(environment, attempt) {
+  if (environment === null || typeof environment !== 'object' || Array.isArray(environment)) {
+    throw invalidRequest('the exact-child environment must be an object map');
+  }
+  const entries = Object.entries(environment);
+  if (entries.length > MAX_CHILD_ENVIRONMENT_KEYS) {
+    throw invalidRequest('the exact-child environment carries too many entries');
+  }
+  let total = 0;
+  const childEnvironment = {};
+  for (const [key, value] of entries) {
+    if (typeof key !== 'string' || key === '' || key.includes('\0') || key.includes('=')) {
+      throw invalidRequest('an exact-child environment key is malformed');
+    }
+    if (typeof value !== 'string' || value.includes('\0')) {
+      throw invalidRequest('an exact-child environment value is malformed');
+    }
+    // The attempt identity travels only in the private bootstrap frame, never in
+    // the environment. The caller's construction guarantees it; this module never
+    // inspects a credential value to prove it.
+    total += key.length + value.length + 2;
+    if (total > MAX_CHILD_ENVIRONMENT_CHARS) {
+      throw invalidRequest('the exact-child environment is too large');
+    }
+    childEnvironment[key] = value;
+  }
+  return Object.freeze(childEnvironment);
+}
+
 function cellImageFor(attempt, deadlineTicks) {
   const image = Buffer.alloc(EFFECT_CLAIM_CELL_BYTES);
   image.writeUInt32LE(0, EFFECT_CLAIM_FIELD.control);
@@ -108,13 +146,20 @@ function requireCell(cell) {
   if (cell.byteLength !== EFFECT_CLAIM_CELL_BYTES) {
     throw refusal('the shared claim cell is not the fixed 64-byte range');
   }
-  if (typeof cell.readUInt32 !== 'function' || typeof cell.orUInt32 !== 'function') {
-    throw refusal('the shared claim cell does not provide the parent decision operations');
+  if (
+    typeof cell.readUInt32 !== 'function' ||
+    typeof cell.orUInt32 !== 'function' ||
+    typeof cell.release !== 'function'
+  ) {
+    throw refusal(
+      'the shared claim cell does not provide the parent decision operations and per-attempt release',
+    );
   }
   return Object.freeze({
     byteLength: EFFECT_CLAIM_CELL_BYTES,
     readUInt32: cell.readUInt32,
     orUInt32: cell.orUInt32,
+    release: cell.release,
   });
 }
 
@@ -145,7 +190,18 @@ function requireReceipt(receipt, attempt) {
 
 // Launch one exact child for an already-admitted attempt. The caller supplies the
 // already-built dependencies; production passes the fixed-path native adapter.
-export function launchOwnershipChild({ adapter, command, args, cwd, attempt, deadlineTicks } = {}) {
+// The selected child environment travels with the request so the child keeps the
+// ordinary configuration and credential-source behavior; the launch itself returns
+// immediately and never waits for launch I/O or child exit.
+export function launchOwnershipChild({
+  adapter,
+  command,
+  args,
+  cwd,
+  attempt,
+  deadlineTicks,
+  environment,
+} = {}) {
   if (adapter === null || typeof adapter !== 'object' || typeof adapter.launch !== 'function') {
     throw refusal(
       'the admitted native package provides no exact-child launch; enrolled recovery is refused without an unbound spawn',
@@ -160,6 +216,7 @@ export function launchOwnershipChild({ adapter, command, args, cwd, attempt, dea
     throw invalidRequest('the exact-child launch requires one positive monotonic deadline');
   }
   const childArguments = requireArguments(args, attempt);
+  const childEnvironment = requireEnvironment(environment, attempt);
   const cellImage = cellImageFor(attempt, deadlineTicks);
 
   let receipt;
@@ -170,6 +227,7 @@ export function launchOwnershipChild({ adapter, command, args, cwd, attempt, dea
       cwd: workingDirectory,
       attempt,
       cellImage,
+      environment: childEnvironment,
     });
   } catch (error) {
     if (error?.name === 'CliError') throw error;
@@ -177,10 +235,98 @@ export function launchOwnershipChild({ adapter, command, args, cwd, attempt, dea
   }
 
   const cell = requireReceipt(receipt, attempt);
+  const claim = attachParentEffectClaim({ attempt, deadlineTicks, cell });
   return Object.freeze({
     attempt,
     pid: receipt.pid,
     frameBytes: receipt.frameBytes,
     cell,
+    claim,
+  });
+}
+
+// Parse the one bounded bootstrap frame the exact child receives on stdin. It
+// carries only the two child-local handles and the expected attempt identity.
+// Malformed, truncated or differently-bound frames refuse, and the caller closes
+// the handles only through the native child open that consumes them.
+export function readBootstrapFrame(bytes) {
+  if (!Buffer.isBuffer(bytes) && !(bytes instanceof Uint8Array)) {
+    throw refusal('the private bootstrap frame was not delivered as bytes');
+  }
+  const frame = Buffer.from(bytes);
+  if (frame.length !== BOOTSTRAP_FRAME_BYTES) {
+    throw refusal('the private bootstrap frame is not the fixed bounded size');
+  }
+  if (frame.readUInt32LE(BOOTSTRAP_FRAME_LAYOUT.magic) !== BOOTSTRAP_FRAME_MAGIC) {
+    throw refusal('the private bootstrap frame carries an unknown format');
+  }
+  if (frame.readUInt16LE(BOOTSTRAP_FRAME_LAYOUT.version) !== BOOTSTRAP_FRAME_VERSION) {
+    throw refusal('the private bootstrap frame uses an unsupported version');
+  }
+  if (frame.readUInt32LE(BOOTSTRAP_FRAME_LAYOUT.byteLength) !== BOOTSTRAP_FRAME_BYTES) {
+    throw refusal('the private bootstrap frame declares an invalid length');
+  }
+  const attempt = frame
+    .subarray(
+      BOOTSTRAP_FRAME_LAYOUT.attempt,
+      BOOTSTRAP_FRAME_LAYOUT.attempt + BOOTSTRAP_FRAME_LAYOUT.attemptBytes,
+    )
+    .toString('hex');
+  if (!NATIVE_LAUNCH_ATTEMPT_PATTERN.test(attempt)) {
+    throw refusal('the private bootstrap frame is bound to no valid attempt identity');
+  }
+  return Object.freeze({
+    attempt,
+    sectionHandle: frame.readBigUInt64LE(BOOTSTRAP_FRAME_LAYOUT.sectionHandle),
+    parentHandle: frame.readBigUInt64LE(BOOTSTRAP_FRAME_LAYOUT.parentHandle),
+  });
+}
+
+// Exact-child side of the cell. The native child open maps the transferred
+// section handle and returns the child decision operations plus a release for the
+// handles it still owns. The 8.1 protocol then reads its original deadline from
+// the cell only. A missing child-open export or a malformed cell refuses.
+export function openChildEffectClaim({ adapter, frame, now } = {}) {
+  if (
+    adapter === null ||
+    typeof adapter !== 'object' ||
+    typeof adapter.openChild !== 'function'
+  ) {
+    throw refusal(
+      'the admitted native package provides no exact-child claim open; automatic startup is refused',
+    );
+  }
+  if (frame === null || typeof frame !== 'object') {
+    throw refusal('the private bootstrap frame is unavailable; automatic startup is refused');
+  }
+  let cell;
+  try {
+    cell = adapter.openChild({
+      sectionHandle: frame.sectionHandle,
+      parentHandle: frame.parentHandle,
+      attempt: frame.attempt,
+    });
+  } catch (error) {
+    if (error?.name === 'CliError') throw error;
+    throw refusal('the transferred shared claim cell could not be opened; automatic startup is refused');
+  }
+  if (cell === null || typeof cell !== 'object') {
+    throw refusal('the transferred shared claim cell is unavailable; automatic startup is refused');
+  }
+  const open = openEffectClaim({ attempt: frame.attempt, adapter: cell, cell, now });
+  const release = () => {
+    try {
+      cell.release?.();
+    } catch {
+      // A failed release never changes the startup outcome; the process exit also
+      // closes the handle.
+    }
+  };
+  return Object.freeze({
+    attempt: open.attempt,
+    deadlineTicks: open.deadlineTicks,
+    claim: open.claim,
+    inspect: open.inspect,
+    release,
   });
 }

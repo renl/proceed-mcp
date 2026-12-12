@@ -11,11 +11,11 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 10 of 24 - Current (`8.3`).** Rows 1-7, 8.1 and 8.2 Done. Section 8 is split into
-three independently finishable source results in real prerequisite order: the shared effect-claim
-cell and its synchronous claim protocol (8.1), the exact-child native launch that creates and
-transfers that cell (8.2), and the effect wiring that withdraws the queued IPC grant and the safe
-refusal (8.3). Rows 8.3 and 9-24 Not started; row 9.1 depends on 8.3.
+**Status: Step 11 of 24 - Current (`9.1`).** Rows 1-7, 8.1, 8.2 and 8.3 Done. Section 8 is split
+into three independently finishable source results in real prerequisite order: the shared
+effect-claim cell and its synchronous claim protocol (8.1), the exact-child native launch that
+creates and transfers that cell (8.2), and the effect wiring that withdraws the queued IPC grant and
+the safe refusal (8.3). Rows 9.1 and 9.2-24 Not started; row 9.1 depends on 8.3 (satisfied).
 
 After `19.1` archives this change, this file moves into the archive and becomes read-only. Receipts
 for `19.2`, `20.1` and `21.1` are recorded on the PR or status log, never by editing archived
@@ -457,7 +457,7 @@ before the claim invariants exist.
   binding half of the deadline paragraph at the source boundary only; real timing, native
   build/load and restart stay rows 13-16. Blocker: none.
 
-- [ ] 8.3 Wire the shared claim into each recovery effect and withdraw the safe refusal. **Current.
+- [x] 8.3 Wire the shared claim into each recovery effect and withdraw the safe refusal. **Done.**
   Prerequisites: 8.1 and 8.2.** Owner: SE. Work: replace the queued IPC
   `launch-admission` grant on the retained-record path with the 8.1 claim. Successor replacement
   submission, journal access, and readiness plus worker start each take one claim as the last
@@ -476,7 +476,44 @@ before the claim invariants exist.
   suppresses each named effect, leaves the prior record untouched and starts no journal or poller,
   and that the child refuses without a transferred cell. `node --test` on the affected files passes.
   Covers R6 and both named scenarios. Real IPC timing, native replacement and reboot persistence stay
-  rows 13-16. Blocker: none.
+  rows 13-16. Blocker: none. Evidence: the retained-record path in `availability.js` launches exactly
+  one recovery candidate through the injected `launchRecovery`, computes one shared monotonic deadline
+  from the remaining budget, keeps the parent decision side from `launchOwnershipChild`, binds
+  synchronous close to cancellation, and closes/releases the cell at expiry and settlement. It reports
+  uncertainty (`BROKER_UNAVAILABLE`, no rollback claim) when the replacement claim was set and the
+  outcome is unknown, and starts no journal or poller after a close. `portable-runtime.js` takes the
+  8.1 claim as the last synchronous step before `Journal.open`, readiness publication and worker
+  start, and passes `claimCommit: () => claim.claim('replacement')` as the last synchronous step before
+  the bound replacement in `ownership.js` (a returned promise refuses). `main.js` accepts a recovery
+  child only as the native exact-child launch, reads the bounded bootstrap frame from stdin, opens the
+  child claim through the native adapter, passes the selected child environment opaquely, and releases
+  the transferred handles after mapping. The 8.2 source was reconciled narrowly in the same order:
+  the addon now builds one bounded wide environment block (`CREATE_UNICODE_ENVIRONMENT`) instead of
+  inheriting the parent raw block, exposes per-attempt parent `release`, and exports
+  `openOwnershipClaimChild` that maps the transferred section, validates magic/version/attempt, provides
+  the child read/CAS operations and releases its handles. Fail-closed is preserved: a missing child
+  open, launch, claim, bound replacement or malformed frame refuses without an unbound spawn or
+  pathname fallback. Verified: `node scripts/build.mjs` -> 65 production modules parse. `openspec
+  validate recover-unreachable-broker-ownership --strict` -> valid. `node --test
+  tests/effect-claim-unit.test.mjs tests/native-launch-unit.test.mjs
+  tests/launch-admission-unit.test.mjs tests/recovery-admission-unit.test.mjs
+  tests/recovery-replacement-unit.test.mjs tests/authenticated-readiness-deadline.test.mjs
+  tests/lifetime-lock-unit.test.mjs` -> 104/104 pass. `node --experimental-test-module-mocks --test
+  tests/windows-storage-node-unit.test.mjs` -> 111/111 pass (including the two actual-claim orderings:
+  a close before the replacement claim and a close that wins the interlocked compare-and-set each
+  suppress the replacement and start no journal or poller). `node --experimental-test-module-mocks
+  --test tests/startup-token-environment.test.mjs tests/cold-start-credential-diagnostic.test.mjs` ->
+  70/70 pass. Adjacent `node --test tests/concurrent-owner-adapters-unit.test.mjs
+  tests/portable-wait-unit.test.mjs tests/local-client-abort.test.mjs
+  tests/ordinary-exchange-deadline.test.mjs tests/wait-exchange-deadline.test.mjs
+  tests/participating-record-unit.test.mjs tests/enrollment-unit.test.mjs` -> 175/175 pass. Local Node
+  v26.13.0, development feedback only; the pinned Node 24.22.2 runtime is not used or qualified. No
+  native compile or load, no real shared memory, process launch, state, broker, bot, Telegram,
+  credentials, PR, archive, merge or publish. Prettier is not run because this worktree has no
+  installed dev dependencies and no install is authorized; row 12 covers the maintained format check.
+  The ordinary absent-record launch keeps its existing detached spawn and private IPC admission; only
+  the retained-record recovery path uses the shared claim, and the child refuses without a transferred
+  cell. Real timing, native build/load and restart stay rows 13-16. Blocker: none.
 
 ### Retained section history (non-executable)
 
@@ -493,8 +530,8 @@ before the claim invariants exist.
 
 ## 9. Exclusion across operation, drain and release
 
-- [ ] 9.1 Hold exclusion through journal work, polling and the complete drain. **Not started.
-  Prerequisites: 7.1 and 8.3.** Owner: SE. Work: hold
+- [ ] 9.1 Hold exclusion through journal work, polling and the complete drain. **Current.
+  Prerequisites: 7.1 and 8.3 (satisfied).** Owner: SE. Work: hold
   the lifetime handle across journal open, validation, replay, due expiry, readiness and polling with
   the committed cursor. Publish the successor's fresh channel key. Keep the existing authenticated
   `GET /v1/ready` exchange and final matching-instance check. Withdraw readiness, fence admission and

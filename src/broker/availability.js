@@ -7,7 +7,7 @@
 // only adopted after the authenticated secure channel and a matching lifecycle
 // envelope; an open port, a record or a successful spawn never stands in for that.
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { connect } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { blockedPrerequisite, storageFailure } from '../errors.js';
@@ -19,6 +19,7 @@ import {
 } from '../state/ownership.js';
 import { TELEGRAM_TOKEN_ENV } from '../config/portable-config.js';
 import { LAUNCH_ATTEMPT_ENV, answerLaunchAdmission } from './launch-admission.js';
+import { closeEffectClaimOnCancel } from './effect-claim.js';
 import { lifecycleEnvelopeProblem } from './lifecycle-envelope.js';
 
 export const STARTUP_BUDGET_MS = 150_000;
@@ -154,8 +155,16 @@ async function attemptReadiness(record, token, timeoutMs, signal) {
 // back. Private attempt inputs are also removed so a stale inherited value cannot
 // turn an ordinary launch into a recovery attempt or reuse another attempt's
 // deadline; this attempt adds its own values afterwards. The caller's environment
-// object is left as it was.
-function launchEnvironment(environment, environmentToken = null) {
+// object is left as it was. The map is opaque to the native launch, which never
+// inspects a credential value.
+export function automaticChildEnvironment({
+  environment,
+  environmentToken = null,
+  deadlineAt = null,
+  attempt = null,
+  recovery = null,
+  includeAttempt = true,
+}) {
   const child = {};
   for (const [key, value] of Object.entries(environment)) {
     const upper = key.toUpperCase();
@@ -167,6 +176,18 @@ function launchEnvironment(environment, environmentToken = null) {
   }
   if (typeof environmentToken === 'string' && environmentToken !== '') {
     child[TELEGRAM_TOKEN_ENV] = environmentToken;
+  }
+  if (typeof deadlineAt === 'number' && Number.isFinite(deadlineAt)) {
+    child[STARTUP_DEADLINE_ENV] = String(Math.round(deadlineAt));
+  }
+  // The exact-child native launch carries the attempt only in the private
+  // bootstrap frame, never in the environment. The ordinary detached spawn keeps
+  // its existing private attempt variable.
+  if (includeAttempt && typeof attempt === 'string' && attempt !== '') {
+    child[LAUNCH_ATTEMPT_ENV] = attempt;
+  }
+  if (recovery !== null && recovery !== undefined) {
+    child[STARTUP_RECOVERY_OBSERVATION_ENV] = recovery.observation;
   }
   return child;
 }
@@ -188,22 +209,18 @@ export function spawnDetachedBroker({
   attempt = null,
   recovery = null,
 }) {
-  const childEnvironment = launchEnvironment(environment, environmentToken);
-  if (typeof deadlineAt === 'number' && Number.isFinite(deadlineAt)) {
-    childEnvironment[STARTUP_DEADLINE_ENV] = String(Math.round(deadlineAt));
-  }
   // Every automatic launch is bound to a private attempt identity. The identity is
-  // not authority on its own: the child must still receive each boundary decision
-  // over this exact child's IPC channel while the parent attempt is active.
-  if (typeof attempt === 'string' && attempt !== '') {
-    childEnvironment[LAUNCH_ATTEMPT_ENV] = attempt;
-  }
-  // An attempt that observed one exact retained record passes only that record's
-  // digest, never its bytes, channel key, pid or path. The child must observe the
-  // same digest again before it may commit a successor.
-  if (recovery !== null && recovery !== undefined) {
-    childEnvironment[STARTUP_RECOVERY_OBSERVATION_ENV] = recovery.observation;
-  }
+  // not authority on its own: the ordinary child must still receive each boundary
+  // decision over this exact child's IPC channel while the parent attempt is
+  // active. An attempt that observed one exact retained record passes only that
+  // record's digest, never its bytes, channel key, pid or path.
+  const childEnvironment = automaticChildEnvironment({
+    environment,
+    environmentToken,
+    deadlineAt,
+    attempt,
+    recovery,
+  });
   // stdout, stderr and stdin stay ignored: only one extra private IPC channel is
   // added so the child can report one fixed classification. The child reports
   // nothing else and never receives input on it.
@@ -274,6 +291,7 @@ export async function awaitSecureAvailability({
   port,
   token,
   launch = null,
+  launchRecovery = null,
   budgetMs = STARTUP_BUDGET_MS,
   signal,
   logger = () => {},
@@ -283,6 +301,13 @@ export async function awaitSecureAvailability({
   const remaining = () => deadline - performance.now();
   let launched = false;
   let receiver = null;
+  // The retained-record recovery candidate shares one effect-claim cell with this
+  // launching attempt. Once created, the parent closes it synchronously at
+  // cancellation, expiry and settlement, and reports uncertainty if the child had
+  // already claimed the replacement boundary when the outcome is unknown.
+  let parentClaim = null;
+  let recoveryLaunched = false;
+  let detachCancel = () => {};
   // Cancellation and expiry are admission gates, not observations: neither may
   // admit another read, probe, launch or adoption after any awaited boundary.
   const ensureActive = () => {
@@ -306,11 +331,42 @@ export async function awaitSecureAvailability({
     // candidate's admission requests from `ensureActive`, so cancellation and
     // expiry are decided on this event loop, not inferred from environment input.
     const attempt = randomBytes(16).toString('hex');
-    // No recovery context is forwarded: the guarded recovery effect wiring is
-    // withdrawn until a shared effect claim can arbitrate cancellation.
+    // The ordinary absent-record launch forwards no recovery context. The retained
+    // record path launches its own exact child with the shared effect-claim cell.
     const child = launch({ deadlineAt: Date.now() + remaining(), attempt, recovery: null });
     if (child !== null && typeof child?.on === 'function') {
       receiver = bindStartupReport(child, { attempt, isActive: ensureActive });
+    }
+  };
+  // One retained-record recovery candidate per attempt. The exact child receives
+  // one shared effect-claim cell whose original monotonic deadline is this attempt's
+  // remaining budget; the parent keeps the decision side. The launch is admitted
+  // only while the attempt is active, and the launch returns without waiting for
+  // child I/O or exit.
+  const startRecoveryCandidate = (message, recovery) => {
+    if (typeof launchRecovery !== 'function') {
+      throw startupConflict(
+        'retained-record recovery requires an effect-bound exact-child launch; the retained ownership record is left untouched and recovery is refused',
+      );
+    }
+    ensureActive();
+    recoveryLaunched = true;
+    logger(message);
+    const attempt = randomBytes(16).toString('hex');
+    const remainingMs = Math.max(1, remaining());
+    const deadlineAt = Date.now() + remainingMs;
+    const deadlineTicks = process.hrtime.bigint() + BigInt(Math.round(remainingMs * 1_000_000));
+    const result = launchRecovery({ deadlineAt, attempt, recovery, deadlineTicks });
+    parentClaim = result?.claim ?? null;
+    if (parentClaim === null || typeof parentClaim.close !== 'function') {
+      throw startupConflict(
+        'the recovery launch returned no shared effect-claim cell; the retained ownership record is left untouched',
+      );
+    }
+    // Close the shared cell synchronously at the cancellation effect. The cell is
+    // also closed at expiry and settlement; repeating a close is harmless.
+    if (signal !== null && typeof signal?.addEventListener === 'function') {
+      detachCancel = closeEffectClaimOnCancel(parentClaim, signal);
     }
   };
   try {
@@ -380,7 +436,8 @@ export async function awaitSecureAvailability({
         if (
           result.state === 'unreachable' &&
           admitRetainedRecovery === true &&
-          record.schemaVersion === 3
+          record.schemaVersion === 3 &&
+          !recoveryLaunched
         ) {
           // Validate the retained participation exactly as before. A changed,
           // absent, mixed-release or downgraded record refuses with ownership
@@ -394,19 +451,19 @@ export async function awaitSecureAvailability({
               'the retained ownership record changed during recovery admission; ownership is left untouched',
             );
           }
-          // A definite transport refusal is the only admission to check. The
-          // guarded recovery effect wiring is withdrawn: a queued IPC grant cannot
-          // prove that replacement, journal access or polling was submitted before
-          // cancellation, so no recovery candidate is launched. An occupied or
-          // indeterminate port stays an uncertain state with no takeover.
+          // A definite transport refusal is the only admission to check. The exact
+          // recovery child then shares one effect-claim cell with this attempt, so a
+          // parent cancellation or expiry closes that cell synchronously and no
+          // later replacement, journal access or worker start can be submitted. An
+          // occupied or indeterminate port stays an uncertain state with no takeover.
           const probe = await probeOccupancy(port, {
             timeoutMs: Math.min(PROBE_TIMEOUT_MS, Math.max(1, remaining())),
           });
           ensureActive();
           if (probe === 'refused') {
-            throw startupConflict(
-              'retained-record recovery requires an effect-bound admission decision shared with cancellation; the retained ownership record is left untouched and recovery is refused',
-            );
+            startRecoveryCandidate('starting one recovery candidate for the retained record', {
+              observation: createHash('sha256').update(retained.bytes).digest('hex'),
+            });
           }
         }
       }
@@ -419,9 +476,38 @@ export async function awaitSecureAvailability({
         throw blockedPrerequisite('the startup attempt was cancelled', 'BROKER_UNAVAILABLE');
       }
     }
+  } catch (error) {
+    // If the recovery child already claimed the replacement boundary, the successor
+    // may have been submitted even though this attempt did not adopt readiness.
+    // Report uncertainty and never claim rollback.
+    let replacementClaimed = false;
+    try {
+      replacementClaimed = parentClaim?.inspect?.().claimed?.replacement === true;
+    } catch {
+      replacementClaimed = true;
+    }
+    if (recoveryLaunched && replacementClaimed) {
+      throw blockedPrerequisite(
+        'the recovery replacement may have been submitted and its outcome is unknown; the retained ownership record is left untouched and readiness is not claimed (BROKER_UNAVAILABLE)',
+        'BROKER_UNAVAILABLE',
+      );
+    }
+    throw error;
   } finally {
-    // Settlement, cancellation and expiry all release the receiver and channel; a
-    // child that is still starting keeps its own finite startup responsibility.
+    // Settlement, cancellation and expiry all close the shared cell synchronously,
+    // release the per-attempt mapping and release the receiver. A child that is
+    // still starting keeps its own finite startup responsibility.
+    detachCancel();
+    try {
+      parentClaim?.close();
+    } catch {
+      // The child or a previous close already settled the cell.
+    }
+    try {
+      parentClaim?.release();
+    } catch {
+      // Process exit also releases the mapping.
+    }
     receiver?.release();
   }
 }

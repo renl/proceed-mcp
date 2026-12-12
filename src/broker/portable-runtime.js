@@ -71,6 +71,7 @@ export async function startPortableRuntime({
   startupNow = () => Date.now(),
   loadEnrollmentAdapter = null,
   admission = null,
+  claim = null,
   recovery = null,
 } = {}) {
   // The automatic child receives the caller's original absolute budget, not a
@@ -90,6 +91,13 @@ export async function startPortableRuntime({
   // deadline-only behavior.
   const requestAdmission = async (boundary) => {
     if (admission !== null) await admission.request(boundary);
+  };
+  // The retained-record recovery child takes one fully synchronous claim on the
+  // shared cell as the last step before each named effect. A parent cancellation or
+  // expiry that closes the cell makes this throw with no await between the decision
+  // and the effect. The ordinary absent-record path keeps its existing admission.
+  const claimEffect = (boundary) => {
+    if (claim !== null) claim.claim(boundary);
   };
 
   assertNotExpired();
@@ -159,16 +167,16 @@ export async function startPortableRuntime({
       channelKey === null ? undefined : { protocol: 'tls-psk-v1', psk: channelKey.toString('hex') };
     if (recovery !== null && recovery !== undefined) {
       // Private recovery admission seam: only a normal-MCP attempt that already
-      // verified the exact retained record and holds a call-bound admission channel
+      // verified the exact retained record and holds the shared effect-claim cell
       // may reach this branch. Without both, the runtime keeps its ordinary
       // behavior and still refuses an existing record. The successor is staged,
       // re-verified at the commit boundary, and committed through the bound native
       // replacement that re-opens the verified directory and target. A missing
-      // binding or admission channel refuses: there is no pathname rename fallback
-      // and no unguarded start.
-      if (admission === null || typeof admission.request !== 'function') {
+      // binding or shared claim refuses: there is no pathname rename fallback and no
+      // unguarded start.
+      if (claim === null || typeof claim.claim !== 'function') {
         throw blockedPrerequisite(
-          'retained-record recovery requires the call-bound private launch admission boundary; enrolled recovery is refused (BROKER_INSTANCE_CONFLICT)',
+          'retained-record recovery requires the shared effect-claim cell decided synchronously with cancellation; enrolled recovery is refused (BROKER_INSTANCE_CONFLICT)',
           'BROKER_INSTANCE_CONFLICT',
         );
       }
@@ -233,12 +241,12 @@ export async function startPortableRuntime({
           channel,
           participation,
         },
-        // The original startup deadline remains the local synchronous gate at the
-        // commit boundary. The call-bound grant is requested after the final prior
-        // record verification and immediately before that gate, so a cancelled or
-        // expired attempt cannot submit the successor.
+        // The original startup deadline remains the local synchronous gate before
+        // staging. The synchronous shared-cell claim is taken after the final prior
+        // record verification and immediately before the effect, so a cancelled or
+        // expired attempt cannot submit the successor and no queued message can.
         assertAdmitted: assertNotExpired,
-        submissionAdmission: () => admission.request('replacement'),
+        claimCommit: () => claim.claim('replacement'),
         replacement: recovery.replacement,
       });
     } else {
@@ -267,11 +275,16 @@ export async function startPortableRuntime({
 
     // A journal declaring another format is refused by its own reader; nothing
     // in this path migrates, truncates or resets it. Opening can also discard an
-    // incomplete tail, so the call-bound grant is the last await before the access.
-    // Only the synchronous local expiry check remains between the grant and the
-    // effect: a cancelled or expired attempt cannot open the journal.
-    await requestAdmission('journal');
-    assertNotExpired();
+    // incomplete tail, so the admission decision is the last step before the access.
+    // On the recovery path the shared-cell claim is synchronous with no await; on
+    // the ordinary path the existing grant and local expiry check remain.
+    if (claim !== null) {
+      assertNotExpired();
+      claimEffect('journal');
+    } else {
+      await requestAdmission('journal');
+      assertNotExpired();
+    }
     journal = await Journal.open(paths.journalFile);
     assertNotExpired();
     broker = createPortableBroker({
@@ -320,13 +333,19 @@ export async function startPortableRuntime({
     }
     // Final readiness and the worker start that follows are one admission boundary.
     // After every delayed prerequisite (listener setup and the final storage
-    // verification), the call-bound grant is the last await. Only the synchronous
-    // local expiry check remains before readiness publication and the synchronous
-    // worker starts, so a cancelled or expired attempt cannot publish or poll.
+    // verification), the decision is the last step. On the recovery path the
+    // shared-cell claim is synchronous with no await; on the ordinary path the
+    // existing grant and local expiry check remain. A cancelled or expired attempt
+    // cannot publish readiness or start a worker.
     assertNotExpired();
     await verifyOwnerOnly([paths.stateDir, paths.credentialsDir, paths.journalFile]);
-    await requestAdmission('ready');
-    assertNotExpired();
+    if (claim !== null) {
+      assertNotExpired();
+      claimEffect('ready');
+    } else {
+      await requestAdmission('ready');
+      assertNotExpired();
+    }
     server.markReady();
     schedule = startExpirySchedule({ broker, logger });
     // Exactly one update consumer starts after recovery, startup expiry,

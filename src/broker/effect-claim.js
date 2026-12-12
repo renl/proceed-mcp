@@ -171,6 +171,50 @@ export function createEffectClaim({ attempt, deadlineTicks, adapter } = {}) {
   });
 }
 
+// Launching-attempt controller over an already-created shared cell (row 8.2's
+// native launch owns creation). The parent never writes the cell body again: it
+// only inspects the control word and closes synchronously at cancellation, expiry
+// and settlement. It exposes an explicit release so the per-attempt mapping is
+// freed when the attempt settles instead of waiting for process teardown.
+export function attachParentEffectClaim({ attempt, deadlineTicks, cell } = {}) {
+  attemptTag(attempt);
+  if (typeof deadlineTicks !== 'bigint' || deadlineTicks <= 0n) {
+    throw invalidArgument(
+      'the shared effect claim requires one positive monotonic deadline',
+      'INVALID_EFFECT_CLAIM_DEADLINE',
+    );
+  }
+  if (
+    cell === null ||
+    typeof cell !== 'object' ||
+    typeof cell.readUInt32 !== 'function' ||
+    typeof cell.orUInt32 !== 'function'
+  ) {
+    throw invalidArgument(
+      'the launched shared cell does not provide the parent decision operations; automatic startup is refused',
+      'INVALID_EFFECT_CLAIM_ADAPTER',
+    );
+  }
+  const inspect = () => summarize(cell.readUInt32(cell, EFFECT_CLAIM_FIELD.control));
+  return Object.freeze({
+    attempt,
+    deadlineTicks,
+    inspect,
+    // One interlocked OR at the cancellation or expiry effect. Returns true only
+    // when this call observed the cell still open.
+    close() {
+      const wasClosed = inspect().closed;
+      cell.orUInt32(cell, EFFECT_CLAIM_FIELD.control, EFFECT_CLAIM_CLOSED);
+      return !wasClosed;
+    },
+    // Per-attempt cleanup. Environment teardown is not successful attempt cleanup,
+    // so the launching attempt releases its own mapping when it settles.
+    release() {
+      if (typeof cell.release === 'function') cell.release();
+    },
+  });
+}
+
 // Exact-child side. The cell is the only source of the original deadline; the
 // attempt identity must match the tag the launching attempt published.
 export function openEffectClaim({ attempt, adapter, cell, now } = {}) {
