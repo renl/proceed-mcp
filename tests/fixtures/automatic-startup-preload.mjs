@@ -110,10 +110,33 @@ const FIXED_ERROR_CODES = new Set([
 ]);
 const fixedErrorCode = (value) =>
   typeof value === 'string' && FIXED_ERROR_CODES.has(value) ? value : 'UNKNOWN';
+// Fixed, secret-free last-startup-phase observation for the one diagnostic
+// interruption run. Only a boundary this preload already wraps is recorded, and
+// only a token from this closed set is retained. A boundary entry is an attempt,
+// not proof that the underlying operation succeeded. Native-only boundaries
+// (for example the stable lifetime lock) are not observable here and are never
+// inferred from an absent token.
+const FIXED_STARTUP_PHASES = new Set([
+  'initial',
+  'credential-access',
+  'enrollment-access',
+  'ownership-record-access',
+  'journal-access',
+  'ready-publication',
+]);
+let startupPhase = 'initial';
+const observedStartupPhase = (phase) => {
+  if (process.argv[2] === 'serve' && FIXED_STARTUP_PHASES.has(phase)) startupPhase = phase;
+};
 // Observe the process outcome only. The exit code is a fixed numeric CLI contract
 // value; a signal termination has no numeric code and is reported as UNKNOWN.
 process.once('exit', (code) =>
-  record({ event: 'exit', pid: process.pid, code: Number.isInteger(code) ? code : 'UNKNOWN' }),
+  record({
+    event: 'exit',
+    pid: process.pid,
+    code: Number.isInteger(code) ? code : 'UNKNOWN',
+    phase: startupPhase,
+  }),
 );
 // A monitor never changes the exception or exit semantics; the message and stack
 // are never read. Only the fixed classification token above is retained.
@@ -124,8 +147,10 @@ process.on('uncaughtExceptionMonitor', (error) =>
 // Fixed metadata only. Never retain response bodies or startup output.
 const stdoutWrite = process.stdout.write.bind(process.stdout);
 process.stdout.write = (chunk, ...args) => {
-  if (String(chunk).includes('broker ready on https://127.0.0.1:'))
+  if (String(chunk).includes('broker ready on https://127.0.0.1:')) {
+    observedStartupPhase('ready-publication');
     record({ event: 'ready-publication', pid: process.pid, at: Date.now() });
+  }
   return stdoutWrite(chunk, ...args);
 };
 const responseEnd = http.ServerResponse.prototype.end;
@@ -273,14 +298,20 @@ for (const [owner, names] of [
     const original = owner[name].bind(owner);
     owner[name] = (path, ...args) => {
       const selected = String(path);
-      if (credential && selected === credential)
+      if (credential && selected === credential) {
         record({
           event: 'credential-access',
           pid: process.pid,
           adapter: process.argv[2] === 'mcp',
         });
-      if (pathSuffix(selected, '/journal.log') && name.startsWith('open'))
+        observedStartupPhase('credential-access');
+      }
+      if (pathSuffix(selected, '/journal.log') && name.startsWith('open')) {
         record({ event: 'journal-open', pid: process.pid });
+        observedStartupPhase('journal-access');
+      }
+      if (pathSuffix(selected, '/enrollment.json')) observedStartupPhase('enrollment-access');
+      if (pathSuffix(selected, '/broker.lock')) observedStartupPhase('ownership-record-access');
       return original(path, ...args);
     };
   }

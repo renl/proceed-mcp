@@ -101,6 +101,16 @@ const FIXED_TOOL_CODES = new Set([
   'STORAGE_FAILURE',
   'UNSUPPORTED_HOST',
 ]);
+// The same closed startup-phase set the test preload records on the exit event.
+// Only these tokens reach the sanitized summary; any other value is UNKNOWN.
+const FIXED_STARTUP_PHASES = new Set([
+  'initial',
+  'credential-access',
+  'enrollment-access',
+  'ownership-record-access',
+  'journal-access',
+  'ready-publication',
+]);
 const outerTimer = setTimeout(() => {
   if (windowsInterruption) {
     // No enclosing container removes a namespace here. Kill only processes this
@@ -587,6 +597,13 @@ async function windowsInterruptionProof() {
   detail.successorUncaughtCodes = afterCall
     .filter((event) => event.event === 'uncaught' && successorPids.has(event.pid))
     .map((event) => (typeof event.code === 'string' ? event.code : 'UNKNOWN'));
+  detail.successorStartupPhases = afterCall
+    .filter((event) => event.event === 'exit' && successorPids.has(event.pid))
+    .map((event) =>
+      typeof event.phase === 'string' && FIXED_STARTUP_PHASES.has(event.phase)
+        ? event.phase
+        : 'UNKNOWN',
+    );
   detail.liveOwnedProcesses = new Set(
     afterCall
       .filter((event) => event.event === 'start')
