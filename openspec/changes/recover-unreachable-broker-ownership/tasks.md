@@ -11,7 +11,8 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 8 of 22 - Current (`8.1`).** Rows 1-7 Done. Row 8 Current. Rows 9-22 Not started.
+**Status: Step 7 of 22 - Current (`7.1`).** Rows 1-6 Done. Row 7 Current with a recorded
+prerequisite correction. Rows 8-22 Not started.
 
 After `19.1` archives this change, this file moves into the archive and becomes read-only. Receipts
 for `19.2`, `20.1` and `21.1` are recorded on the PR or status log, never by editing archived
@@ -255,50 +256,48 @@ content.
 
 ## 7. Atomic replacement without an ownership gap
 
-- [x] 7.1 Replace only the exact verified record under continuous exclusion. Owner: SE. Work:
-  prepare and flush a complete successor in a unique sibling of the record. Verify the prior record
-  bytes, object and identity and the active admission at the commit boundary while the exclusion
-  handle is held. Perform one atomic same-directory, handle-bound replacement with no unlink-first
-  gap. A process exit before commit leaves the prior record. After restart accept missing ownership
-  as clean only with verified enrollment, exclusion and a publication/release invariant that rules
-  out lost ownership for a broker that could act. Otherwise refuse absent or ambiguous records.
-  Ignore uncommitted staging files. Never retarget to a newer record. Files:
-  `src/state/ownership.js`, `src/state/lifetime-lock.js`, `src/broker/portable-runtime.js`. Verify:
-  extend `tests/windows-storage-node-unit.test.mjs` and add
-  `tests/recovery-replacement-unit.test.mjs`. One replacement, no absent-record interval,
-  prior-record survival before commit and refusal on change pass. `node --test` on both passes.
-  Covers R6 (interruption during replacement) and R7. Prerequisite: 6.1. **Done.** Evidence:
+- [ ] 7.1 Replace only the exact verified record through a bound native replacement. Owner: SE.
+  **Reopened as the sole Current - prerequisite defect in the first pass.** The first pass completed
+  the surrounding checks but left two source gaps against the pinned plan, so its Done mark is
+  withdrawn. (a) `replaceExactOwnershipRecord` defaulted to Node's path-based `rename(staged,
+  lockFile)`, an unbound pathname operation. (b) No commit-bound publication existed between the
+  verified exclusion and the replacement. Pinned `design.md` -> Normal MCP startup and recovery
+  steps 3-4 require the replacement to be "bound to the verified directory and target" with "no
+  unbound pathname operation" and durable publication before the broker can act. The delta
+  requirement `Recovery replaces only the verified record without an ownership gap` and its
+  `Interruption during replacement does not create an ownership gap` scenario require the same. This
+  is missing source, not merely missing native qualification. Actual order: this correction is
+  Current because rows 8-10 build on a correctly bound commit boundary. Work: add the
+  `replaceOwnershipRecord` export to `native/ownership/proceed-ownership.cc`. It opens the state
+  directory through the existing verified, reparse-refusing, per-component handle walk and requires
+  its volume-serial/file-ID identity to equal the retained enrollment identity. It opens the target
+  and the staged successor relative to that directory handle, refuses a redirected, multi-link or
+  non-regular object, compares the target bytes with the exact retained bytes at the commit
+  boundary, and performs one replace-if-exists rename whose parent is that directory handle. It
+  flushes the directory handle before reporting publication and re-verifies the target identity
+  afterwards. Expose the export through `src/state/native-ownership.js` and require it in
+  `replaceExactOwnershipRecord`, which refuses when the bound binding is absent and has no pathname
+  fallback. The runtime recovery seam passes the binding and refuses without it. Files:
+  `src/state/ownership.js`, `src/state/native-ownership.js`,
+  `native/ownership/proceed-ownership.cc`, `src/broker/portable-runtime.js`
+  (`src/state/lifetime-lock.js` is reused unchanged). Verify: extend
+  `tests/recovery-replacement-unit.test.mjs` and `tests/windows-storage-node-unit.test.mjs`. One
+  replacement whose request carries the verified directory path, the single-component target and
+  staging names, the expected directory identity and the exact prior bytes; no absent-record
+  interval; prior-record survival before commit; refusal on change; refusal when the bound binding is
+  absent or fails; no pathname rename in `src/state/ownership.js`. `node --test` on both passes.
+  Covers R6 (interruption during replacement) and R7. Prerequisite: 6.1. The injected units prove
+  the JS request and the no-fallback refusal only. Native build/load and reboot persistence stay
+  unqualified in rows 13-16. **Retained evidence from the first pass (still valid):**
   `replaceExactOwnershipRecord` requires the exact retained bytes, generation, state and lock
-  identity, and the still-held lifetime session. It re-verifies the prior record before staging and
-  again at the commit boundary, runs the active-admission gate there, stages and flushes a complete
-  successor in a unique `.tmp-` sibling of `broker.lock`, and performs one same-directory `rename`
-  over the target. It never unlinks the target first, ignores staging siblings as ownership,
-  refuses an absent, changed, legacy or mixed-release record without retargeting, and shares the
-  exact-instance release with a fresh acquisition. `requireHeldExclusion` in
-  `src/state/lifetime-lock.js` refuses a closed or mismatched session before staging. The runtime
-  gained a private `recovery` admission seam that replaces only when verified enrollment and the
-  expected retained record are present; no production caller passes it yet, so the live path stays
-  fail closed and the ordinary clean-start path still requires verified enrollment and the held
-  lifetime lock before publication. `node --test tests/recovery-replacement-unit.test.mjs` -> 8/8
-  pass. `node --experimental-test-module-mocks --test tests/windows-storage-node-unit.test.mjs` ->
-  99/99 pass (the new runtime replacement test plus changed-record and legacy-record refusal
-  subtests; 4 new reported records over the prior 95). Focused affected:
-  `node --test tests/recovery-replacement-unit.test.mjs tests/participating-record-unit.test.mjs
-  tests/lifetime-lock-unit.test.mjs tests/enrollment-unit.test.mjs
-  tests/recovery-admission-unit.test.mjs` -> 67/67 pass. Adjacent:
-  `node --test tests/authenticated-readiness-deadline.test.mjs
-  tests/ordinary-exchange-deadline.test.mjs tests/wait-exchange-deadline.test.mjs
-  tests/local-client-abort.test.mjs` -> 68/68 pass; `node --experimental-test-module-mocks --test
-  tests/startup-token-environment.test.mjs tests/cold-start-credential-diagnostic.test.mjs` -> 69/69
-  pass. `node scripts/build.mjs` -> 62 production modules parse. `openspec validate
-  recover-unreachable-broker-ownership --strict` -> valid. Local Node v26.13.0, development feedback
-  only; the pinned Node 24.22.2 runtime is not used or qualified. No native build/load, real state,
-  broker, bot, Telegram, credentials, spawned candidate or `pair` run. Prettier is not run because
-  this worktree has no installed dev dependencies and no install is authorized; row 12 covers the
-  maintained format check. The injected/mocked same-directory replace only exercises the caller
-  logic: a native handle-relative rename, durable directory-entry publication and Windows-restart
-  persistence remain unqualified and are not claimed. Cancellation settlement is 8.1, drain/release
-  under exclusion is 9.1, and entry-point restrictions are 10.1.
+  identity and the still-held lifetime session. It re-verifies the prior record before staging and
+  at the commit boundary, runs the admission gate there, stages and flushes a complete successor in
+  a unique `.tmp-` sibling, ignores staging siblings as ownership, refuses an absent, changed, legacy
+  or mixed-release record without retargeting, and shares the exact-instance release with a fresh
+  acquisition. `requireHeldExclusion` refuses a closed or mismatched session before staging.
+  `node --test tests/recovery-replacement-unit.test.mjs` -> 8/8 pass.
+  `node --experimental-test-module-mocks --test tests/windows-storage-node-unit.test.mjs` -> 99/99
+  pass. Correction evidence: pending in this row; the reopen itself changes no source.
 
 ## 8. Admission-boundary cancellation and deadline settlement
 
@@ -547,11 +546,14 @@ credential admission (3, 9).
 
 ## Actual and anticipated blockers
 
-- Actual blocker for the current row: none. Row 8.1 is executable with the existing checkout and
-  unit tooling. Its cancellation and deadline units need no compiler or pinned runtime.
-- Recorded prerequisite correction: none. Rows 2-6 supplied the provenance, enrollment, lock,
-  participating record and admission evidence that row 7.1 used. No upstream defect or reorder was
-  found.
+- Actual blocker for the current row: none. Row 7.1 is the sole Current. Its first pass left the
+  commit unbound to the verified directory and target, so this correction adds the native bound
+  replacement and durable publication source. The existing checkout and unit tooling can do it; no
+  compiler, pinned runtime or native build is needed for the source correction.
+- Recorded prerequisite correction: row 7.1 was reopened after its Done mark because it used
+  path-based rename and had no bound publication. Rows 2-6 supplied valid provenance, enrollment,
+  lock, participating record and admission evidence; that evidence is retained. Rows 8-10 stay Not
+  started until this correction is verified.
 - Anticipated blocker for rows 13-16: the qualified Node 24.22.2 runtime and headers are absent.
   Resolution owner: CoS with user scoped authorization. Resume trigger: the pinned runtime and
   headers are installed under that authorization.
