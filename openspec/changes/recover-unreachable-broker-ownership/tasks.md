@@ -11,7 +11,7 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 2 of 22 - Current (`2.1`).** Row 1 Done. Row 2 Current. Rows 3-22 Not started.
+**Status: Step 3 of 22 - Current (`3.1`).** Rows 1-2 Done. Row 3 Current. Rows 4-22 Not started.
 
 After `19.1` archives this change, this file moves into the archive and becomes read-only. Receipts
 for `19.2`, `20.1` and `21.1` are recorded on the PR or status log, never by editing archived
@@ -74,7 +74,7 @@ content.
 
 ## 2. Fresh-state creation provenance
 
-- [ ] 2.1 Write durable new-state creation provenance during `init`. **Current.** Owner: SE. Work:
+- [x] 2.1 Write durable new-state creation provenance during `init`. **Done.** Owner: SE. Work:
   in `initializeState`, write a flushed, state-bound creation provenance record through a new
   `src/state/enrollment.js`. Bind it to the trusted state directory and a random non-secret creation
   identifier. The stable-lock generation is created and verified at first enrollment, not here.
@@ -85,11 +85,20 @@ content.
   for provenance creation, atomic and flushed write, repeated-init refusal and existing-state
   refusal. Existing state cannot gain provenance. Covers R3 and the fresh-creation half of R5.
   Prerequisite: 1.1. Blocker: none. This is the smallest independently finishable source row and is
-  executable now.
+  executable now. Evidence: `src/state/enrollment.js` publishes
+  `{schema_version, state_dir, creation_id}` through the maintained `writeFileAtomically` helper,
+  and `initializeState` writes it before the configuration and includes it in attempt-owned rollback
+  and owner-only verification. `node --test tests/enrollment-unit.test.mjs` -> 4/4 pass.
+  `node --experimental-test-module-mocks --test tests/windows-storage-node-unit.test.mjs` -> 83/83
+  pass. `node scripts/build.mjs` -> 60 production modules parse. `openspec validate
+  recover-unreachable-broker-ownership --strict` -> valid. Local Node v26.13.0, development feedback
+  only. No live state, bot or Telegram access. It covers fresh provenance creation, not enrollment
+  verification or recovery.
 
 ## 3. Native lifetime-exclusion source
 
-- [ ] 3.1 Implement the native lifetime-lock source and its injectable JS binding. Owner: SE. Work:
+- [ ] 3.1 Implement the native lifetime-lock source and its injectable JS binding. **Current.**
+  Owner: SE. Work:
   add `native/ownership/` Node-API 8 addon source for a dedicated stable lock object. Open the
   existing object with data-read access, no sharing, open-existing disposition, no inheritance,
   reparse refusal, and handle-relative verified directory, volume-serial and file-ID identity. Read
@@ -410,8 +419,8 @@ credential admission (3, 9).
 
 ## Actual and anticipated blockers
 
-- Actual blocker for the current row: none. Row 2.1 is executable with the existing checkout and
-  unit tooling.
+- Actual blocker for the current row: none. Row 3.1 is executable with the existing checkout and
+  unit tooling. Its injected-adapter units and source parse need no compiler or pinned runtime.
 - Anticipated blocker for rows 13-16: the qualified Node 24.22.2 runtime and headers are absent.
   Resolution owner: CoS with user scoped authorization. Resume trigger: the pinned runtime and
   headers are installed under that authorization.

@@ -28,6 +28,9 @@ export function statePaths(stateDir) {
     // Derived from the validated owner record only: a caller-supplied path, id
     // shape or label never selects a credential file (design section 2).
     ownerCredentialFile: (ownerId) => ownerCredentialPath(credentialsDir, ownerId),
+    // Fresh-state creation provenance written once by `init`. It is state-bound
+    // and non-secret; it is not the broker ownership record.
+    enrollmentFile: join(dir, 'enrollment.json'),
     brokerLockFile: join(dir, 'broker.lock'),
     journalFile: join(dir, 'journal.log'),
   };

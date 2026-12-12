@@ -12,6 +12,7 @@ import {
 import { blockedPrerequisite, invalidArgument, storageFailure } from '../errors.js';
 import { createFileHeader } from '../journal/framing.js';
 import { generateCredentialToken } from './credentials.js';
+import { writeCreationProvenance } from './enrollment.js';
 import { writeFileAtomically } from './files.js';
 import { writeOwnerCredential } from './owner-credentials.js';
 import { posix, removeExactCreated } from './path-trust.js';
@@ -175,6 +176,12 @@ export async function initializeState(paths) {
     await createProtectedDirectory(paths.stateDir);
     await createProtectedDirectory(paths.credentialsDir);
 
+    // Publish fresh-creation provenance before the configuration makes the state
+    // initialized, and before any broker ownership record can exist. This is
+    // provenance only: it does not enroll the state or verify a first broker.
+    const provenance = await writeCreationProvenance(paths);
+    written.push({ file: provenance.file, created: provenance.created });
+
     const config = createEmptyConfig();
     written.push({
       file: paths.controlCredentialFile,
@@ -195,6 +202,7 @@ export async function initializeState(paths) {
     await verifyOwnerOnly([
       paths.stateDir,
       paths.credentialsDir,
+      paths.enrollmentFile,
       paths.controlCredentialFile,
       paths.journalFile,
       paths.configFile,
