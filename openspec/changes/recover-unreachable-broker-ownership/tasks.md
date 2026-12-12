@@ -11,7 +11,7 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 6 of 22 - Current (`6.1`).** Rows 1-5 Done. Row 6 Current. Rows 7-22 Not started.
+**Status: Step 7 of 22 - Current (`7.1`).** Rows 1-6 Done. Row 7 Current. Rows 8-22 Not started.
 
 After `19.1` archives this change, this file moves into the archive and becomes read-only. Receipts
 for `19.2`, `20.1` and `21.1` are recorded on the PR or status log, never by editing archived
@@ -211,7 +211,7 @@ content.
 
 ## 6. Normal-MCP recovery admission
 
-- [ ] 6.1 Admit recovery only through normal configured MCP startup with one bounded attempt. Owner:
+- [x] 6.1 Admit recovery only through normal configured MCP startup with one bounded attempt. Owner:
   SE. Work: reuse a matching healthy broker first. Admit one recovery candidate only for a valid
   retained participating record plus a definite connection refusal. Treat unreachability as
   admission to check, never as ownership. Fail closed on unrelated listeners, identity or
@@ -223,7 +223,35 @@ content.
   `tests/authenticated-readiness-deadline.test.mjs` and add `tests/recovery-admission-unit.test.mjs`.
   One launch per attempt, reuse-first and fail-closed cases pass. `node --test` on both passes.
   Covers R1, R6 (deadline and uncertainty), R7 (adoption) and M1 (live holder not displaced).
-  Prerequisite: 5.1.
+  Prerequisite: 5.1. **Done.** Evidence: `awaitSecureAvailability` keeps reuse-first adoption of an
+  authenticated matching broker. A separate `admitRetainedRecovery` option, set only by the normal
+  `runMcp` startup, splits a retained participating (schema 3) record that is not reachable from a
+  live listener that is still starting. Only a definite `ECONNREFUSED` occupancy observation after
+  an authenticated unreachable exchange, with the exact record bytes and release revalidated through
+  `readParticipatingOwnership`, admits one launch. A legacy (schema 1), earlier secure (schema 2),
+  changed, mixed-release, occupied or indeterminate observation never launches; a starting or
+  draining listener is waited on and never displaced; conflicts and mismatches fail closed before
+  any launch. `runMcp` now shares one in-flight attempt, reports a settled failure through the next
+  broker-dependent call, and lets a later normal call start a fresh bounded attempt, so one call
+  never double-launches. The absolute startup deadline still travels to the child unchanged.
+  `node --test tests/recovery-admission-unit.test.mjs tests/authenticated-readiness-deadline.test.mjs`
+  -> 27/27 pass (8 new recovery-admission cases plus the extended readiness suite, including the new
+  not-ready live-holder case). Affected adjacent:
+  `node --test tests/concurrent-owner-adapters-unit.test.mjs tests/portable-wait-unit.test.mjs
+  tests/participating-record-unit.test.mjs tests/recovery-admission-unit.test.mjs
+  tests/authenticated-readiness-deadline.test.mjs tests/ordinary-exchange-deadline.test.mjs
+  tests/wait-exchange-deadline.test.mjs tests/local-client-abort.test.mjs` -> 184/184 pass.
+  `node --experimental-test-module-mocks --test tests/windows-storage-node-unit.test.mjs` ->
+  95/95 pass. `node --experimental-test-module-mocks --test tests/startup-token-environment.test.mjs
+  tests/cold-start-credential-diagnostic.test.mjs` -> 69/69 pass. `node scripts/build.mjs` -> 62
+  production modules parse. `openspec validate recover-unreachable-broker-ownership --strict` ->
+  valid. Local Node v26.13.0, development feedback only; the pinned Node 24.22.2 runtime is not used
+  or qualified. No native build/load, real state, broker, bot, Telegram, credentials, spawned
+  candidate or `pair` run. Prettier is not run because this worktree has no installed dev
+  dependencies and no install is authorized; row 12 covers the maintained format check. Covers the
+  R1 normal-MCP admission, R6 deadline/uncertainty, R7 adoption and M1 live-holder-not-displaced
+  source boundaries. Retained-record replacement (7.1), cancellation and deadline settlement (8.1)
+  and entry-point restrictions (10.1) stay in their own rows.
 
 ## 7. Atomic replacement without an ownership gap
 

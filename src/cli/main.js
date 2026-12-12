@@ -277,8 +277,11 @@ function gateClient(client, availability, { explicitFile = false } = {}) {
   return {
     async request(...args) {
       try {
-        await availability;
+        await availability.acquire();
       } catch (error) {
+        // The failed attempt is reported through this call; a later normal call
+        // may then start a fresh bounded attempt.
+        availability.reportFailure();
         throw new LocalRequestError(
           error?.code ?? 'BROKER_UNAVAILABLE',
           startupToolFailure(error, { explicitFile }).message,
@@ -834,17 +837,57 @@ async function runMcp(argv, { env }) {
     return { file, paths, config, credential };
   });
   const controller = new AbortController();
-  const availability = awaitSecureAvailability({
-    lockFile: paths.brokerLockFile,
-    port: config.broker.port,
-    token: credential,
-    budgetMs: remainingStartupBudget(attemptStart),
-    signal: controller.signal,
-    launch: ({ deadlineAt }) => launchAutomaticBroker({ paths, file, env, deadlineAt }),
-  });
-  // A failed attempt is reported through broker-dependent calls, never as a
-  // process crash during initialization.
-  availability.catch(() => {});
+  const attemptBudget = remainingStartupBudget(attemptStart);
+  // One shared in-flight attempt per adapter: concurrent broker-dependent calls
+  // wait on the same bounded attempt, an authenticated record is reused, and a
+  // later normal call starts a fresh bounded attempt once the previous attempt has
+  // settled as failed and that failure has been reported. Retained-record recovery
+  // is admitted only through this normal configured MCP startup.
+  let adoptedAvailability = null;
+  let currentAttempt = null;
+  let failureReported = false;
+  const startAttempt = () =>
+    awaitSecureAvailability({
+      lockFile: paths.brokerLockFile,
+      port: config.broker.port,
+      token: credential,
+      budgetMs: attemptBudget,
+      signal: controller.signal,
+      admitRetainedRecovery: true,
+      launch: ({ deadlineAt }) => launchAutomaticBroker({ paths, file, env, deadlineAt }),
+    });
+  const acquireAvailability = () => {
+    if (adoptedAvailability !== null) return Promise.resolve(adoptedAvailability);
+    if (currentAttempt !== null) {
+      // A failed attempt that no call has reported yet is reported first; only a
+      // later call clears it and starts again, so one call never double-launches.
+      if (!failureReported) return currentAttempt;
+      currentAttempt = null;
+      failureReported = false;
+    }
+    const pending = startAttempt();
+    currentAttempt = pending;
+    pending.then(
+      (record) => {
+        adoptedAvailability = record;
+        if (currentAttempt === pending) currentAttempt = null;
+      },
+      () => {
+        if (currentAttempt === pending) failureReported = false;
+      },
+    );
+    return pending;
+  };
+  const availability = {
+    acquire: acquireAvailability,
+    reportFailure() {
+      if (currentAttempt !== null) failureReported = true;
+    },
+  };
+  // Begin the first attempt at adapter launch so discovery never waits for the
+  // first broker-dependent call. A failure is reported through that call, never as
+  // a process crash during initialization.
+  acquireAvailability().catch(() => {});
 
   const client = gateClient(
     createSecureLocalClient({

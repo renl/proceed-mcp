@@ -1,0 +1,332 @@
+// TEST ONLY. Recovery admission in the normal automatic-startup path, with no
+// filesystem, network or child-process I/O. Traceability: active delta
+// "Normal MCP use recovers enrolled ownership after interruption" (reuse-first),
+// "Recovery requires verified lifetime exclusion and prior participation"
+// (definite refusal, no takeover) and "Retained-record recovery is limited to
+// normal MCP startup". Mock transports do not prove real TLS, a native lock or a
+// real Windows recovery.
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { registerHooks } from 'node:module';
+import { after, afterEach, beforeEach, test } from 'node:test';
+import { blockedPrerequisite } from '../src/errors.js';
+
+const source = (path) => new URL(`../src/${path}`, import.meta.url).href;
+const RELEASE = '@meshimize/proceed-mcp@9.9.9';
+const token = 'SYNTHETIC_PRIVATE_CONTROL';
+const record = {
+  schemaVersion: 3,
+  path: '/synthetic/ownership',
+  bytes: Buffer.from('synthetic participating identity'),
+  port: 43189,
+  pid: 4321,
+  instance: 'a'.repeat(32),
+  channel: { protocol: 'tls-psk-v1', psk: 'b'.repeat(64) },
+  participation: {
+    release: RELEASE,
+    lifetime_protocol: 'ntfs-no-share-handle-v1',
+    state_identity: { volumeSerial: '0'.repeat(16), fileId: '1'.repeat(32) },
+    lock_identity: { volumeSerial: '0'.repeat(16), fileId: '2'.repeat(32) },
+    generation: 'synthetic-generation',
+  },
+};
+const readyEnvelope = (lock) => ({
+  schema_version: 1,
+  service: 'proceed-mcp',
+  lifecycle_version: 1,
+  instance: lock.instance,
+  pid: lock.pid,
+  port: lock.port,
+  local_ready: true,
+  paired: false,
+  telegram: { state: 'disabled', code: null },
+});
+
+let clock;
+let timers;
+const fake = {
+  RELEASE,
+  SecureChannelError: null,
+  records: [],
+  exchanges: [],
+  probes: [],
+  participating: [],
+  launches: [],
+  reads: [],
+  delays: [],
+  logs: [],
+  read(path) {
+    this.reads.push(path);
+    return this.records.length > 1 ? this.records.shift() : this.records[0];
+  },
+  readParticipating(path, options) {
+    const outcome =
+      this.participating.length > 1 ? this.participating.shift() : this.participating[0];
+    if (outcome === 'conflict') {
+      throw blockedPrerequisite(
+        'the broker ownership record changed during admission (BROKER_INSTANCE_CONFLICT)',
+        'BROKER_INSTANCE_CONFLICT',
+      );
+    }
+    const current = this.records[0];
+    assert.equal(Buffer.from(options.expected.bytes).equals(current.bytes), true);
+    return current;
+  },
+  exchange(args) {
+    const outcome = this.exchanges.length > 1 ? this.exchanges.shift() : this.exchanges[0];
+    if (outcome === 'ready') return { status: 200, body: readyEnvelope(args.lock) };
+    if (outcome === 'not-ready') {
+      return { status: 503, body: { error: { code: 'BROKER_NOT_READY' } } };
+    }
+    if (outcome === 'unreachable') {
+      throw new fake.SecureChannelError('BROKER_UNAVAILABLE', 'the broker is not reachable');
+    }
+    throw new fake.SecureChannelError(
+      'BROKER_INSTANCE_CONFLICT',
+      'the listener could not prove the expected secure channel',
+    );
+  },
+  connect() {
+    const socket = new EventEmitter();
+    socket.destroyed = false;
+    socket.destroy = () => {
+      socket.destroyed = true;
+    };
+    const outcome = this.probes.length > 1 ? this.probes.shift() : this.probes[0];
+    queueMicrotask(() => {
+      if (outcome === 'refused') {
+        const error = new Error('synthetic refusal');
+        error.code = 'ECONNREFUSED';
+        socket.emit('error', error);
+      } else if (outcome === 'occupied') {
+        socket.emit('connect');
+      } else {
+        const error = new Error('synthetic timeout');
+        error.code = 'ETIMEDOUT';
+        socket.emit('error', error);
+      }
+    });
+    return socket;
+  },
+  delay(ms) {
+    this.delays.push(ms);
+    advance(ms);
+  },
+};
+globalThis.__recoveryAdmission = fake;
+
+const wrappers = {
+  ownership: [
+    'export const PARTICIPATING_RELEASE = globalThis.__recoveryAdmission.RELEASE;',
+    'export const readSecureOwnership = (...a) => globalThis.__recoveryAdmission.read(...a);',
+    'export const readParticipatingOwnership = (...a) => globalThis.__recoveryAdmission.readParticipating(...a);',
+  ].join('\n'),
+  client: [
+    'export class SecureChannelError extends Error {',
+    "  constructor(code, message) { super(message); this.name = 'SecureChannelError'; this.code = code; }",
+    '}',
+    'globalThis.__recoveryAdmission.SecureChannelError = SecureChannelError;',
+    'export const secureExchange = (...a) => globalThis.__recoveryAdmission.exchange(...a);',
+  ].join('\n'),
+  net: 'export const connect = (...a) => globalThis.__recoveryAdmission.connect(...a);',
+  timers: 'export const setTimeout = (...a) => globalThis.__recoveryAdmission.delay(...a);',
+};
+const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    const availability = context.parentURL === source('broker/availability.js');
+    let key;
+    if (availability && specifier === '../state/ownership.js') key = 'ownership';
+    if (availability && specifier === '../http/local-client.js') key = 'client';
+    if (availability && specifier === 'node:net') key = 'net';
+    if (availability && specifier === 'node:timers/promises') key = 'timers';
+    return key
+      ? { url: `recovery-admission:${key}`, shortCircuit: true }
+      : next(specifier, context);
+  },
+  load(url, context, next) {
+    return url.startsWith('recovery-admission:')
+      ? { format: 'module', source: wrappers[url.split(':')[1]], shortCircuit: true }
+      : next(url, context);
+  },
+});
+const { awaitSecureAvailability } = await import('../src/broker/availability.js');
+
+const originalPerformance = Object.getOwnPropertyDescriptor(globalThis, 'performance');
+const originalSetTimeout = globalThis.setTimeout;
+const originalClearTimeout = globalThis.clearTimeout;
+function advance(ms) {
+  clock += ms;
+  for (const [id, timer] of [...timers]) {
+    if (timer.at <= clock && timers.delete(id)) timer.callback();
+  }
+}
+
+beforeEach(() => {
+  clock = 0;
+  timers = new Map();
+  fake.records = [record];
+  fake.exchanges = [];
+  fake.probes = [];
+  fake.participating = [];
+  fake.launches = [];
+  fake.reads = [];
+  fake.delays = [];
+  fake.logs = [];
+  Object.defineProperty(globalThis, 'performance', { configurable: true, value: { now: () => clock } });
+  globalThis.setTimeout = (callback, ms) => {
+    const id = Symbol('owned timer');
+    timers.set(id, { callback, at: clock + ms });
+    return id;
+  };
+  globalThis.clearTimeout = (id) => timers.delete(id);
+});
+afterEach(() => {
+  const timerCount = timers.size;
+  Object.defineProperty(globalThis, 'performance', originalPerformance);
+  globalThis.setTimeout = originalSetTimeout;
+  globalThis.clearTimeout = originalClearTimeout;
+  assert.equal(timerCount, 0, 'all occupancy timers cleared');
+  const logged = fake.logs.join('\n');
+  assert.equal(logged.includes(token) || logged.includes(record.channel.psk), false);
+  assert.equal(globalThis.__recoveryAdmission.SecureChannelError !== null, true);
+});
+after(() => {
+  hooks.deregister();
+  delete globalThis.__recoveryAdmission;
+});
+
+const launchRecorder = () => {
+  return ({ deadlineAt }) => {
+    fake.launches.push({ deadlineAt });
+    return null;
+  };
+};
+const call = (overrides = {}) =>
+  awaitSecureAvailability({
+    lockFile: record.path,
+    port: record.port,
+    token,
+    budgetMs: 300,
+    logger: (line) => fake.logs.push(line),
+    ...overrides,
+  });
+
+test('reuses an authenticated matching broker before any recovery launch', async () => {
+  fake.exchanges = ['ready'];
+  const adopted = await call({ admitRetainedRecovery: true, launch: launchRecorder() });
+  assert.equal(adopted, record);
+  assert.equal(fake.launches.length, 0, 'a healthy matching broker is adopted without a launch');
+  assert.equal(fake.probes.length, 0, 'reuse-first needs no occupancy probe');
+});
+
+test('admits one bounded recovery candidate for definite refusal', async () => {
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  await assert.rejects(
+    call({ admitRetainedRecovery: true, launch: launchRecorder() }),
+    (error) => error.code === 'BROKER_STARTUP_TIMEOUT',
+  );
+  assert.equal(fake.launches.length, 1, 'one launch per bounded attempt');
+  assert.equal(Number.isFinite(fake.launches[0].deadlineAt), true);
+  assert.equal(
+    fake.logs.some((line) => line.includes('recovery candidate')),
+    true,
+  );
+});
+
+test('never admits a recovery candidate without the normal-MCP admission flag', async () => {
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  await assert.rejects(
+    call({ launch: launchRecorder() }),
+    (error) => error.code === 'BROKER_STARTUP_TIMEOUT',
+  );
+  assert.equal(fake.launches.length, 0, 'other entry points never launch a recovery candidate');
+});
+
+test('does not launch when the refusal is not definite', async () => {
+  for (const probe of ['indeterminate', 'occupied']) {
+    fake.exchanges = ['unreachable'];
+    fake.probes = [probe];
+    fake.launches = [];
+    await assert.rejects(
+      call({ admitRetainedRecovery: true, launch: launchRecorder() }),
+      (error) => error.code === 'BROKER_STARTUP_TIMEOUT',
+    );
+    assert.equal(fake.launches.length, 0, `${probe} is uncertain state, not admission`);
+  }
+});
+
+test('never touches uncertain legacy or earlier-release state', async () => {
+  // Legacy schema 1 refuses before any exchange or probe.
+  fake.records = [{ schemaVersion: 1, path: record.path, bytes: record.bytes }];
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  await assert.rejects(
+    call({ admitRetainedRecovery: true, launch: launchRecorder() }),
+    (error) => error.code === 'BROKER_INSTANCE_CONFLICT',
+  );
+  assert.equal(fake.exchanges.length, 1, 'legacy record refused before a readiness exchange');
+  assert.equal(fake.launches.length, 0);
+
+  // An earlier-release secure record is not a participating record: no launch.
+  fake.records = [{ ...record, schemaVersion: 2, participation: undefined }];
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  fake.launches = [];
+  await assert.rejects(
+    call({ admitRetainedRecovery: true, launch: launchRecorder() }),
+    (error) => error.code === 'BROKER_STARTUP_TIMEOUT',
+  );
+  assert.equal(
+    fake.launches.length,
+    0,
+    'non-participating state never becomes a recovery candidate',
+  );
+
+  // A participating record from a different release is refused as mixed-version.
+  fake.records = [
+    {
+      ...record,
+      participation: { ...record.participation, release: '@meshimize/proceed-mcp@0.0.1' },
+    },
+  ];
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  fake.launches = [];
+  await assert.rejects(
+    call({ admitRetainedRecovery: true, launch: launchRecorder() }),
+    (error) => error.code === 'BROKER_INSTANCE_CONFLICT',
+  );
+  assert.equal(fake.launches.length, 0, 'mixed-version state is refused, never replaced');
+});
+
+test('fails closed on an unrelated listener or authentication conflict', async () => {
+  fake.exchanges = ['conflict'];
+  fake.probes = ['occupied'];
+  await assert.rejects(
+    call({ admitRetainedRecovery: true, launch: launchRecorder() }),
+    (error) => error.code === 'BROKER_INSTANCE_CONFLICT',
+  );
+  assert.equal(fake.launches.length, 0, 'an unauthenticated listener is never displaced');
+});
+
+test('binds the candidate to the unchanged observed record in one observation', async () => {
+  // The first readiness exchange is a definite refusal, but the retained record is
+  // observed to change before any launch: ownership stays untouched.
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  fake.participating = ['conflict'];
+  await assert.rejects(
+    call({ admitRetainedRecovery: true, launch: launchRecorder() }),
+    (error) => error.code === 'BROKER_INSTANCE_CONFLICT',
+  );
+  assert.equal(fake.launches.length, 0, 'a changed record admits no candidate');
+});
+
+test('a live holder reporting not-ready is waited on, never displaced', async () => {
+  fake.exchanges = ['not-ready', 'ready'];
+  const adopted = await call({ admitRetainedRecovery: true, launch: launchRecorder() });
+  assert.equal(adopted, record);
+  assert.equal(fake.launches.length, 0, 'a starting broker is waited on, not replaced');
+});

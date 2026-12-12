@@ -11,7 +11,11 @@ import { connect } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { blockedPrerequisite, storageFailure } from '../errors.js';
 import { SecureChannelError, secureExchange } from '../http/local-client.js';
-import { readSecureOwnership } from '../state/ownership.js';
+import {
+  PARTICIPATING_RELEASE,
+  readParticipatingOwnership,
+  readSecureOwnership,
+} from '../state/ownership.js';
 import { TELEGRAM_TOKEN_ENV } from '../config/portable-config.js';
 import { lifecycleEnvelopeProblem } from './lifecycle-envelope.js';
 
@@ -82,9 +86,11 @@ function envelopeProblem(response, record) {
   return lifecycleEnvelopeProblem(response.body, record);
 }
 
-// One readiness exchange against a stable schema-2 record. A refused connection
-// means the candidate is still starting; any established connection that cannot
-// prove the expected channel is a conflict, not a slower start. Caller
+// One readiness exchange against a stable secure record. A refused connection
+// means the candidate is not reachable yet; any established connection that cannot
+// prove the expected channel is a conflict, not a slower start. The two
+// not-yet-ready observations stay distinct: a live listener that reports it is
+// still starting is not the same as a definite transport refusal. Caller
 // cancellation travels through the same secure exchange, so an aborted attempt
 // destroys that socket instead of waiting for the probe budget.
 async function attemptReadiness(record, token, timeoutMs, signal) {
@@ -101,7 +107,8 @@ async function attemptReadiness(record, token, timeoutMs, signal) {
     });
   } catch (error) {
     if (error instanceof SecureChannelError && error.code === 'BROKER_UNAVAILABLE') {
-      return { state: 'starting' };
+      // Not reachable: a candidate for recovery admission, never ownership.
+      return { state: 'unreachable' };
     }
     if (error instanceof SecureChannelError) {
       throw startupConflict('the configured listener could not prove the expected secure channel');
@@ -110,6 +117,8 @@ async function attemptReadiness(record, token, timeoutMs, signal) {
   }
   if (response.status === 503) {
     const code = response.body?.error?.code;
+    // A live listener that is still starting or draining is waited on, never
+    // displaced by a recovery candidate.
     if (code === 'BROKER_NOT_READY') return { state: 'starting' };
     // The broker itself reported failed storage health over the authenticated
     // channel. That is the fixed nonretryable storage classification, not an
@@ -234,6 +243,7 @@ export async function awaitSecureAvailability({
   budgetMs = STARTUP_BUDGET_MS,
   signal,
   logger = () => {},
+  admitRetainedRecovery = false,
 } = {}) {
   const deadline = performance.now() + budgetMs;
   const remaining = () => deadline - performance.now();
@@ -247,6 +257,17 @@ export async function awaitSecureAvailability({
   };
   let launched = false;
   let receiver = null;
+  // One candidate per attempt, whichever path admitted it. The absolute instant
+  // travels to the child so process-entry and startup latency are charged to this
+  // attempt, never to a fresh child budget.
+  const startCandidate = (message) => {
+    launched = true;
+    logger(message);
+    const child = launch({ deadlineAt: Date.now() + remaining() });
+    if (child !== null && typeof child?.on === 'function') {
+      receiver = bindStartupReport(child);
+    }
+  };
   try {
     for (;;) {
       ensureActive();
@@ -272,14 +293,7 @@ export async function awaitSecureAvailability({
           ensureActive();
           const unowned = again.absent === true;
           if (unowned && !launched && typeof launch === 'function') {
-            launched = true;
-            logger('starting the broker for this state directory');
-            // The absolute instant travels to the child: process-entry and startup
-            // latency are charged to this attempt, never to a fresh child budget.
-            const child = launch({ deadlineAt: Date.now() + remaining() });
-            if (child !== null && typeof child?.on === 'function') {
-              receiver = bindStartupReport(child);
-            }
+            startCandidate('starting the broker for this state directory');
           }
           // The report is a diagnostic candidate only: it is consumed on this
           // absent-record, refused-port path after the absence recheck and the
@@ -292,6 +306,18 @@ export async function awaitSecureAvailability({
       } else if (record.schemaVersion === 1) {
         throw upgradeGuidance('the running broker uses the legacy local channel');
       } else {
+        // A participating record from another release is a mixed-version state only
+        // when this entry point is authorized for recovery. Ordinary reuse keeps its
+        // existing non-enrolled behavior.
+        if (
+          admitRetainedRecovery === true &&
+          record.schemaVersion === 3 &&
+          record.participation.release !== PARTICIPATING_RELEASE
+        ) {
+          throw startupConflict(
+            'the retained participating record belongs to a different release; mixed-version state is refused',
+          );
+        }
         // The authenticated exchange is the readiness proof itself, so it receives
         // the remaining original startup budget. Only credential-free occupancy and
         // TLS establishment keep the shorter probe cap, each clipped to this time.
@@ -301,6 +327,33 @@ export async function awaitSecureAvailability({
         ensureActive();
         if (result.state === 'ready') {
           return result.record;
+        }
+        // A live listener that is still starting or draining is waited on. A
+        // retained record that is not reachable is admission to check for recovery
+        // only when this entry point is authorized for it and the record is a valid
+        // participating record for this exact release.
+        if (
+          result.state === 'unreachable' &&
+          admitRetainedRecovery === true &&
+          record.schemaVersion === 3
+        ) {
+          // Validate the retained participation and bind the candidate to the exact
+          // observed bytes. A changed, mixed-release or downgraded record refuses
+          // with ownership untouched.
+          await readParticipatingOwnership(lockFile, { expected: { bytes: record.bytes } });
+          ensureActive();
+          // A definite transport refusal is the only admission to launch; an
+          // occupied or indeterminate port stays an uncertain state with no takeover.
+          const probe = await probeOccupancy(port, {
+            timeoutMs: Math.min(PROBE_TIMEOUT_MS, Math.max(1, remaining())),
+          });
+          ensureActive();
+          if (probe === 'refused' && !launched && typeof launch === 'function') {
+            startCandidate('starting one recovery candidate for the retained ownership record');
+          }
+          if (probe === 'refused' && launched && receiver?.report() === STARTUP_CREDENTIAL_REPORT) {
+            throw credentialStartupFailure();
+          }
         }
       }
       ensureActive();

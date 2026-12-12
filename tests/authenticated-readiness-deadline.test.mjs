@@ -52,6 +52,9 @@ const fake = {
     if (options.absent) return { absent: true };
     return record;
   },
+  readParticipating(...args) {
+    return this.read(...args);
+  },
   tls(connectOptions) {
     assert.equal(connectOptions.host, '127.0.0.1');
     assert.equal(connectOptions.port, record.port);
@@ -96,6 +99,14 @@ const fake = {
     request.end = () => queueMicrotask(() => {
       advance(options.httpCost);
       const response = new EventEmitter();
+      if ((options.notReadyCount ?? 0) > 0) {
+        options.notReadyCount -= 1;
+        response.statusCode = 503;
+        respond(response);
+        response.emit('data', Buffer.from(JSON.stringify({ error: { code: 'BROKER_NOT_READY' } })));
+        response.emit('end');
+        return;
+      }
       response.statusCode = 200;
       respond(response);
       response.emit('data', Buffer.from(JSON.stringify({ ...envelope(), ...options.envelope })));
@@ -115,7 +126,10 @@ const fake = {
 };
 globalThis.__readinessDeadlineUnit = fake;
 const wrappers = {
-  ownership: 'export const readSecureOwnership = (...a) => globalThis.__readinessDeadlineUnit.read(...a);',
+  ownership:
+    'export const readSecureOwnership = (...a) => globalThis.__readinessDeadlineUnit.read(...a);' +
+    'export const readParticipatingOwnership = (...a) => globalThis.__readinessDeadlineUnit.readParticipating(...a);' +
+    "export const PARTICIPATING_RELEASE = '@meshimize/proceed-mcp@0.0.0';",
   tls: 'export default { connect: (...a) => globalThis.__readinessDeadlineUnit.tls(...a) };',
   http: 'export default { Agent: globalThis.__readinessDeadlineUnit.Agent, request: (...a) => globalThis.__readinessDeadlineUnit.http(...a) };',
   net: 'export const connect = (...a) => globalThis.__readinessDeadlineUnit.occupancy(...a);',
@@ -246,6 +260,14 @@ test('authenticated but mismatched lifecycle identity cannot be adopted', async 
   options.envelope = { instance: '3'.repeat(32) };
   await refuses('BROKER_INSTANCE_CONFLICT');
   assert.equal(reads, 4);
+});
+
+test('a live holder reporting not-ready is waited on, never displaced', async () => {
+  // Two authenticated 503 not-ready responses, then a normal ready envelope. The
+  // attempt must keep waiting on the same record and never launch a candidate.
+  options.notReadyCount = 2;
+  assert.equal(await call(), record);
+  assert.equal(requests.length, 3);
 });
 
 for (const remaining of [150000, 500]) {
