@@ -231,7 +231,11 @@ export async function admitBrokerEnrollment({ paths, loadAdapter } = {}) {
     try {
       await writeFileAtomically(paths.enrollmentFile, formatCreationProvenance(record));
     } catch (error) {
-      session.close();
+      try {
+        session.close();
+      } catch {
+        // Preserve the publication refusal; the lock object stays in place.
+      }
       throw error;
     }
     return { session, evidence: record, firstEnrollment: true };
