@@ -16,8 +16,9 @@ task.
 Section 8 is split into three independently finishable source results in real prerequisite order:
 the shared effect-claim cell and its synchronous claim protocol (8.1), the exact-child native launch
 that creates and transfers that cell (8.2), and the effect wiring that withdraws the queued IPC grant
-and the safe refusal (8.3). Rows 16.1-24 Not started. Row 11.1 recorded the maintained CI selection
-decision: the changed existing affected files are already CI-selected, the new units stay local-only
+and the safe refusal (8.3). Row 16.1 is Blocked / unrun (see row 16.1 and the blockers section); rows
+17.1-24 Not started. Row 11.1 recorded the maintained CI selection decision: the changed existing
+affected files are already CI-selected, the new units stay local-only
 under the recorded workflow-push denial, and no binding contract requires new CI registration.
 
 `8.3` was reopened in this checkpoint after CoS found a prerequisite defect in the first pass: the
@@ -811,9 +812,10 @@ before the claim invariants exist.
 
 ## 16. One representative isolated interruption proof
 
-- [ ] 16.1 Run the single authorized isolated interruption proof. Owner: SE on the disposable
-  host. Prerequisites: rows 2-10 implemented and 15.1 complete (which requires 13.1,
-  14.1 and the pinned runtime). Work: create fresh disposable state under `.scratch/restart-proof/`
+- [ ] 16.1 Run the single authorized isolated interruption proof. **Blocked / unrun - no proof
+  attempt executed.** Owner: SE on the disposable host. Prerequisites: rows 2-10 implemented and
+  15.1 complete (which requires 13.1, 14.1 and the pinned runtime). Work: create fresh disposable
+  state under `.scratch/restart-proof/`
   with the candidate (never `~/.proceed-mcp`). Pair with synthetic authority. Precommit one terminal
   decision and one not-yet-due pending request. Start the candidate broker. Abruptly terminate that
   broker without a clean stop. Invoke `proceed_get_approval` through the maintained stdio MCP path
@@ -828,8 +830,39 @@ before the claim invariants exist.
   interruption only. It does not cover the separate ordinary Windows-restart scenario, a real
   OpenCode client or the user's installed package. The pinned design requires the restart case as a
   separate scenario. That case remains an owner post-deploy obligation and is never counted as
-  passed. Covers R1 (abrupt-exit scenario), R6 and R7 in the real boundary. Blocker: the missing
-  Node 24.22.2 runtime until separately authorized.
+  passed. Covers R1 (abrupt-exit scenario), R6 and R7 in the real boundary.
+  **Result: Blocked / unrun, and no proof attempt executed.** The maintained candidates were assessed
+  against the exact required observation. `tests/run-automatic-startup.mjs` runs
+  `tests/automatic-startup-checkpoint.mjs` only in a pinned Linux Docker container (Ubuntu 24.04,
+  Node 24.22.2, `--network=none`, `/fixtures` and PID-namespace attestation). Its explicit payload
+  copies tracked `bin`/`src` JavaScript and selected test files but omits
+  `prebuilds/win32-x64/proceed-ownership.node`, and the checkpoint asserts `process.platform ===
+  'linux'`. The Windows x64 native lifetime lock, replacement and exact-child launch therefore do not
+  load or run there. Its closest restart case, `AUTO-PUBLIC-MCP-RESPOND-DURABLE-RESTART`, retrieves
+  pending and terminal representations only across clean public `stop` calls; the design states a
+  clean stop proves neither abrupt loss nor reboot. The other maintained Windows-capable support
+  (`tests/support/startup-guards.mjs` with `tests/broker-ownership.test.mjs`) covers legacy record
+  refusal and clean-stop ownership only, and `tests/portable-public-restart-retrieval.test.mjs`
+  restarts a gracefully stopped in-process portable broker. None performs the required abrupt
+  interruption of a candidate broker that holds the native participating lock.
+  **Exact missing observation:** the candidate owns fresh disposable state and is killed without a
+  clean stop while the native lifetime lock is held; the unchanged exact candidate then serves the
+  retained capability through the configured stdio MCP path and returns the same precommitted
+  terminal representation, with exactly one authenticated broker, one journal writer and one
+  synthetic update poller, no absent-record interval, and no Telegram exchange, receipt or duplicate
+  decision.
+  **Smallest viable maintained path for the required observation (would need explicit authorization
+  because it extends maintained test infrastructure):** run the maintained automatic-startup journey
+  natively on a disposable Windows 11 x64 host under the staged Node 24.22.2 x64 runtime and the exact
+  loaded prebuilt `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d`, reusing its
+  synthetic state, authority, stdio caller and synthetic transport, with one added step that abruptly
+  terminates the owning candidate broker before the existing `get_approval` retrieval. It must remain
+  a single run with owned scratch/loopback and whole-tree teardown. It was not run here because the
+  existing maintained path cannot exercise that journey and a weaker substitute is not permitted. No
+  terminal before/after, single-writer/poller or cleanup evidence is claimed. Next action: CoS/user
+  decision on that bounded maintained-path extension, or an explicit recorded disposition that keeps
+  16.1 unrun and never counted as passed. The earlier missing-runtime blocker is closed: the staged
+  portable runtime and the exact 78,336-byte prebuilt are present and unchanged.
 
 ## 17. Independent candidate review
 
@@ -912,6 +945,8 @@ failed. Until then it stays unverified.
 Deferred / unrun (never counted as passed):
 
 - The separate Windows-restart acceptance case. Row 16 covers only abrupt broker interruption.
+- The single isolated abrupt-broker-interruption proof (16.1) is Blocked / unrun and is never counted
+  as passed. No substitute scenario was run, and no waiver, skip or permission bypass is recorded.
 - A real OpenCode client and the user's installed package.
 - Recovery on other Windows or Node versions, emulation, redirected storage, or other platforms.
 - Reproducing the native prebuilt on a second host or toolchain, and npm publish or package
@@ -950,7 +985,11 @@ credential admission (3, 9).
 
 ## Actual and anticipated blockers
 
-- Actual blocker for the current row: none. Row 13.1 built the Windows x64 prebuilt from the
+- Actual blocker for the current row (16.1): no existing maintained path can exercise the required
+  native Windows interruption-and-recovery journey, so the row is Blocked / unrun. See row 16.1 for
+  the exact missing observation, the assessed maintained candidates and the smallest viable
+  maintained-path extension. The staged Node 24.22.2 runtime and the exact prebuilt remain present.
+  Row 13.1 built the Windows x64 prebuilt from the
   verified portable Node 24.22.2 input with MSVC 14.51.36231, and row 14.1 admitted exactly that
   artifact in the package `files` allowlist and the installed-byte digest, with the dry-run listing
   verified. Rows 14.1 and 15.1 are Done, so Current is 16.1. Earlier evidence retained: row 12.1 on
@@ -973,9 +1012,10 @@ credential admission (3, 9).
   now runs only through the bound native replacement, and a missing binding refuses. Rows 2-6
   supplied valid provenance, enrollment, lock, participating record and admission evidence; that
   evidence is retained.
-- Anticipated blocker for row 16 (15.1 no longer blocked): the verified portable Node 24.22.2 input
-  is staged and the clean prebuilt load passed in 15.1, so row 16.1 keeps only its own authorization
-  and single-run limits. Locally present toolchain: Visual Studio Build Tools 2026 / MSVC
+- Row 16 runtime and load prerequisites are closed: the verified portable Node 24.22.2 input is
+  staged and the clean prebuilt load passed in 15.1. The remaining row 16.1 blocker is the absent
+  maintained path for the native Windows interruption-and-recovery journey; see row 16.1. Locally
+  present toolchain: Visual Studio Build Tools 2026 / MSVC
   14.51.36231. Unverified and never passed here: the single isolated interruption proof (16.1), a
   real broker and restart, and the native lock, launch and restart behavior of the artifact. The
   retained `.scratch` input and `.scratch/native-ownership-build/` outputs are ignored and are
