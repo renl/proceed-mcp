@@ -434,7 +434,11 @@ content.
   coordinates cancellation and *submission* at the broker admission boundary and adds "If a
   replacement was submitted and its outcome is unknown at settlement, report uncertainty"; the
   delta scenario `Startup ends at its original deadline` binds only an attempt that "has not
-  initiated replacement". The parent event loop is the single serialization point: a grant issued
+  initiated replacement". The design evidence plan separates the two cases explicitly: "assert no
+  late replacement, journal open or poll" covers work not submitted before settlement, and "After a
+  submitted replacement with unknown result, assert uncertainty and no rollback claim" covers the
+  granted-but-unconfirmed commit observed here. The parent event loop is the single serialization
+  point: a grant issued
   while the attempt is active is that boundary's submission, and cancellation after it did not win
   that boundary. Every later boundary needs a fresh decision that `ensureActive` denies, and
   `ensureActive` throws `startupUncertain()` (`BROKER_RECOVERY_UNCERTAIN`) for later cancellation
