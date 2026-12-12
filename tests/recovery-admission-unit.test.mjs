@@ -168,6 +168,12 @@ const hooks = registerHooks({
   },
 });
 const { awaitSecureAvailability } = await import('../src/broker/availability.js');
+// Row 16.0: the normal-MCP adoption cache and its trusted pre-send classification
+// are portable production modules, so these cases use the real gate and the real
+// transport classifier rather than the availability test doubles above.
+const { createAdoptionGate } = await import('../src/broker/adoption-gate.js');
+const { LocalRequestError, SecureChannelError, handshakeFailure, isDefinitePreSendRefusal } =
+  await import('../src/http/local-client.js');
 
 const originalPerformance = Object.getOwnPropertyDescriptor(globalThis, 'performance');
 const originalSetTimeout = globalThis.setTimeout;
@@ -756,4 +762,161 @@ test('concurrent callers reuse the authenticated live holder without replacing i
   assert.equal(fake.recoveryLaunches.length, 0, 'a live holder is never replaced');
   assert.equal(fake.probes.length, 0, 'reuse never probes occupancy');
   assert.deepEqual(fake.records[0].bytes, record.bytes, 'the matching record is untouched');
+});
+
+// Row 16.0 (R1, design `Normal MCP startup and recovery` step 2): the adopted
+// record is not sticky. After the adopted broker is gone, the next normal call on
+// the same adapter must discover once and return that call's outcome, while a call
+// that may already have reached a broker is never replayed.
+const successor = {
+  ...record,
+  path: '/synthetic/ownership',
+  instance: 'c'.repeat(32),
+  pid: 6789,
+  bytes: Buffer.from('synthetic successor identity'),
+};
+
+function gateHarness({ attempts, responses }) {
+  const started = [];
+  const dispatched = [];
+  const gate = createAdoptionGate({
+    startAttempt: () => {
+      const next = attempts.shift();
+      started.push(next);
+      return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+    },
+  });
+  const client = {
+    request: (...args) => {
+      dispatched.push(args);
+      const next = responses.shift();
+      return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+    },
+  };
+  return { gate, started, dispatched, gated: gate.gateClient(client) };
+}
+
+const staleRefusal = () => handshakeFailure({ code: 'ECONNREFUSED' }, false);
+
+test('a definite pre-send refusal discards the stale adoption and the same call recovers once', async () => {
+  const outcome = { status: 200, body: { request_id: 'req_synthetic', status: 'resolved' } };
+  const { gate, started, dispatched, gated } = gateHarness({
+    attempts: [record, successor],
+    responses: [staleRefusal(), outcome],
+  });
+  assert.equal(await gate.availability.acquire(), record, 'the adapter adopted the first broker');
+  const result = await gated.request('GET', '/v1/requests/req_synthetic');
+  assert.equal(result, outcome, 'the same call returns the recovered outcome');
+  assert.equal(started.length, 2, 'exactly one bounded recovery attempt ran for the call');
+  assert.equal(dispatched.length, 2, 'the call dispatched once before and once after recovery');
+  assert.equal(await gate.availability.acquire(), successor, 'the successor becomes the adoption');
+  assert.equal(started.length, 2, 'adopting the successor starts no further attempt');
+});
+
+test('a successful exchange starts no second attempt', async () => {
+  const outcome = { status: 200, body: { local_ready: true } };
+  const { gate, started, dispatched, gated } = gateHarness({
+    attempts: [record],
+    responses: [outcome],
+  });
+  await gate.availability.acquire();
+  assert.equal(await gated.request('GET', '/v1/ready'), outcome);
+  assert.equal(started.length, 1, 'no discovery follows a successful dispatch');
+  assert.equal(dispatched.length, 1, 'the call is dispatched exactly once');
+});
+
+test('an uncertain post-send failure and a conflict are never replayed', async () => {
+  const uncertain = new SecureChannelError(
+    'BROKER_UNAVAILABLE',
+    'the secure broker did not answer in time',
+  );
+  const from = (failure) => gateHarness({ attempts: [record], responses: [failure] });
+
+  const first = from(uncertain);
+  await first.gate.availability.acquire();
+  await assert.rejects(
+    first.gated.request('GET', '/v1/requests/req_synthetic'),
+    (error) => error === uncertain,
+  );
+  assert.equal(first.started.length, 1, 'no discovery replaces an uncertain dispatch');
+  assert.equal(first.dispatched.length, 1, 'the call is not replayed');
+  assert.equal(await first.gate.availability.acquire(), record, 'the adoption is kept');
+
+  const conflict = new SecureChannelError(
+    'BROKER_INSTANCE_CONFLICT',
+    'the listener could not prove the expected secure channel',
+  );
+  const second = from(conflict);
+  await second.gate.availability.acquire();
+  await assert.rejects(
+    second.gated.request('GET', '/v1/requests/req_synthetic'),
+    (error) => error === conflict,
+  );
+  assert.equal(second.started.length, 1, 'a conflict never retargets or rediscover');
+  assert.equal(second.dispatched.length, 1, 'a conflicting dispatch is not replayed');
+});
+
+test('a second pre-send refusal ends the call without a retry loop', async () => {
+  const { gate, started, dispatched, gated } = gateHarness({
+    attempts: [record, successor],
+    responses: [staleRefusal(), staleRefusal()],
+  });
+  await gate.availability.acquire();
+  await assert.rejects(gated.request('GET', '/v1/ready'), (error) =>
+    isDefinitePreSendRefusal(error),
+  );
+  assert.equal(started.length, 2, 'one recovery attempt, never a loop');
+  assert.equal(dispatched.length, 2, 'the call dispatches at most twice');
+});
+
+test('a failed bounded attempt is reported through the call and a later call may try again', async () => {
+  const failure = blockedPrerequisite(
+    'the broker did not become ready within the startup deadline (BROKER_STARTUP_TIMEOUT)',
+    'BROKER_STARTUP_TIMEOUT',
+  );
+  const outcome = { status: 200, body: {} };
+  const { gate, started, gated } = gateHarness({
+    attempts: [failure, record],
+    responses: [outcome],
+  });
+  await assert.rejects(
+    gated.request('GET', '/v1/ready'),
+    (error) =>
+      error instanceof LocalRequestError &&
+      error.code === 'BROKER_STARTUP_TIMEOUT' &&
+      error.explicitFile === false,
+  );
+  assert.equal(await gated.request('GET', '/v1/ready'), outcome);
+  assert.equal(started.length, 2, 'the later normal call starts a fresh bounded attempt');
+});
+
+test('the pre-send classification is limited to a connection that never reached TCP', () => {
+  assert.equal(isDefinitePreSendRefusal(handshakeFailure({ code: 'ECONNREFUSED' }, false)), true);
+  assert.equal(isDefinitePreSendRefusal(handshakeFailure({ code: 'EHOSTUNREACH' }, false)), true);
+  assert.equal(isDefinitePreSendRefusal(handshakeFailure({ code: 'ECONNRESET' }, true)), false);
+  assert.equal(
+    isDefinitePreSendRefusal(
+      new SecureChannelError('BROKER_UNAVAILABLE', 'the broker is not reachable'),
+    ),
+    false,
+    'a post-send transport failure is unclassified and never replayed',
+  );
+  assert.equal(
+    isDefinitePreSendRefusal(new SecureChannelError('BROKER_INSTANCE_CONFLICT', 'mismatch')),
+    false,
+  );
+  assert.equal(isDefinitePreSendRefusal(null), false);
+});
+
+test('normal MCP startup wires the adoption gate and keeps no sticky adopted cache', () => {
+  assert.equal(mainSource.includes('adoptedAvailability'), false, 'the sticky cache is gone');
+  assert.ok(
+    mainSource.includes("import { createAdoptionGate } from '../broker/adoption-gate.js';"),
+    'the adapter imports the portable gate',
+  );
+  const mcp = mainSource.indexOf('async function runMcp(');
+  const status = mainSource.indexOf('async function runStatus(');
+  const body = mainSource.slice(mcp, status);
+  assert.ok(body.includes('createAdoptionGate('), 'the normal MCP startup builds the gate');
+  assert.ok(body.includes('explicitFile: file !== undefined'), 'the adapter keeps its selection');
 });

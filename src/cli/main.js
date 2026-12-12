@@ -33,18 +33,17 @@ import {
   prepareOwnershipLaunch,
   readBootstrapFrame,
 } from '../state/native-launch.js';
+import { createAdoptionGate } from '../broker/adoption-gate.js';
 import { createLaunchAdmission, launchAttemptFrom } from '../broker/launch-admission.js';
 import { lifecycleEnvelopeProblem } from '../broker/lifecycle-envelope.js';
 import {
   credentialRepairGuidance,
   environmentCredentialGuidance,
-  startupToolFailure,
   ENVIRONMENT_CREDENTIAL_PROVENANCE,
 } from '../broker/startup-failure.js';
 import {
   createSecureLocalClient,
   secureExchange,
-  LocalRequestError,
   SecureChannelError,
 } from '../http/local-client.js';
 import { createToolExecutor } from '../mcp/execution.js';
@@ -298,27 +297,9 @@ async function secureRecordOrThrow(lockFile) {
 // the adapter's fixed mapping still publishes the safe command template; the
 // underlying exception, child or TLS text is never forwarded. The parent's own
 // explicit-file selection travels on the error, so the fixed credential guidance
-// is conditional without the adapter inspecting the file.
-function gateClient(client, availability, { explicitFile = false } = {}) {
-  return {
-    async request(...args) {
-      try {
-        await availability.acquire();
-      } catch (error) {
-        // The failed attempt is reported through this call; a later normal call
-        // may then start a fresh bounded attempt.
-        availability.reportFailure();
-        throw new LocalRequestError(
-          error?.code ?? 'BROKER_UNAVAILABLE',
-          startupToolFailure(error, { explicitFile }).message,
-          { explicitFile, credentialProvenance: error?.credentialProvenance ?? null },
-        );
-      }
-      return client.request(...args);
-    },
-  };
-}
-
+// is conditional without the adapter inspecting the file. The adoption cache and
+// its pre-send refresh live in the portable gate module; this adapter only supplies
+// the bounded attempt starter and its own explicit-file selection.
 function packageEntryPoint() {
   const entry = process.argv[1];
   if (typeof entry === 'string' && entry !== '') return resolve(entry);
@@ -1019,10 +1000,9 @@ async function runMcp(argv, { env }) {
   // wait on the same bounded attempt, an authenticated record is reused, and a
   // later normal call starts a fresh bounded attempt once the previous attempt has
   // settled as failed and that failure has been reported. Retained-record recovery
-  // is admitted only through this normal configured MCP startup.
-  let adoptedAvailability = null;
-  let currentAttempt = null;
-  let failureReported = false;
+  // is admitted only through this normal configured MCP startup. The cache also
+  // drops a stale adopted record when a call's own pre-dispatch check proves that
+  // nothing was sent, so that call can discover once instead of failing forever.
   const startAttempt = () =>
     awaitSecureAvailability({
       lockFile: paths.brokerLockFile,
@@ -1044,38 +1024,14 @@ async function runMcp(argv, { env }) {
           deadlineTicks,
         }),
     });
-  const acquireAvailability = () => {
-    if (adoptedAvailability !== null) return Promise.resolve(adoptedAvailability);
-    if (currentAttempt !== null) {
-      // A failed attempt that no call has reported yet is reported first; only a
-      // later call clears it and starts again, so one call never double-launches.
-      if (!failureReported) return currentAttempt;
-      currentAttempt = null;
-      failureReported = false;
-    }
-    const pending = startAttempt();
-    currentAttempt = pending;
-    pending.then(
-      (record) => {
-        adoptedAvailability = record;
-        if (currentAttempt === pending) currentAttempt = null;
-      },
-      () => {
-        if (currentAttempt === pending) failureReported = false;
-      },
-    );
-    return pending;
-  };
-  const availability = {
-    acquire: acquireAvailability,
-    reportFailure() {
-      if (currentAttempt !== null) failureReported = true;
-    },
-  };
+  const { availability, gateClient } = createAdoptionGate({
+    startAttempt,
+    explicitFile: file !== undefined,
+  });
   // Begin the first attempt at adapter launch so discovery never waits for the
   // first broker-dependent call. A failure is reported through that call, never as
   // a process crash during initialization.
-  acquireAvailability().catch(() => {});
+  availability.acquire().catch(() => {});
 
   const client = gateClient(
     createSecureLocalClient({
@@ -1087,8 +1043,6 @@ async function runMcp(argv, { env }) {
       // remainder per request would shrink toward zero and refuse a healthy exchange.
       timeoutMs: remainingStartupBudget(attemptStart),
     }),
-    availability,
-    { explicitFile: file !== undefined },
   );
   // The waiting call is caller-bounded: it installs no product-internal exchange
   // deadline, because one broker poll turnover is slower than an ordinary management
@@ -1100,8 +1054,6 @@ async function runMcp(argv, { env }) {
       token: credential,
       mode: 'caller',
     }),
-    availability,
-    { explicitFile: file !== undefined },
   );
 
   // The executor owns this adapter's private registration: it is created lazily by

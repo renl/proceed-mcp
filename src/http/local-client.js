@@ -181,8 +181,25 @@ export function createLocalClient({ port, token, timeoutMs = LOCAL_REQUEST_TIMEO
   };
 }
 
-function unavailableChannel(message) {
-  return new SecureChannelError('BROKER_UNAVAILABLE', message);
+// A definite pre-send refusal is a connection that never reached TCP, so no byte
+// of any request can have left this process. It is the only transport outcome a
+// caller may treat as "nothing was sent" and reuse for a fresh dispatch. Any
+// failure after a connection exists keeps its ambiguous or conflicting class.
+function unavailableChannel(message, preSend = false) {
+  const error = new SecureChannelError('BROKER_UNAVAILABLE', message);
+  if (preSend) error.preSend = true;
+  return error;
+}
+
+// Shared classification for the normal-MCP pre-dispatch gate. It deliberately
+// excludes cancellation, expiry and every post-connection failure: a call that may
+// already have reached a broker is never replayed.
+export function isDefinitePreSendRefusal(error) {
+  return (
+    error instanceof SecureChannelError &&
+    error.code === 'BROKER_UNAVAILABLE' &&
+    error.preSend === true
+  );
 }
 
 function conflictingChannel(message) {
@@ -191,14 +208,16 @@ function conflictingChannel(message) {
 
 // A connection that never reached TCP is one the broker has not started yet; an
 // established connection that cannot complete the expected handshake is an
-// endpoint this product cannot authenticate.
-function handshakeFailure(error, tcpConnected) {
+// endpoint this product cannot authenticate. The first case is also the definite
+// pre-send refusal: a request that never reached TCP cannot have delivered any
+// tool call, so a caller may discard a stale adopted record and discover once.
+export function handshakeFailure(error, tcpConnected) {
   const code = error?.code;
   if (
     !tcpConnected &&
     (code === 'ECONNREFUSED' || code === 'EHOSTUNREACH' || code === 'ENETUNREACH')
   ) {
-    return unavailableChannel('the broker is not reachable');
+    return unavailableChannel('the broker is not reachable', true);
   }
   return conflictingChannel('the listener could not prove the expected secure channel');
 }
@@ -252,11 +271,12 @@ function openSecureSocket({ port, psk, timeoutMs, signal = undefined }) {
     if (timeoutMs !== undefined) {
       timer = setTimeout(
         () => {
-          finish(
-            tcpConnected
-              ? conflictingChannel('the secure channel did not establish in time')
-              : unavailableChannel('the broker is not reachable'),
-          );
+          if (tcpConnected) {
+            finish(conflictingChannel('the secure channel did not establish in time'));
+            return;
+          }
+          // No TCP connection means no request byte can have been sent.
+          finish(unavailableChannel('the broker is not reachable', true));
         },
         Math.max(1, timeoutMs),
       );
