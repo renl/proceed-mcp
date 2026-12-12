@@ -281,8 +281,8 @@ content.
   fail closed and the ordinary clean-start path still requires verified enrollment and the held
   lifetime lock before publication. `node --test tests/recovery-replacement-unit.test.mjs` -> 8/8
   pass. `node --experimental-test-module-mocks --test tests/windows-storage-node-unit.test.mjs` ->
-  99/99 pass (4 new replacement cases: one replacement, changed record refusal, legacy refusal, and
-  the runtime replacement seam). Focused affected:
+  99/99 pass (the new runtime replacement test plus changed-record and legacy-record refusal
+  subtests; 4 new reported records over the prior 95). Focused affected:
   `node --test tests/recovery-replacement-unit.test.mjs tests/participating-record-unit.test.mjs
   tests/lifetime-lock-unit.test.mjs tests/enrollment-unit.test.mjs
   tests/recovery-admission-unit.test.mjs` -> 67/67 pass. Adjacent:
