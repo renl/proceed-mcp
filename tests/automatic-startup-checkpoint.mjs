@@ -463,20 +463,34 @@ async function windowsInterruptionProof() {
   );
 
   detail.phase = 'before-state';
+  // lifetime.lock is intentionally held no-share while its broker runs, so it
+  // cannot be read before the abrupt loss. Its only content is the persisted
+  // generation; the byte-identical enrollment record and the authenticated
+  // participating record carry the same generation and both identities.
   const preserved = [
     'enrollment.json',
-    'lifetime.lock',
     'config.json',
     'credentials/control.token',
     'credentials/owner.alice.token',
-    'journal.log',
   ];
   const before = {};
   for (const name of preserved) before[name] = await readFile(join(statePath, name));
+  const recordBefore = await participatingLock(statePath);
+  assert.ok(
+    recordBefore.bytes.equals(firstLock.bytes),
+    'authenticated participating record unchanged before loss',
+  );
+  const participationBefore = recordBefore.participation;
+  assert.equal(
+    JSON.parse(before['enrollment.json'].toString('utf8')).lifetime.generation,
+    participationBefore.generation,
+    'enrolled generation matches the authenticated participating record',
+  );
+  const journalBefore = await readFile(join(statePath, 'journal.log'));
   const credentialBefore = await readFile(credential);
   const sendMessageBefore = telegram.calls.filter((entry) => entry.method === 'sendMessage').length;
   const occurrences = (text) => (text.match(new RegExp(terminalBefore.decision_id, 'g')) ?? []).length;
-  const decisionBefore = occurrences(before['journal.log'].toString('utf8'));
+  const decisionBefore = occurrences(journalBefore.toString('utf8'));
   assert.ok(decisionBefore > 0, 'committed decision is durable before loss');
 
   detail.phase = 'exact-identity';
@@ -570,25 +584,29 @@ async function windowsInterruptionProof() {
   assert.equal(postReady.body.paired, true, 'pairing retained');
   assert.equal(
     postLock.participation.generation,
-    firstLock.participation.generation,
+    participationBefore.generation,
     'generation retained',
   );
-  assert.equal(postLock.participation.release, firstLock.participation.release, 'release retained');
+  assert.equal(
+    postLock.participation.release,
+    participationBefore.release,
+    'release retained',
+  );
   assert.deepEqual(
     postLock.participation.state_identity,
-    firstLock.participation.state_identity,
+    participationBefore.state_identity,
     'state identity retained',
   );
   assert.deepEqual(
     postLock.participation.lock_identity,
-    firstLock.participation.lock_identity,
+    participationBefore.lock_identity,
     'lock identity retained',
   );
   assert.notEqual(postLock.instance, firstLock.instance, 'successor published a new instance');
   assert.equal(postLock.port, port, 'same configured port');
   assert.ok(processAlive(postLock.pid), 'successor is alive');
   assert.equal(processAlive(firstLock.pid), false, 'prior broker is gone');
-  for (const name of preserved.slice(0, 5))
+  for (const name of preserved)
     assert.ok(
       (await readFile(join(statePath, name))).equals(before[name]),
       `${name} is unchanged`,
@@ -596,7 +614,7 @@ async function windowsInterruptionProof() {
   assert.ok((await readFile(credential)).equals(credentialBefore), 'credential file unchanged');
   const journalAfter = await readFile(join(statePath, 'journal.log'), 'utf8');
   assert.ok(
-    journalAfter.startsWith(before['journal.log'].toString('utf8')),
+    journalAfter.startsWith(journalBefore.toString('utf8')),
     'committed history is preserved as a prefix',
   );
   assert.equal(occurrences(journalAfter), decisionBefore, 'no duplicate decision or receipt');
