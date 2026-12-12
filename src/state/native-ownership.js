@@ -6,10 +6,11 @@
 // This module never imports the native binary at module load, so other platforms
 // keep ordinary non-enrolled behavior without a Windows-only import.
 //
-// One artifact provides both operations: the lifetime lock open/close pair and
-// the bound ownership-record replacement. A binary that lacks either export is
-// refused, so enrolled startup and recovery never fall back to a pathname
-// rename or an unguarded start.
+// One artifact provides three operations: the lifetime lock open/close pair, the
+// bound ownership-record replacement, and the exact-child launch that creates and
+// transfers one shared effect-claim cell. A binary that lacks any export is
+// refused, so enrolled startup and recovery never fall back to a pathname rename,
+// an unbound spawn or an unguarded start.
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { blockedPrerequisite } from '../errors.js';
@@ -20,6 +21,7 @@ const REQUIRED_EXPORTS = Object.freeze([
   ['open', 'openLifetimeLock'],
   ['close', 'closeLifetimeLock'],
   ['replace', 'replaceOwnershipRecord'],
+  ['launch', 'launchOwnershipChild'],
 ]);
 
 export function nativeOwnershipPath() {
@@ -64,7 +66,7 @@ export function loadNativeOwnershipAdapter({
   for (const [, exportName] of REQUIRED_EXPORTS) {
     if (typeof addon[exportName] !== 'function') {
       throw unavailable(
-        `the admitted native lifetime lock at ${binaryPath} does not export ${exportName}; enrolled startup and recovery are refused without a pathname fallback (LIFETIME_LOCK_UNAVAILABLE)`,
+        `the admitted native lifetime lock at ${binaryPath} does not export ${exportName}; enrolled startup and recovery are refused without a pathname or unbound-spawn fallback (LIFETIME_LOCK_UNAVAILABLE)`,
       );
     }
   }
@@ -72,6 +74,7 @@ export function loadNativeOwnershipAdapter({
     open: addon.openLifetimeLock,
     close: addon.closeLifetimeLock,
     replace: addon.replaceOwnershipRecord,
+    launch: addon.launchOwnershipChild,
     binaryPath,
   });
 }

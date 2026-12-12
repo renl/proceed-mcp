@@ -23,6 +23,16 @@
 // is renamed, and a failure rejects the attempt instead of falling back. The
 // directory flush is a publication attempt, not proof of persistence across a
 // Windows restart.
+//
+// A third export launches the exact broker child for one automatic attempt. It
+// creates one unnamed, bounded, non-executable shared cell, publishes the already
+// built effect-claim image (body before magic), starts the child detached with
+// CreateProcessW, duplicates only the section handle and a SYNCHRONIZE-only
+// parent process handle into that child, and writes one bounded private bootstrap
+// frame to the child's stdin. No raw handle value travels in the command line or
+// the environment, the lifetime-lock handle is never inherited or duplicated, and
+// the parent never waits for launch I/O or child exit. Source only in this
+// checkpoint: no build, load or native behavior is claimed here.
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
 #endif
@@ -966,20 +976,511 @@ napi_value ReplaceOwnershipRecord(napi_env env, napi_callback_info info) {
   return result;
 }
 
+// ---------------------------------------------------------------------------
+// Exact-child native launch and shared-cell transfer (row 8.2).
+//
+// One unnamed section of exactly 64 bytes is created with PAGE_READWRITE only, so
+// the cell is never executable. The launching attempt already built the complete
+// 8.1 claim image; this export publishes it body-before-magic into the fresh
+// section before any child exists. The exact child is started suspended, received
+// only the section handle and a SYNCHRONIZE-only parent process handle through
+// DuplicateHandle, and reads one bounded bootstrap frame from stdin. Nothing is
+// written to the command line or the environment, no other handle is inheritable,
+// and the parent closes its process and thread handles without waiting.
+// ---------------------------------------------------------------------------
+
+constexpr DWORD kCellBytes = 64;
+constexpr DWORD kCellMagic = 0x31435250;  // 'PRC1', matches src/broker/effect-claim.js
+constexpr DWORD kCellVersion = 1;
+constexpr size_t kCellControlOffset = 0;
+constexpr size_t kCellMagicOffset = 4;
+constexpr size_t kCellVersionOffset = 8;
+constexpr size_t kCellAttemptOffset = 16;
+constexpr size_t kCellAttemptBytes = 16;
+constexpr size_t kMaxChildArguments = 64;
+constexpr size_t kMaxChildArgumentChars = 4096;
+constexpr size_t kMaxChildCommandLineChars = 32767;
+constexpr DWORD kFrameMagic = 0x46425850;  // 'PXBF' in little-endian order
+constexpr WORD kFrameVersion = 1;
+constexpr DWORD kFrameBytes = 48;
+
+#pragma pack(push, 1)
+// body-before-magic publication and the child-local handles the private frame
+// carries. Only these two handles are transferred into the child.
+struct BootstrapFrame {
+  uint32_t magic;
+  uint16_t version;
+  uint16_t reserved;
+  uint32_t byte_length;
+  uint32_t reserved2;
+  uint64_t section_handle;
+  uint64_t parent_handle;
+  uint8_t attempt[kCellAttemptBytes];
+};
+#pragma pack(pop)
+static_assert(sizeof(BootstrapFrame) == kFrameBytes, "the bootstrap frame is bounded to 48 bytes");
+static_assert(offsetof(BootstrapFrame, section_handle) == 16, "the section handle follows the header");
+static_assert(offsetof(BootstrapFrame, parent_handle) == 24, "the parent handle follows the section");
+static_assert(offsetof(BootstrapFrame, attempt) == 32, "the attempt identity ends the frame");
+
+bool IsWindowsAbsolutePath(const std::wstring& path) {
+  if (path.size() >= 3) {
+    const wchar_t drive = path[0];
+    const bool letter = (drive >= L'A' && drive <= L'Z') || (drive >= L'a' && drive <= L'z');
+    if (letter && path[1] == L':' && (path[2] == L'\\' || path[2] == L'/')) return true;
+  }
+  return path.size() >= 2 && path[0] == L'\\' && path[1] == L'\\';
+}
+
+bool ValidArgument(const std::wstring& argument) {
+  if (argument.size() > kMaxChildArgumentChars) return false;
+  return argument.find(L'\0') == std::wstring::npos;
+}
+
+// MSVCRT command-line quoting: a backslash is literal unless it precedes a quote,
+// where it must be doubled. The child parses its own arguments; no value is added
+// that the caller did not supply.
+void QuoteArgument(const std::wstring& argument, std::wstring* out) {
+  out->push_back(L'"');
+  size_t backslashes = 0;
+  for (const wchar_t candidate : argument) {
+    if (candidate == L'\\') {
+      ++backslashes;
+      continue;
+    }
+    if (candidate == L'"') {
+      out->append(backslashes * 2 + 1, L'\\');
+      out->push_back(L'"');
+      backslashes = 0;
+      continue;
+    }
+    out->append(backslashes, L'\\');
+    backslashes = 0;
+    out->push_back(candidate);
+  }
+  out->append(backslashes * 2, L'\\');
+  out->push_back(L'"');
+}
+
+bool ReadChildArguments(napi_env env, napi_value value, std::vector<std::wstring>* out) {
+  bool is_array = false;
+  if (napi_is_array(env, value, &is_array) != napi_ok || !is_array) return false;
+  uint32_t length = 0;
+  if (napi_get_array_length(env, value, &length) != napi_ok || length > kMaxChildArguments) {
+    return false;
+  }
+  for (uint32_t index = 0; index < length; ++index) {
+    napi_value item;
+    if (napi_get_element(env, value, index, &item) != napi_ok) return false;
+    napi_valuetype type;
+    if (napi_typeof(env, item, &type) != napi_ok || type != napi_string) return false;
+    std::wstring argument;
+    if (!GetWide(env, item, &argument) || !ValidArgument(argument)) return false;
+    out->push_back(argument);
+  }
+  return true;
+}
+
+int HexDigit(char value) {
+  if (value >= '0' && value <= '9') return value - '0';
+  if (value >= 'a' && value <= 'f') return value - 'a' + 10;
+  if (value >= 'A' && value <= 'F') return value - 'A' + 10;
+  return -1;
+}
+
+bool AttemptBytes(const std::string& attempt, unsigned char* out) {
+  if (attempt.size() != kCellAttemptBytes * 2) return false;
+  for (size_t index = 0; index < kCellAttemptBytes; ++index) {
+    const int high = HexDigit(attempt[index * 2]);
+    const int low = HexDigit(attempt[index * 2 + 1]);
+    if (high < 0 || low < 0) return false;
+    out[index] = static_cast<unsigned char>((high << 4) | low);
+  }
+  return true;
+}
+
+struct LaunchResources {
+  HANDLE section = nullptr;
+  void* view = nullptr;
+  HANDLE stdin_read = nullptr;
+  HANDLE stdin_write = nullptr;
+  HANDLE null_output = nullptr;
+  HANDLE child = nullptr;
+  HANDLE thread = nullptr;
+  bool child_started = false;
+  bool child_resumed = false;
+  bool view_handed_off = false;
+
+  ~LaunchResources() {
+    if (view != nullptr && !view_handed_off) UnmapViewOfFile(view);
+    if (section != nullptr) CloseHandle(section);
+    if (stdin_read != nullptr) CloseHandle(stdin_read);
+    if (stdin_write != nullptr) CloseHandle(stdin_write);
+    if (null_output != nullptr) CloseHandle(null_output);
+    if (child != nullptr) {
+      // A failure after creation but before the child is resumed must not leave a
+      // suspended orphan. Only this attempt's exact child is terminated, and only
+      // before it can act.
+      if (child_started && !child_resumed) TerminateProcess(child, 1);
+      CloseHandle(child);
+    }
+    if (thread != nullptr) CloseHandle(thread);
+  }
+};
+
+struct CellMapping {
+  unsigned char* view = nullptr;
+};
+
+void CleanupCellMapping(void* data) {
+  auto* mapping = static_cast<CellMapping*>(data);
+  if (mapping == nullptr) return;
+  if (mapping->view != nullptr) UnmapViewOfFile(mapping->view);
+  delete mapping;
+}
+
+bool CellOffset(napi_env env, napi_value value, uint32_t* offset) {
+  if (napi_get_value_uint32(env, value, offset) != napi_ok) return false;
+  if (*offset % 4 != 0) return false;
+  return *offset <= kCellBytes - 4;
+}
+
+napi_value CellReadUInt32(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  void* data = nullptr;
+  uint32_t offset = 0;
+  if (napi_get_cb_info(env, info, &argc, argv, nullptr, &data) != napi_ok || data == nullptr ||
+      argc < 1 || !CellOffset(env, argv[0], &offset)) {
+    Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell read request is out of bounds");
+    return nullptr;
+  }
+  auto* mapping = static_cast<CellMapping*>(data);
+  if (mapping->view == nullptr) {
+    Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell is not mapped");
+    return nullptr;
+  }
+  const LONG value =
+      InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(mapping->view + offset), 0, 0);
+  napi_value result;
+  if (napi_create_uint32(env, static_cast<uint32_t>(value), &result) != napi_ok) return nullptr;
+  return result;
+}
+
+napi_value CellOrUInt32(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
+  void* data = nullptr;
+  uint32_t offset = 0;
+  uint32_t mask = 0;
+  if (napi_get_cb_info(env, info, &argc, argv, nullptr, &data) != napi_ok || data == nullptr ||
+      argc < 2 || !CellOffset(env, argv[0], &offset) ||
+      napi_get_value_uint32(env, argv[1], &mask) != napi_ok) {
+    Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell decision request is out of bounds");
+    return nullptr;
+  }
+  auto* mapping = static_cast<CellMapping*>(data);
+  if (mapping->view == nullptr) {
+    Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell is not mapped");
+    return nullptr;
+  }
+  // One interlocked OR: a later claim compare-and-set on the same control word
+  // either observes CLOSED or wins before it. The parent never reads then writes.
+  const LONG previous =
+      InterlockedOr(reinterpret_cast<volatile LONG*>(mapping->view + offset), static_cast<LONG>(mask));
+  napi_value result;
+  if (napi_create_uint32(env, static_cast<uint32_t>(previous), &result) != napi_ok) return nullptr;
+  return result;
+}
+
+napi_value LaunchOwnershipChild(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 1) {
+    Throw(env, "LAUNCH_INVALID_REQUEST", "the exact-child launch request is required");
+    return nullptr;
+  }
+  napi_valuetype options_type;
+  napi_typeof(env, argv[0], &options_type);
+  if (options_type != napi_object) {
+    Throw(env, "LAUNCH_INVALID_REQUEST", "the exact-child launch request must be an object");
+    return nullptr;
+  }
+
+  napi_value command_value;
+  napi_value args_value;
+  napi_value cwd_value;
+  napi_value attempt_value;
+  napi_value image_value;
+  if (napi_get_named_property(env, argv[0], "command", &command_value) != napi_ok ||
+      napi_get_named_property(env, argv[0], "args", &args_value) != napi_ok ||
+      napi_get_named_property(env, argv[0], "cwd", &cwd_value) != napi_ok ||
+      napi_get_named_property(env, argv[0], "attempt", &attempt_value) != napi_ok ||
+      napi_get_named_property(env, argv[0], "cellImage", &image_value) != napi_ok) {
+    Throw(env, "LAUNCH_INVALID_REQUEST",
+          "command, args, cwd, attempt and cellImage are required");
+    return nullptr;
+  }
+
+  std::wstring command;
+  std::wstring cwd;
+  std::string attempt;
+  std::vector<std::wstring> child_arguments;
+  if (!GetWide(env, command_value, &command) || !GetWide(env, cwd_value, &cwd) ||
+      !GetUtf8(env, attempt_value, &attempt) ||
+      !ReadChildArguments(env, args_value, &child_arguments)) {
+    Throw(env, "LAUNCH_INVALID_REQUEST", "the exact-child command, cwd or arguments are malformed");
+    return nullptr;
+  }
+  if (!IsWindowsAbsolutePath(command) || !IsWindowsAbsolutePath(cwd) ||
+      command.find(L'\0') != std::wstring::npos) {
+    Throw(env, "LAUNCH_INVALID_REQUEST", "the exact-child command and cwd must be absolute paths");
+    return nullptr;
+  }
+  unsigned char attempt_bytes[kCellAttemptBytes] = {};
+  if (!AttemptBytes(attempt, attempt_bytes)) {
+    Throw(env, "LAUNCH_INVALID_REQUEST", "the expected launch attempt identity is malformed");
+    return nullptr;
+  }
+
+  std::string image;
+  if (!GetBufferBytes(env, image_value, &image) || image.size() != kCellBytes) {
+    Throw(env, "LAUNCH_INVALID_REQUEST", "the effect-claim cell image must be exactly 64 bytes");
+    return nullptr;
+  }
+  const auto* image_bytes = reinterpret_cast<const unsigned char*>(image.data());
+  if (image_bytes[kCellControlOffset] != 0 || image_bytes[kCellControlOffset + 1] != 0 ||
+      image_bytes[kCellControlOffset + 2] != 0 || image_bytes[kCellControlOffset + 3] != 0) {
+    Throw(env, "LAUNCH_INVALID_REQUEST", "the effect-claim cell image must start open");
+    return nullptr;
+  }
+  uint32_t image_magic = 0;
+  uint32_t image_version = 0;
+  std::memcpy(&image_magic, image_bytes + kCellMagicOffset, sizeof(image_magic));
+  std::memcpy(&image_version, image_bytes + kCellVersionOffset, sizeof(image_version));
+  if (image_magic != kCellMagic || image_version != kCellVersion) {
+    Throw(env, "LAUNCH_INVALID_REQUEST", "the effect-claim cell image has an unknown format");
+    return nullptr;
+  }
+  if (std::memcmp(image_bytes + kCellAttemptOffset, attempt_bytes, kCellAttemptBytes) != 0) {
+    Throw(env, "LAUNCH_INVALID_REQUEST",
+          "the effect-claim cell image is bound to a different launch attempt");
+    return nullptr;
+  }
+
+  std::wstring command_line;
+  QuoteArgument(command, &command_line);
+  for (const std::wstring& argument : child_arguments) {
+    command_line.push_back(L' ');
+    QuoteArgument(argument, &command_line);
+  }
+  if (command_line.size() >= kMaxChildCommandLineChars) {
+    Throw(env, "LAUNCH_INVALID_REQUEST", "the exact-child command line is too long");
+    return nullptr;
+  }
+
+  LaunchResources resources;
+
+  // One bounded, unnamed section. PAGE_READWRITE grants no execute right; the
+  // mapping the child receives is the same read/write range.
+  resources.section =
+      CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, kCellBytes, nullptr);
+  if (resources.section == nullptr) {
+    Throw(env, "LAUNCH_SECTION_FAILED", "the shared effect-claim section could not be created");
+    return nullptr;
+  }
+  resources.view = MapViewOfFile(resources.section, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, kCellBytes);
+  if (resources.view == nullptr) {
+    Throw(env, "LAUNCH_SECTION_FAILED", "the shared effect-claim section could not be mapped");
+    return nullptr;
+  }
+  auto* cell_bytes = static_cast<unsigned char*>(resources.view);
+  // Publish the body first and the magic last. No child exists yet, so a started
+  // child can never observe a partially published cell.
+  std::memset(cell_bytes, 0, kCellBytes);
+  std::memcpy(cell_bytes + kCellVersionOffset, image_bytes + kCellVersionOffset,
+              kCellBytes - kCellVersionOffset);
+  std::memcpy(cell_bytes + kCellControlOffset, image_bytes + kCellControlOffset, 4);
+  InterlockedExchange(reinterpret_cast<volatile LONG*>(cell_bytes + kCellMagicOffset),
+                      static_cast<LONG>(kCellMagic));
+
+  SECURITY_ATTRIBUTES inheritable{};
+  inheritable.nLength = sizeof(inheritable);
+  inheritable.bInheritHandle = TRUE;
+  if (!CreatePipe(&resources.stdin_read, &resources.stdin_write, &inheritable, 0)) {
+    Throw(env, "LAUNCH_PIPE_FAILED", "the private bootstrap channel could not be created");
+    return nullptr;
+  }
+  if (!SetHandleInformation(resources.stdin_write, HANDLE_FLAG_INHERIT, 0)) {
+    Throw(env, "LAUNCH_PIPE_FAILED", "the private bootstrap channel could not be constrained");
+    return nullptr;
+  }
+  resources.null_output =
+      CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable,
+                  OPEN_EXISTING, 0, nullptr);
+  if (resources.null_output == INVALID_HANDLE_VALUE) {
+    resources.null_output = nullptr;
+    Throw(env, "LAUNCH_PIPE_FAILED", "the child's standard output could not be directed");
+    return nullptr;
+  }
+
+  // The child inherits exactly two handles: the bootstrap read end and NUL. The
+  // lifetime-lock handle is not inheritable and is not in this list.
+  SIZE_T attribute_size = 0;
+  InitializeProcThreadAttributeList(nullptr, 1, 0, &attribute_size);
+  std::vector<unsigned char> attribute_buffer(attribute_size);
+  auto* attribute_list =
+      reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attribute_buffer.data());
+  if (InitializeProcThreadAttributeList(attribute_list, 1, 0, &attribute_size) == FALSE) {
+    Throw(env, "LAUNCH_PROCESS_FAILED", "the exact-child handle set could not be constrained");
+    return nullptr;
+  }
+  HANDLE inherit_list[2] = {resources.stdin_read, resources.null_output};
+  if (!UpdateProcThreadAttribute(attribute_list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit_list,
+                                 sizeof(inherit_list), nullptr, nullptr)) {
+    DeleteProcThreadAttributeList(attribute_list);
+    Throw(env, "LAUNCH_PROCESS_FAILED", "the exact-child handle set could not be constrained");
+    return nullptr;
+  }
+
+  STARTUPINFOEXW startup{};
+  startup.StartupInfo.cb = sizeof(startup);
+  startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  startup.StartupInfo.hStdInput = resources.stdin_read;
+  startup.StartupInfo.hStdOutput = resources.null_output;
+  startup.StartupInfo.hStdError = resources.null_output;
+  startup.lpAttributeList = attribute_list;
+  PROCESS_INFORMATION process{};
+  const DWORD flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | DETACHED_PROCESS;
+  // The exact child, started suspended and detached. No shell is involved and no
+  // environment block or extra value is supplied.
+  const BOOL created =
+      CreateProcessW(command.c_str(), command_line.data(), nullptr, nullptr, TRUE, flags,
+                     /*lpEnvironment=*/nullptr, cwd.c_str(), &startup.StartupInfo, &process);
+  DeleteProcThreadAttributeList(attribute_list);
+  if (!created) {
+    Throw(env, "LAUNCH_PROCESS_FAILED", "the exact broker child could not be started");
+    return nullptr;
+  }
+  resources.child = process.hProcess;
+  resources.thread = process.hThread;
+  resources.child_started = true;
+
+  // Transfer exactly two handles into the child. The section is duplicated for the
+  // mapping the child opens; the parent process is duplicated with SYNCHRONIZE
+  // only, so the child can observe parent loss but cannot act on it.
+  HANDLE child_section = nullptr;
+  if (!DuplicateHandle(GetCurrentProcess(), resources.section, resources.child, &child_section,
+                       FILE_MAP_READ | FILE_MAP_WRITE, FALSE, 0)) {
+    Throw(env, "LAUNCH_TRANSFER_FAILED", "the shared effect-claim section could not be transferred");
+    return nullptr;
+  }
+  HANDLE child_parent = nullptr;
+  if (!DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), resources.child, &child_parent,
+                       SYNCHRONIZE, FALSE, 0)) {
+    Throw(env, "LAUNCH_TRANSFER_FAILED", "the parent lifetime handle could not be transferred");
+    return nullptr;
+  }
+  // The values written in the frame are valid only in the child. The parent never
+  // closes them; it closes its own section, child and thread handles.
+
+  BootstrapFrame frame{};
+  frame.magic = kFrameMagic;
+  frame.version = kFrameVersion;
+  frame.byte_length = kFrameBytes;
+  frame.section_handle = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(child_section));
+  frame.parent_handle = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(child_parent));
+  std::memcpy(frame.attempt, attempt_bytes, kCellAttemptBytes);
+  // One fixed 48-byte write into an empty pipe. It cannot fill the pipe buffer, so
+  // the parent never blocks on launch I/O and never waits for the child to read.
+  DWORD written = 0;
+  if (!WriteFile(resources.stdin_write, &frame, sizeof(frame), &written, nullptr) ||
+      written != sizeof(frame)) {
+    Throw(env, "LAUNCH_FRAME_FAILED", "the private bootstrap frame could not be delivered");
+    return nullptr;
+  }
+  CloseHandle(resources.stdin_write);
+  resources.stdin_write = nullptr;
+
+  // Build the receipt while the child is still suspended, so any failure leaves a
+  // child that cannot act and that the resource guard can terminate.
+  auto* mapping = new CellMapping{cell_bytes};
+  napi_value attempt_result;
+  napi_value pid_result;
+  napi_value frame_result;
+  napi_value handles_result;
+  napi_value section_name;
+  napi_value parent_name;
+  napi_value cell;
+  napi_value cell_length;
+  napi_value read_function;
+  napi_value or_function;
+  napi_value result;
+  bool built =
+      napi_create_object(env, &result) == napi_ok &&
+      napi_create_array_with_length(env, 2, &handles_result) == napi_ok &&
+      napi_create_string_utf8(env, "section", NAPI_AUTO_LENGTH, &section_name) == napi_ok &&
+      napi_create_string_utf8(env, "parent", NAPI_AUTO_LENGTH, &parent_name) == napi_ok &&
+      napi_set_element(env, handles_result, 0, section_name) == napi_ok &&
+      napi_set_element(env, handles_result, 1, parent_name) == napi_ok &&
+      napi_create_string_utf8(env, attempt.c_str(), attempt.size(), &attempt_result) == napi_ok &&
+      napi_create_uint32(env, process.dwProcessId, &pid_result) == napi_ok &&
+      napi_create_uint32(env, kFrameBytes, &frame_result) == napi_ok &&
+      napi_create_object(env, &cell) == napi_ok &&
+      napi_create_uint32(env, kCellBytes, &cell_length) == napi_ok &&
+      napi_create_function(env, "readUInt32", NAPI_AUTO_LENGTH, CellReadUInt32, mapping,
+                           &read_function) == napi_ok &&
+      napi_create_function(env, "orUInt32", NAPI_AUTO_LENGTH, CellOrUInt32, mapping,
+                           &or_function) == napi_ok &&
+      napi_set_named_property(env, cell, "byteLength", cell_length) == napi_ok &&
+      napi_set_named_property(env, cell, "readUInt32", read_function) == napi_ok &&
+      napi_set_named_property(env, cell, "orUInt32", or_function) == napi_ok &&
+      napi_set_named_property(env, result, "attempt", attempt_result) == napi_ok &&
+      napi_set_named_property(env, result, "pid", pid_result) == napi_ok &&
+      napi_set_named_property(env, result, "frameBytes", frame_result) == napi_ok &&
+      napi_set_named_property(env, result, "handles", handles_result) == napi_ok &&
+      napi_set_named_property(env, result, "cell", cell) == napi_ok;
+  if (!built) {
+    delete mapping;
+    Throw(env, "LAUNCH_TRANSFER_FAILED", "the exact-child launch receipt could not be created");
+    return nullptr;
+  }
+  if (ResumeThread(resources.thread) == static_cast<DWORD>(-1)) {
+    delete mapping;
+    Throw(env, "LAUNCH_PROCESS_FAILED", "the exact broker child could not be resumed");
+    return nullptr;
+  }
+  resources.child_resumed = true;
+  if (napi_add_env_cleanup_hook(env, CleanupCellMapping, mapping) != napi_ok) {
+    // The child was resumed but this attempt cannot return a receipt. Stop only
+    // this attempt's exact child before it can act, then refuse.
+    TerminateProcess(resources.child, 1);
+    delete mapping;
+    Throw(env, "LAUNCH_TRANSFER_FAILED", "the exact-child launch receipt could not be created");
+    return nullptr;
+  }
+  resources.view_handed_off = true;
+  return result;
+}
+
 }  // namespace
 
 NAPI_MODULE_INIT() {
   napi_value open_function;
   napi_value close_function;
   napi_value replace_function;
+  napi_value launch_function;
   napi_create_function(env, "openLifetimeLock", NAPI_AUTO_LENGTH, OpenLifetimeLock, nullptr,
                        &open_function);
   napi_create_function(env, "closeLifetimeLock", NAPI_AUTO_LENGTH, CloseLifetimeLock, nullptr,
                        &close_function);
   napi_create_function(env, "replaceOwnershipRecord", NAPI_AUTO_LENGTH, ReplaceOwnershipRecord,
                        nullptr, &replace_function);
+  napi_create_function(env, "launchOwnershipChild", NAPI_AUTO_LENGTH, LaunchOwnershipChild,
+                       nullptr, &launch_function);
   napi_set_named_property(env, exports, "openLifetimeLock", open_function);
   napi_set_named_property(env, exports, "closeLifetimeLock", close_function);
   napi_set_named_property(env, exports, "replaceOwnershipRecord", replace_function);
+  napi_set_named_property(env, exports, "launchOwnershipChild", launch_function);
   return exports;
 }
