@@ -238,6 +238,49 @@ test('the parent grants only while the attempt is active', () => {
   assert.equal(child.sent.at(-1).type, LAUNCH_ADMISSION_DENY);
 });
 
+test('a grant decided while active cannot admit a later boundary after cancellation', async () => {
+  const setup = admission();
+  const child = {
+    sent: [],
+    send(message, callback) {
+      this.sent.push(message);
+      callback?.(null);
+    },
+  };
+  let active = true;
+  const isActive = () => {
+    if (!active) throw new Error('cancelled or expired');
+  };
+
+  const replacement = setup.admission.request('replacement');
+  const request = setup.channel.sent[0];
+  assert.equal(answerLaunchAdmission(request, { attempt: ATTEMPT, child, isActive }), true);
+  const grant = child.sent.at(-1);
+  assert.equal(grant.type, LAUNCH_ADMISSION_GRANT);
+
+  // Cancellation settles after the boundary decision but before the queued grant
+  // reaches the child. That decided boundary is the submission, so it resolves and
+  // the parent settles with uncertainty. Every later named boundary needs a fresh
+  // decision that the cancelled attempt denies, so no journal or worker start is
+  // admitted on the strength of the earlier grant.
+  active = false;
+  setup.setClock(DEADLINE - 1);
+  setup.channel.deliver(grant);
+  await replacement;
+
+  const journal = setup.admission.request('journal');
+  const journalRequest = setup.channel.sent.at(-1);
+  assert.equal(journalRequest.boundary, 'journal');
+  assert.equal(
+    answerLaunchAdmission(journalRequest, { attempt: ATTEMPT, child, isActive }),
+    true,
+  );
+  assert.equal(child.sent.at(-1).type, LAUNCH_ADMISSION_DENY);
+  setup.channel.deliver(child.sent.at(-1));
+  await assert.rejects(journal, { code: 'BROKER_UNAVAILABLE' });
+  assert.equal(setup.scheduler.size, 0, 'each settled boundary releases its timer');
+});
+
 test('the production wiring requires the private channel and has no environment-only fallback', async () => {
   const main = await readFile(new URL('../src/cli/main.js', import.meta.url), 'utf8');
   const runtime = await readFile(new URL('../src/broker/portable-runtime.js', import.meta.url), 'utf8');

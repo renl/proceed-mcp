@@ -14,7 +14,8 @@ task.
 **Status: Step 9 of 22 - Current (`9.1`).** Rows 1-8 Done. Row 8.1 was reopened after
 independent review and corrected: the environment digest and deadline were withdrawn as
 authority, and each automatic attempt now obtains one private call-bound grant per named effect.
-Row 9.1 is Current. Rows 10-22 Not started.
+Row 9.1 is Current. Rows 10-22 Not started. The grant-in-transport versus cancellation ordering
+case raised for 8.1 is resolved with a maintained unit and needs no row reopen.
 
 After `19.1` archives this change, this file moves into the archive and becomes read-only. Receipts
 for `19.2`, `20.1` and `21.1` are recorded on the PR or status log, never by editing archived
@@ -419,8 +420,33 @@ content.
   cross-process IPC timing, the native replacement or reboot persistence, which remain rows 13-16.
   The private channel is one per attempt. No cross-process revocation protocol is introduced: a
   grant is issued only while the attempt is active, and a later boundary needs a fresh grant.
-  Covers R6 and the two named scenarios. Drain and release under exclusion stay in 9.1 and
-  entry-point restrictions in 10.1.
+  **Prerequisite observation - grant in transport across cancellation (resolved, no reopen).**
+  A remaining ordering case was checked: `answerLaunchAdmission` sends GRANT after `ensureActive`,
+  so a GRANT can wait in transport while the parent cancellation settles and then reach the child
+  before only its local deadline. One deterministic unit observation (new case in
+  `tests/launch-admission-unit.test.mjs`, "a grant decided while active cannot admit a later
+  boundary after cancellation") drives the real parent and real child over a manually queued
+  transport: the parent grants `replacement` while active, the caller cancels, then the queued
+  GRANT is delivered at `deadlineAt - 1`. Observed order: the already-decided `replacement`
+  boundary resolves, the next `journal` boundary is denied and rejects `BROKER_UNAVAILABLE`, and
+  each settled boundary releases its timer. This matches the accepted semantics, so the reported
+  risk is disproved. Invariant: `design.md` -> Normal MCP startup and recovery paragraph 6
+  coordinates cancellation and *submission* at the broker admission boundary and adds "If a
+  replacement was submitted and its outcome is unknown at settlement, report uncertainty"; the
+  delta scenario `Startup ends at its original deadline` binds only an attempt that "has not
+  initiated replacement". The parent event loop is the single serialization point: a grant issued
+  while the attempt is active is that boundary's submission, and cancellation after it did not win
+  that boundary. Every later boundary needs a fresh decision that `ensureActive` denies, and
+  `ensureActive` throws `startupUncertain()` (`BROKER_RECOVERY_UNCERTAIN`) for later cancellation
+  or expiry because `recoverySubmitted` is set at the candidate launch. A grant decided after
+  cancellation is impossible: nothing awaits between `isActive()` and `child.send`, and a request
+  observed at a cancelled or expired boundary is denied. No delayed cancellation notice is relied
+  on. Unreachable production recovery stays fail-closed: `startPortableRuntime` refuses without
+  `recovery.replacement.replace`, and `runServe` supplies only `enrollmentAdapterLoader()`, which
+  is null off win32-x64 and otherwise requires the unbuilt prebuilt. Local Node v26.13.0,
+  development feedback only: `node --test tests/launch-admission-unit.test.mjs` -> 12/12 pass.
+  Row 8.1 stays Done and row 9.1 stays Current. Covers R6 and the two named scenarios.
+  Drain and release under exclusion stay in 9.1 and entry-point restrictions in 10.1.
 
 ## 9. Exclusion across operation, drain and release
 
