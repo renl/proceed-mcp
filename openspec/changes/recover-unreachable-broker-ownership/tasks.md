@@ -11,11 +11,11 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 14 of 24 - Current (`12.1`).** Rows 1-7, 8.1, 8.2, 8.3, 9.1, 10.1 and 11.1 Done.
+**Status: Step 15 of 24 - Current (`13.1`).** Rows 1-7, 8.1, 8.2, 8.3, 9.1, 10.1, 11.1 and 12.1 Done.
 Section 8 is split into three independently finishable source results in real prerequisite order:
 the shared effect-claim cell and its synchronous claim protocol (8.1), the exact-child native launch
 that creates and transfers that cell (8.2), and the effect wiring that withdraws the queued IPC grant
-and the safe refusal (8.3). Rows 12.1-24 Not started. Row 11.1 recorded the maintained CI selection
+and the safe refusal (8.3). Rows 13.1-24 Not started. Row 11.1 recorded the maintained CI selection
 decision: the changed existing affected files are already CI-selected, the new units stay local-only
 under the recorded workflow-push denial, and no binding contract requires new CI registration.
 
@@ -660,7 +660,8 @@ before the claim invariants exist.
 
 ## 12. Final local validation evidence
 
-- [ ] 12.1 Run the maintained local checks once on the final pre-archive candidate. Owner: SE. Work:
+- [x] 12.1 Run the maintained local checks once on the final pre-archive candidate. **Done.** Owner:
+  SE. Work:
   run `node node_modules/prettier/bin/prettier.cjs --check .` (restore the pinned dev dependencies
   only if needed), `node scripts/build.mjs`, the affected and new unit files with `node --test`, and
   `openspec validate recover-unreachable-broker-ownership --strict`. Do not repeat a command whose
@@ -672,7 +673,31 @@ before the claim invariants exist.
   Verify: every command exits 0. Record each command, count, exit status and the Node version used.
   No new harness, PowerShell, Windows API or compiler dependency enters the unit set. Covers the
   unchanged baseline checks and the unit-only restriction. Prerequisites: rows 2-11. Blocker: none.
-  This row does not need the pinned runtime.
+  This row does not need the pinned runtime. Evidence on the final pre-archive candidate HEAD
+  `fe6c47b221fe000ff98d0b200401d4922aaca9de` (clean worktree; only `tasks.md` changed since the 10.1
+  source commit `d104ec7`), local Node `v26.13.0`: `node scripts/build.mjs` ->
+  `build: 65 production modules parse; bin target(s) bin/proceed-mcp.js ready`, exit 0. `openspec
+  validate recover-unreachable-broker-ownership --strict` -> `Change
+  'recover-unreachable-broker-ownership' is valid`, exit 0. One grouped `node --test` over the
+  affected and new non-mock files (`enrollment-unit`, `lifetime-lock-unit`,
+  `participating-record-unit`, `recovery-admission-unit`, `recovery-replacement-unit`,
+  `effect-claim-unit`, `native-launch-unit`, `launch-admission-unit`,
+  `authenticated-readiness-deadline`, `concurrent-owner-adapters-unit`,
+  `ordinary-exchange-deadline`, `wait-exchange-deadline`, `local-client-abort`, `portable-wait-unit`)
+  -> tests 287, pass 287, fail 0, exit 0. One grouped `node --experimental-test-module-mocks --test`
+  over `windows-storage-node-unit`, `startup-token-environment` and
+  `cold-start-credential-diagnostic` -> tests 186, pass 186, fail 0, exit 0. Combined 473 passing unit
+  cases, 0 failures, all exit 0. The two documented pre-existing non-CI scheduling spikes
+  (`portable-runtime-scheduling`, `portable-scheduling-callbacks`) are not in the maintained selection
+  and are not rerun. Formatter check `node node_modules/prettier/bin/prettier.cjs --check .` is
+  **unrun**: this worktree has no `node_modules` and no pinned dev dependencies are installed, and no
+  install is authorized in this task. Actual CI formatter scope is `.github/workflows/ci.yml` only
+  (ci.yml line 25 runs prettier on that file), and `ci.yml` is byte-identical to the target-merged
+  content (empty diff over the base), so a full-repo format check is not a CI gate here; it stays
+  unrun and is not counted as passed. The row 20 PR-triggered `ci` check remains the authoritative
+  workflow gate. No native build, compiler, pinned runtime, real state, broker, bot, Telegram,
+  credentials, PR, archive, merge or publish. Covers the unchanged baseline checks and the unit-only
+  restriction; this is development feedback, not pinned-runtime proof.
 
 ## 13. Windows x64 prebuilt build
 
@@ -849,11 +874,14 @@ credential admission (3, 9).
 
 ## Actual and anticipated blockers
 
-- Actual blocker for the current row: none. Row 10.1 is verified above with 29/29 focused unit
-  cases, parse and strict validation. Row 11.1 recorded the maintained CI selection and is Done, so
-  Current is 12.1. The eight new unit files stay local-only under the recorded workflow-push denial.
-  No binding contract requires new CI registration, so this is recorded, not a failed check. Row
-  12.1 is not blocked by the pinned runtime.
+- Actual blocker for the current row: none. Row 12.1 is verified above on the final pre-archive
+  candidate (`fe6c47b`) with 473 grouped unit cases, build parse and strict validation, all exit 0.
+  Row 12.1 is Done, so Current is 13.1. The full-repo formatter check is unrun because no dev
+  dependencies are installed and no install is authorized; it is not a CI gate (CI checks only
+  `ci.yml`), so it is recorded as unrun, not a failure. The eight new unit files stay local-only
+  under the recorded workflow-push denial. No binding contract requires new CI registration, so this
+  is recorded, not a failed check. Row 13.1 is blocked only by the missing pinned runtime and
+  headers below.
 - Recorded prerequisite correction (closed): row 8.3 was reopened after its first Done mark because
   `availability.js` called `launchOwnershipChild` synchronously and the addon ran `CreateProcessW`
   inline in the exported N-API call. The correction prepares the closeable claim first and runs the
@@ -869,7 +897,12 @@ credential admission (3, 9).
   evidence is retained.
 - Anticipated blocker for rows 13-16: the qualified Node 24.22.2 runtime and headers are absent.
   Resolution owner: CoS with user scoped authorization. Resume trigger: the pinned runtime and
-  headers are installed under that authorization.
+  headers are installed under that authorization. Locally present toolchain: Visual Studio Build
+  Tools 2026 / MSVC 14.51.36231. Missing input: the Node 24.22.2 x64 runtime and its matching
+  headers; nvm holds other versions only. An official portable scratch-only path exists but is not
+  acquired here: the official Node.js 24.22.2 win-x64 zip and matching headers tarball can be
+  unzipped under `.scratch/` and used without a global install (target headers via `--nodedir` on the
+  Node-API build). Acquiring or using it needs separate scoped authorization.
 - Anticipated blocker for rows 19.2-20: a workflow-file push may be denied, as a prior one was. This
   branch does not change `.github/workflows/ci.yml`, so the row 19.2 push carries no workflow-file
   change and the recorded workflow-push denial should not trigger. If any push or PR creation is
