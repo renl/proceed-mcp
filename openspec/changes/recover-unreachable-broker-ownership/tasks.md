@@ -3,32 +3,32 @@
 **Finish line:** On a disposable Windows 11 x64 host with the pinned Node.js 24.22.2 x64 runtime and
 local non-redirected NTFS, fresh state created and enrolled by the candidate supports guarded
 recovery. The implementation covers an abrupt broker exit and, separately, an ordinary Windows
-restart: the next normal `proceed_get_approval` call starts exactly one broker on the same state and
-returns the same precommitted terminal representation with pairing, credentials and committed
-authority intact. Authorized evidence in this change is unit and static evidence plus one isolated
-abrupt-interruption proof. The ordinary Windows-restart case, a real OpenCode client and the
-installed package remain separate post-deploy owner obligations and are never counted as passed
-here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
-task.
+restart: after interruption, the next normal configured OpenCode use starts or reuses one ready
+broker on the same state, and the operator completes one new, explicitly authorized approval on the
+same journal and private pairing through the existing waiting-call workflow, which returns the
+matching approval to the originating call. A saved-decision lookup or replay, a clean stop, a
+simulated restart, an open listener or a process launch is not recovery acceptance. Authorized
+evidence in this change is unit and static evidence plus one isolated abrupt-interruption proof. The
+ordinary Windows-restart case, a real OpenCode client and the installed package remain separate
+post-deploy owner obligations and are never counted as passed here. Delivery is one reviewed
+implementation PR containing the CLI archive, with no merge in this task.
 
-**Status: Step 19 of 25 - Current (`16.1`) - blocked after the authorized crash run and two
-diagnostic repetitions.**
-Rows 1-7, 8.1, 8.2, 8.3, 9.1, 10.1, 11.1, 12.1, 13.1, 14.1, 15.1 and 16.0 Done. The test-only
-`lifetime.lock` observer defect was corrected in `3104ffb`, and the one authorized crash case then ran
-once on that clean candidate. The run reached and passed `before-state`, `exact-identity`,
-`abrupt-loss` and `next-connected-adapter-call`: the exact owned broker was killed abruptly, exactly
-one successor start was observed, and the changed state survived. The successor exited before
-`journal-open`, readiness publication or polling, and the same connected adapter's post-loss
-`get_approval` returned a `BROKER_UNAVAILABLE` tool error instead of the committed decision. No
-after-state identity equality, recovered decision, or single-successor readiness/poller evidence
-exists. One separately authorized diagnostic repetition then ran once on the test-only instrumentation
-commit `0816e03`: the successor exited with fixed code 3 (`BLOCKED`), no fixed uncaught code was
-observed, and the adapter tool reason stayed `BROKER_UNAVAILABLE`. The exact blocked prerequisite is
-still not proven, so `16.1` stays blocked. One further authorized diagnostic repetition on
-`5a0148b` added a fixed last-startup-phase field: the successor's last JS-observed boundary was
-`enrollment-access` (exit 3, adapter reason `BROKER_UNAVAILABLE` unchanged). That narrows the block
-to after the enrollment open attempt and before the JS ownership-record open, but it is not recovery
-proof. No rerun was made; `17.1` and later rows are not advanced.
+**Status: Step 19 of 27 - Current (`16.2`). Total 27 executable rows; last row `21.1`.**
+Revised governing revision: `9a6c182a0f57175be14b98d80a44dda42f6a2f36` (the three owner edits to
+`proposal.md`, `design.md` and `specs/opencode-session-continuation/spec.md`), on the accepted
+plan-only revision `f788e9a74e836eed32c3d9b832ab96d2a9b7d070` and target ancestor
+`main@30843c396c3db866c63e8c9ee5bc4e610738b91a`. Rows 1.1-16.0 Done. Row `16.1` is superseded and
+withdrawn: its retained-result acceptance is replaced by the new-approval outcome, and its crash and
+diagnostic evidence is retained as history only. The current step `16.2` addresses the actual
+enrolled successor before readiness: the authorized crash run's successor started once and failed at
+its last JS-observed `enrollment-access` boundary with exit 3, before the JS ownership-record open,
+journal open, readiness publication or polling. That pre-readiness failure, the `lifetime.lock`
+observer correction `3104ffb`, and the two diagnostic repetitions on `0816e03` and `5a0148b` remain
+valid evidence of the failure and are not rerun. Rows 16.3 (native replacement identity/bytes and
+exact-child claim), 16.4 (revised isolated new-approval proof), 17.1 (independent review), 18.1
+(spec-author delta review), 19.1 (authorized CLI archive), 19.2 (one PR), 20.1 (CI) and 21.1
+(closeout) are Not started. The ordinary Windows-restart case stays a deferred post-deploy owner
+obligation with no physical reboot pass here.
 
 Section 8 is split into three independently finishable source results in real prerequisite order:
 the shared effect-claim cell and its synchronous claim protocol (8.1), the exact-child native launch
@@ -62,8 +62,11 @@ content.
 
 - Worktree: `.worktree/implement-recover-unreachable-broker-ownership`
 - Branch: `implement/recover-unreachable-broker-ownership`
-- HEAD: `b9d06507ecaaf29025770e0de2ea671b6a985858` (this checklist commit). The accepted
-  plan-only revision is `f788e9a74e836eed32c3d9b832ab96d2a9b7d070`.
+- Original pickup HEAD: `b9d06507ecaaf29025770e0de2ea671b6a985858` (the first checklist commit). The
+  accepted plan-only revision is `f788e9a74e836eed32c3d9b832ab96d2a9b7d070`. The revised governing
+  revision is `9a6c182a0f57175be14b98d80a44dda42f6a2f36`, which changes only the three owner files
+  in this change and supersedes the earlier acceptance wording; the checklist reconciliation is the
+  next commit on top of it.
 - Target ancestor: `main@30843c396c3db866c63e8c9ee5bc4e610738b91a` (equals `origin/main`). The
   local root `main` is 7 commits behind and dirty, so it is not a baseline.
 - Plan-only commits `badae4290de5465f55f61f492ff6a92ce92fb072` and `f788e9a` add only
@@ -299,7 +302,7 @@ content.
 ## 7. Atomic replacement without an ownership gap
 
 - [x] 7.1 Replace only the exact verified record through a bound native replacement. Owner: SE.
-  **Reopened as the sole Current - prerequisite defect in the first pass.** The first pass completed
+  **Reopened as the then-current prerequisite defect in the first pass.** The first pass completed
   the surrounding checks but left two source gaps against the pinned plan, so its Done mark is
   withdrawn. (a) `replaceExactOwnershipRecord` defaulted to Node's path-based `rename(staged,
   lockFile)`, an unbound pathname operation. (b) No commit-bound publication existed between the
@@ -894,11 +897,14 @@ before the claim invariants exist.
   unrun, and the ordinary Windows restart, real OpenCode client and installed package stay deferred.
   Blocker: none.
 
-- [ ] 16.1 Run the single authorized isolated interruption proof. **Current - blocked after the
-  single authorized crash run. The observer correction `3104ffb` let the run reach and execute the
-  abrupt loss and the post-loss call, but recovery failed: one successor started, exited before
-  journal-open, and the call returned `BROKER_UNAVAILABLE`. No after-state equality, recovered
-  decision, or single-successor readiness/poller evidence exists. No rerun.** Owner: SE on the
+- [ ] 16.1 [Superseded - withdrawn; historical receipt] Run the single authorized retained-result
+  interruption proof. **Not executable and never passed.** The retained-result acceptance is replaced
+  by the new-approval outcome, so this row is withdrawn. The observer correction `3104ffb` let the
+  run reach and execute the abrupt loss and the post-loss call, but recovery failed: one successor
+  started, exited before journal-open, and the call returned `BROKER_UNAVAILABLE`. No after-state
+  equality, recovered decision, or single-successor readiness/poller evidence exists. No rerun. The
+  existing crash and diagnostic evidence is retained below as history and is not counted toward
+  readiness. Owner: SE on the
   disposable host. Prerequisites: rows 2-10 implemented, 16.0 complete (satisfied), and
   15.1 complete (which requires 13.1, 14.1 and the pinned runtime). Work: create fresh disposable
   state under `.scratch/restart-proof/`
@@ -1051,7 +1057,8 @@ before the claim invariants exist.
   The runner removed its synthetic credential directory in its `finally` block. No live installation,
   real state, real credential, bot, Telegram account or provider egress was used. `cleanup` is
   `PASS` (all observed processes absent); `cleanup-ready` is not claimed for the branch.
-  **Status: 16.1 is Current - blocked after the single authorized crash run at `3104ffb`.** The
+  **Historical status at withdrawal: 16.1 was Current - blocked after the single authorized crash
+  run at `3104ffb`, then superseded by the new-approval outcome.** The
   earlier setup guard, the deeper source defect `16.0` and the test-only `lifetime.lock` observer
   defect remain corrected and verified. The crash check executed: the exact broker was terminated
   abruptly and exactly one successor started, but the successor exited before journal-open and the
@@ -1164,10 +1171,46 @@ before the claim invariants exist.
   live installation, real state, real credential, bot, Telegram account, provider egress, reboot, PR,
   archive, merge or publish was used.
 
+- [ ] 16.2 [Current] Trace and correct the enrolled successor admission before readiness. Owner: SE.
+  Prerequisite: 16.0. The single authorized crash run showed the successor started once and its last
+  JS-observed boundary was `enrollment-access` with exit 3, before the JS ownership-record open,
+  journal open, readiness publication or polling. Do not rerun the diagnostic. Trace normal `pair`
+  and retained-record MCP startup to the same broker enrollment path. Compare fresh and resumed
+  enrollment inputs at the bound directory and `lifetime.lock` open. Simplify duplicate checks only
+  where the surviving check governs the same object and effect, keep the broker as the only authority
+  for exclusion, and remove the successor's pre-readiness block without taking over uncertain
+  ownership. Observable: a retained-record successor reaches journal access and authenticated
+  readiness on the same journal and pairing under focused unit evidence, or the exact unsupported
+  prerequisite is reported with its owner. Scope is limited to the successor admission path; rows
+  16.3 and 16.4 stay separate.
+
+- [ ] 16.3 [Not started] Prove native replacement matches the exact observed record identity and
+  bytes. Owner: SE. Prerequisite: 16.2. At the replacement commit boundary, trace the observed target
+  object identity and bytes through the native `replaceOwnershipRecord` path. The current native code
+  reads a target identity but compares expected bytes, not the observed target identity; preserve
+  refusal of a same-byte replacement of the observed object so exact replacement and no gap hold.
+  Keep the asynchronous exact-child launch and closeable effect claim for retained-record recovery
+  unless a smaller supported path preserves the original 150-second budget and prevents late effects
+  after cancellation or expiry wins; record that decision. Observable: a focused unit or source trace
+  shows the commit compares the observed object identity and bytes, and the exact-child claim is
+  retained with the no-late-effect rule intact.
+
+- [ ] 16.4 [Not started] Run the revised single authorized isolated new-approval proof. Owner: SE on
+  the disposable host, under a separate explicit authorization. Prerequisite: 16.2 and 16.3. Use
+  disposable enrolled Windows state and synthetic authority only. Establish the journal and private
+  pairing, then abruptly terminate the exact broker without a clean stop. Through normal configured
+  OpenCode use, prepare and submit one new approval request and have the authorized human explicitly
+  approve it while the call remains active. Observable: exactly one ready broker uses the same journal
+  and pairing; the originating waiting call returns the matching explicit approval; one journal
+  writer and one synthetic poller run; no repair, re-pairing, saved-decision lookup or replay is used.
+  Record the exact candidate artifact. This single run covers abrupt broker interruption only. The
+  ordinary Windows-restart case stays a deferred post-deploy owner obligation and is never counted as
+  passed here.
+
 ## 17. Independent candidate review
 
 - [ ] 17.1 Independent review of the exact candidate. Owner: independent reviewer dispatched by CoS.
-  Prerequisites: rows 12-16. Work: review the exact head for requirement-to-evidence coverage,
+  Prerequisites: rows 12-16.4. Work: review the exact head for requirement-to-evidence coverage,
   fail-closed boundaries, exclusion and replacement correctness, cancellation and deadline
   settlement, and absence of live-state exposure. Findings inside the agreed scope are corrected in
   the owning row (2-16). Only affected checks are rerun. That is corrective work in the same
@@ -1245,17 +1288,15 @@ failed. Until then it stays unverified.
 Deferred / unrun (never counted as passed):
 
 - The separate Windows-restart acceptance case. Row 16 covers only abrupt broker interruption.
-- The single isolated abrupt-broker-interruption proof (16.1) is Current - blocked after its one
-  authorized crash run. The `2f0d125` setup attempt failed, the `c53e1ba` attempt failed at the
-  test-only pre-loss `lifetime.lock` snapshot, and the corrected `3104ffb` run executed the actual
-  abrupt loss but its recovery successor exited before journal-open and the post-loss call returned
-  `BROKER_UNAVAILABLE`. The recovery result is never counted as passed. No crash substitute, waiver,
-  skip or permission bypass is recorded, and the failed run was not replayed. One separately
-  authorized diagnostic repetition on `0816e03` observed fixed successor exit code 3 with no
-  uncaught code and did not change the blocked result. A further authorized diagnostic repetition on
-  `5a0148b` observed the fixed last startup phase `enrollment-access` before the same exit 3; it also
-  did not change the blocked result. Both are diagnostic evidence only, not acceptance or release
-  proof.
+- The revised single isolated abrupt-broker-interruption new-approval proof (16.4) is Not started and
+  runs only under a separate explicit authorization after 16.2 and 16.3. The obsolete retained-result
+  row 16.1 is withdrawn, not passed. Its one authorized crash run, plus the `2f0d125` setup attempt
+  and the `c53e1ba` pre-loss attempt, executed or failed as recorded in row 16.1: the actual abrupt
+  loss occurred, one successor started, and the successor failed at `enrollment-access` before
+  journal-open with the post-loss call returning `BROKER_UNAVAILABLE`. The recovery result is never
+  counted as passed. No crash substitute, waiver, skip or permission bypass is recorded, and the
+  failed run was not replayed. The `0816e03` fixed-code-3 and `5a0148b` `enrollment-access`
+  repetitions remain diagnostic evidence only, not acceptance or release proof.
 - A real OpenCode client and the user's installed package.
 - Recovery on other Windows or Node versions, emulation, redirected storage, or other platforms.
 - Reproducing the native prebuilt on a second host or toolchain, and npm publish or package
@@ -1265,20 +1306,21 @@ Deferred / unrun (never counted as passed):
 
 | Governing requirement | Executable rows | Primary evidence |
 |---|---|---|
-| R1 Normal MCP use recovers enrolled ownership after interruption | 6, 8, 9, 16.0, 16 | Admission and deadline units, drain units, stale-adoption correction, isolated proof |
+| R1 Normal MCP use recovers enrolled ownership after interruption | 6, 8, 9, 16.0, 16.2-16.4 | Admission and deadline units, drain units, stale-adoption correction, successor admission, revised new-approval proof |
 | R2 Recovery limited to normal MCP startup | 10 | Entry-point unit cases |
 | R3 Enrollment limited to fresh Windows state | 2, 4 | Provenance and enrollment units |
 | R4 Enrollment persists and limits use to the admitted package | 5, 14, 15 | Record, package and load units |
 | R5 Refuse without a usable admitted package | 4, 5, 15 | Enrollment, record and load-refusal units |
-| R6 Verified lifetime exclusion and prior participation | 3, 6, 7, 8, 9, 16 | Lock, admission, replacement, cancellation, drain units and proof |
-| R7 Replace only the verified record without an ownership gap | 6, 7, 16 | Adoption and replacement units, proof |
+| R6 Verified lifetime exclusion and prior participation | 3, 6, 7, 8, 9, 16.2-16.4 | Lock, admission, replacement, cancellation, drain units and revised proof |
+| R7 Replace only the verified record without an ownership gap | 6, 7, 16.3-16.4 | Adoption and replacement units, identity/bytes trace, revised proof |
 | M1 Shared startup preserves exclusive ownership and client independence | 6, 9, 10 | Concurrency and live-holder units |
 | M2 Windows ordinary-access policy unchanged | 3, 9 | No new permission gate in lock and runtime units |
 
 Baseline requirements that must not regress: automatic startup credential and readiness boundaries
-(6, 12, 20), automatic startup preserves existing durable work (9, 16), legacy upgrade refusal (4),
+(6, 12, 20), automatic startup preserves existing durable work (9, 16.2-16.4), legacy upgrade refusal (4),
 concurrent adapters share an owner without registration conflict (10), and Windows state and
-credential admission (3, 9).
+credential admission (3, 9). Explicit authorized retrieval and acknowledgement of older outcomes stay
+unchanged baseline behavior; they are not the recovery acceptance interaction.
 
 ## Proof environment evidence (established, not inferred)
 
@@ -1312,30 +1354,26 @@ credential admission (3, 9).
   Row 13.1 built the Windows x64 prebuilt from the
   verified portable Node 24.22.2 input with MSVC 14.51.36231, and row 14.1 admitted exactly that
   artifact in the package `files` allowlist and the installed-byte digest, with the dry-run listing
-  verified. Rows 14.1 and 15.1 are Done. Current is `16.1` (the single authorized crash proof);
-  `16.0` is Done. Earlier evidence retained: row 12.1 on
+  verified. Rows 14.1 and 15.1 are Done. Current is `16.2` (enrolled successor admission); `16.1`
+  is withdrawn and `16.0` is Done. Earlier evidence retained: row 12.1 on
   the final pre-archive candidate (`fe6c47b`) passed 473 grouped unit cases, build parse and strict
   validation, all exit 0. The full-repo formatter check is unrun because no dev dependencies are
   installed and no
   install is authorized; it is not a CI gate (CI checks only `ci.yml`), so it is recorded as unrun,
   not a failure. The eight new unit files stay local-only under the recorded workflow-push denial. No
   binding contract requires new CI registration, so this is recorded, not a failed check.
-- Current blocker (16.1 post-loss recovery): the test-only `lifetime.lock` observer was corrected in
+- Current blocker (16.2 successor admission): the test-only `lifetime.lock` observer was corrected in
   `3104ffb`, and the one authorized crash run then executed the actual abrupt loss. Exactly one
   successor started, but it exited before `journal-open`, readiness publication or polling, and the
-  same connected adapter's post-loss `get_approval` returned `BROKER_UNAVAILABLE` instead of the
-  committed decision. The retained record was not replaced. The internal reason for the successor's
-  early exit is not proven by the retained evidence; no production change, extra attempt or rerun was
-  made. One separately authorized diagnostic repetition then ran once on test-only instrumentation
-  commit `0816e03`. The successor exited with fixed code 3 (`BLOCKED`), no fixed uncaught code was
-  observed, and the adapter tool reason stayed `BROKER_UNAVAILABLE`. A further authorized diagnostic
-  repetition on test-only instrumentation commit `5a0148b` recorded the fixed last startup phase
-  `enrollment-access` before the same exit 3, which narrows the block to after the enrollment open
-  attempt and before the JS ownership-record open. The exact blocked prerequisite is still not
-  proven, and the evidence does not uniquely distinguish the cause. The smallest next step is an
-  authorized fixed-code-only report before any new run. Resolution owner: CoS (disposition of the
-  failed crash result). Resume trigger: an authorized corrective scope that preserves the actual
-  crash proof. Evidence:
+  same connected adapter's post-loss call returned `BROKER_UNAVAILABLE`. The retained record was not
+  replaced. One separately authorized diagnostic repetition on test-only instrumentation commit
+  `0816e03` recorded successor exit code 3 (`BLOCKED`) with no fixed uncaught code. A further
+  authorized repetition on `5a0148b` recorded the fixed last startup phase `enrollment-access` before
+  the same exit 3, which narrows the block to after the enrollment open attempt and before the JS
+  ownership-record open. The exact blocked prerequisite is still not proven. Row `16.2` now traces and
+  corrects this enrolled-successor admission as the first useful step; it is a source trace, not a
+  diagnostic rerun. The obsolete retained-result row `16.1` is withdrawn, not passed. Resolution owner:
+  SE for the 16.2 source trace, CoS for disposition. Resume trigger: row 16.2 source evidence. Evidence:
   `.scratch/restart-proof/evidence-run-6naevz/summary.json` (first diagnostic repetition),
   `.scratch/restart-proof/evidence-run-U3zxP7/summary.json` (phase observation),
   `.scratch/restart-proof/evidence-run-XrUMwY/summary.json` and
@@ -1362,12 +1400,19 @@ credential admission (3, 9).
   started, but recovery failed before journal-open and the post-loss call returned
   `BROKER_UNAVAILABLE`. A later authorized phase-observation repetition on `5a0148b` recorded the
   last JS-observed boundary `enrollment-access` before the same exit 3 and changed no recovery
-  result. `16.1` remains blocked. See rows 16.0 and 16.1. Locally present toolchain:
-  Visual Studio Build Tools 2026 / MSVC 14.51.36231. Unverified and never passed here: the single
-  isolated interruption proof (16.1), a real broker and restart, and the native lock, launch and
+  result. `16.1` is withdrawn; row `16.2` is Current. See rows 16.0-16.2. Locally present toolchain:
+  Visual Studio Build Tools 2026 / MSVC 14.51.36231. Unverified and never passed here: the revised
+  isolated new-approval proof (16.4), a real broker and restart, and the native lock, launch and
   restart behavior of the artifact. The retained `.scratch` input and
   `.scratch/native-ownership-build/` outputs are ignored and are disposed by SE, the sole custodian,
   after the last native row or with the worktree.
+- Anticipated blocker for rows 18.1 and 19.1: `openspec validate
+  recover-unreachable-broker-ownership --strict` now reports one warning (exit 1 under `--strict`):
+  the revised `Normal MCP use recovers enrolled ownership after interruption` requirement text in
+  `specs/opencode-session-continuation/spec.md` exceeds 500 characters. The owner edit was committed
+  verbatim and was not rewritten here. The declared spec author owns any split or detail move before
+  the archive gate. Resolution owner: `@product-manager` via CoS. Resume trigger: the author decision
+  recorded in row 18.1.
 - Anticipated blocker for rows 19.2-20: a workflow-file push may be denied, as a prior one was. This
   branch does not change `.github/workflows/ci.yml`, so the row 19.2 push carries no workflow-file
   change and the recorded workflow-push denial should not trigger. If any push or PR creation is
