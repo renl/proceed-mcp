@@ -301,13 +301,34 @@ test('the ordinary path keeps the private channel and the recovery path uses the
   assert.match(runtime, /await requestAdmission\('ready'\)/);
 
   // The retained-record recovery path is the exact-child native launch, and the
-  // child consumes the shared cell through the private bootstrap frame.
-  assert.match(main, /launchOwnershipChild\(/);
+  // child consumes the shared cell through the private bootstrap frame. The
+  // parent prepares the claim synchronously and schedules the blocking launch
+  // only after the cancellation binding exists.
+  assert.match(main, /prepareOwnershipLaunch\(/);
   assert.match(main, /openChildEffectClaim\(/);
   assert.match(main, /readBootstrapFrame\(/);
   assert.match(main, /recoveryObservation !== null/);
   assert.match(availability, /launchRecovery/);
   assert.match(availability, /startRecoveryCandidate\(/);
+  assert.match(availability, /prepared\.start\(\)/);
+  assert.doesNotMatch(
+    availability,
+    /const result = launchRecovery\(/,
+    'the blocking launch is no longer invoked as the returned receipt',
+  );
+  assert.doesNotMatch(availability, /await launchRecovery|await prepared\.start/);
+  assert.ok(
+    availability.indexOf('closeEffectClaimOnCancel(parentClaim, signal)') <
+      availability.indexOf('prepared.start()'),
+    'cancellation is bound to the owned claim before any blocking launch is scheduled',
+  );
+  assert.match(availability, /settled = true/);
+  assert.match(availability, /if \(!settled\) launchFailure = error/);
+  // One shared monotonic clock origin: the parent writes the deadline from
+  // process.hrtime.bigint(), and the child reads the same clock. libuv derives
+  // both from its system-wide high-resolution monotonic source on Windows.
+  assert.match(availability, /process\.hrtime\.bigint\(\) \+ BigInt\(Math\.round\(remainingMs/);
+  assert.match(main, /now: \(\) => process\.hrtime\.bigint\(\)/);
   assert.equal(
     /admission\.request\('replacement'\)/.test(runtime),
     false,

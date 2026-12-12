@@ -29,8 +29,8 @@ import {
 } from '../broker/availability.js';
 import {
   BOOTSTRAP_FRAME_BYTES,
-  launchOwnershipChild,
   openChildEffectClaim,
+  prepareOwnershipLaunch,
   readBootstrapFrame,
 } from '../state/native-launch.js';
 import { createLaunchAdmission, launchAttemptFrom } from '../broker/launch-admission.js';
@@ -839,21 +839,25 @@ function launchAutomaticBroker({
     environmentToken === null
       ? ['serve', '--telegram-token-file', selectedFile, '--state-dir', paths.stateDir]
       : ['serve', '--secure-local', '--state-dir', paths.stateDir];
-  // The retained-record recovery candidate is the exact child started by the
-  // admitted native launch, so it receives the shared effect-claim cell and the
-  // attempt only through that private coordination. The ordinary absent-record
-  // launch keeps its existing detached spawn and private IPC report path.
+  // The retained-record recovery candidate is prepared by the admitted native
+  // launch, which synchronously creates the shared effect-claim cell and returns
+  // the parent's closeable claim before any blocking process work is scheduled.
+  // The actual CreateProcessW and bootstrap transfer run on the addon's worker
+  // thread through `start`, so a slow launch never holds this advisor's
+  // settlement boundary. The selected child environment preserves ordinary
+  // configuration and credential-source selection; it is passed opaquely and
+  // never inspected. CreateProcessW receives the exact installed Node runtime as
+  // the executable and this package's entry point as the first child argument,
+  // matching the ordinary `spawn(process.execPath, [entry, ...args])` launch.
   if (recovery !== null && recovery !== undefined) {
     try {
-      return launchOwnershipChild({
+      return prepareOwnershipLaunch({
         adapter: loadNativeOwnershipAdapter(),
-        command: packageEntryPoint(),
-        args,
+        command: process.execPath,
+        args: [packageEntryPoint(), ...args],
         cwd: PACKAGE_ROOT,
         attempt,
         deadlineTicks,
-        // The selected child environment preserves ordinary configuration and
-        // credential-source selection; it is passed opaquely and never inspected.
         environment: automaticChildEnvironment({
           environment: env,
           environmentToken,

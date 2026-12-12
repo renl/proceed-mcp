@@ -18,7 +18,9 @@
 // This module is portable and pure. It maps no memory, spawns no process, reads
 // no environment value and imports no IPC. It accepts no caller-supplied deadline
 // and no wall-clock fallback; the injected clock must be the shared monotonic
-// clock (QueryInterruptTimePrecise, 100 ns ticks) that both processes read.
+// clock both Node processes read: `process.hrtime.bigint()` in nanoseconds, which
+// libuv derives from its system-wide high-resolution monotonic source
+// (QueryPerformanceCounter on Windows).
 import { blockedPrerequisite, invalidArgument } from '../errors.js';
 
 // One bounded cell: 64 bytes. The native side maps exactly this range read/write

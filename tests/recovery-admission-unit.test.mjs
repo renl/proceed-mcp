@@ -226,10 +226,11 @@ const launchRecorder = (onLaunch = null) => {
   };
 };
 
-// The retained-record recovery launch returns one shared effect-claim cell whose
-// parent controller records the claimed boundaries and can be closed. No child
-// process or native mapping is created: this is the parent decision boundary only.
-const recoveryRecorder = (onLaunch = null) => {
+// The retained-record recovery launch prepares one shared effect-claim cell
+// synchronously and returns an asynchronous start. The parent controller records
+// the claimed boundaries and can be closed. No child process or native mapping is
+// created: this is the parent decision boundary only.
+const recoveryRecorder = (onLaunch = null, startFactory = null) => {
   return ({ deadlineAt, attempt, recovery, deadlineTicks }) => {
     const claim = {
       attempt,
@@ -251,7 +252,29 @@ const recoveryRecorder = (onLaunch = null) => {
     };
     fake.recoveryLaunches.push({ deadlineAt, attempt, recovery, deadlineTicks, claim });
     onLaunch?.(claim);
-    return { attempt, pid: 4242, frameBytes: 48, cell: {}, claim };
+    return {
+      attempt,
+      claim,
+      start() {
+        // Mirror the portable seam: a close that won before scheduling refuses
+        // before any blocking work.
+        if (claim.closed) {
+          claim.release();
+          throw blockedPrerequisite(
+            'the launching attempt closed the shared effect claim before launch was scheduled (BROKER_UNAVAILABLE)',
+            'BROKER_UNAVAILABLE',
+          );
+        }
+        return startFactory
+          ? startFactory({ attempt, claim })
+          : Promise.resolve({
+              attempt,
+              pid: 4242,
+              frameBytes: 48,
+              handles: ['section', 'parent'],
+            });
+      },
+    };
   };
 };
 const call = (overrides = {}) =>
@@ -563,4 +586,47 @@ test('a submitted replacement with unknown outcome reports uncertainty and never
     },
   );
   assert.equal(fake.recoveryLaunches.length, 1, 'no relaunch after settlement');
+});
+
+test('a slow exact-child launch cannot delay settlement and a late completion cannot relaunch or authorize effects', async () => {
+  fake.exchanges = ['unreachable'];
+  fake.probes = ['refused'];
+  let resolveLaunch;
+  let startCalls = 0;
+  const pendingLaunch = new Promise((resolve) => {
+    resolveLaunch = resolve;
+  });
+  const launchRecovery = recoveryRecorder(null, () => {
+    startCalls += 1;
+    return pendingLaunch;
+  });
+
+  // The attempt settles at its original deadline while the launch is still
+  // pending: the slow launch never holds the parent's settlement boundary.
+  await assert.rejects(
+    call({ admitRetainedRecovery: true, budgetMs: 150, launchRecovery }),
+    (error) => error.code === 'BROKER_STARTUP_TIMEOUT',
+  );
+  const launched = fake.recoveryLaunches[0];
+  assert.equal(startCalls, 1, 'the launch was scheduled exactly once');
+  assert.equal(fake.recoveryLaunches.length, 1, 'settlement scheduled no second candidate');
+  assert.equal(launched.claim.closed, true, 'settlement closed the shared cell');
+  assert.equal(launched.claim.released, true, 'settlement released the per-attempt mapping');
+  const readsAfterSettlement = fake.reads.length;
+  const exchangesAfterSettlement = fake.exchanges.length;
+
+  // A late completion after closure is ignored. It cannot reopen the cell, add a
+  // follow-up observation or launch again.
+  resolveLaunch({
+    attempt: launched.attempt,
+    pid: 4242,
+    frameBytes: 48,
+    handles: ['section', 'parent'],
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(startCalls, 1, 'the late completion never schedules another launch');
+  assert.equal(fake.recoveryLaunches.length, 1, 'the late completion never authorizes a relaunch');
+  assert.equal(launched.claim.closed, true, 'the late completion cannot reopen the cell');
+  assert.equal(fake.reads.length, readsAfterSettlement, 'no follow-up ownership observation');
+  assert.equal(fake.exchanges.length, exchangesAfterSettlement, 'no follow-up readiness exchange');
 });

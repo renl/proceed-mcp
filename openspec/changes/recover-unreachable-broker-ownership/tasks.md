@@ -17,6 +17,13 @@ effect-claim cell and its synchronous claim protocol (8.1), the exact-child nati
 creates and transfers that cell (8.2), and the effect wiring that withdraws the queued IPC grant and
 the safe refusal (8.3). Rows 9.1 and 9.2-24 Not started; row 9.1 depends on 8.3 (satisfied).
 
+`8.3` was reopened in this checkpoint after CoS found a prerequisite defect in the first pass: the
+recovery path still performed `CreateProcessW` inline on the parent's settlement thread, so a slow
+launch could prevent cancellation and expiry from settling independently. The corrected 8.3 evidence
+below prepares the closeable claim first and runs the blocking launch as Node-API async work. The
+earlier 8.1 and 8.2 evidence is retained. Reachable recovery stays fail closed until the admitted
+native artifact carries the asynchronous launch.
+
 After `19.1` archives this change, this file moves into the archive and becomes read-only. Receipts
 for `19.2`, `20.1` and `21.1` are recorded on the PR or status log, never by editing archived
 content.
@@ -457,8 +464,8 @@ before the claim invariants exist.
   binding half of the deadline paragraph at the source boundary only; real timing, native
   build/load and restart stay rows 13-16. Blocker: none.
 
-- [x] 8.3 Wire the shared claim into each recovery effect and withdraw the safe refusal. **Done.**
-  Prerequisites: 8.1 and 8.2.** Owner: SE. Work: replace the queued IPC
+- [x] 8.3 Wire the shared claim into each recovery effect and withdraw the safe refusal. **Done after
+  a prerequisite correction.** Prerequisites: 8.1 and 8.2 (satisfied). Owner: SE. Work: replace the queued IPC
   `launch-admission` grant on the retained-record path with the 8.1 claim. Successor replacement
   submission, journal access, and readiness plus worker start each take one claim as the last
   synchronous step before the effect. The parent closes the cell synchronously at cancellation,
@@ -476,32 +483,45 @@ before the claim invariants exist.
   suppresses each named effect, leaves the prior record untouched and starts no journal or poller,
   and that the child refuses without a transferred cell. `node --test` on the affected files passes.
   Covers R6 and both named scenarios. Real IPC timing, native replacement and reboot persistence stay
-  rows 13-16. Blocker: none. Evidence: the retained-record path in `availability.js` launches exactly
-  one recovery candidate through the injected `launchRecovery`, computes one shared monotonic deadline
-  from the remaining budget, keeps the parent decision side from `launchOwnershipChild`, binds
-  synchronous close to cancellation, and closes/releases the cell at expiry and settlement. It reports
-  uncertainty (`BROKER_UNAVAILABLE`, no rollback claim) when the replacement claim was set and the
-  outcome is unknown, and starts no journal or poller after a close. `portable-runtime.js` takes the
-  8.1 claim as the last synchronous step before `Journal.open`, readiness publication and worker
-  start, and passes `claimCommit: () => claim.claim('replacement')` as the last synchronous step before
-  the bound replacement in `ownership.js` (a returned promise refuses). `main.js` accepts a recovery
-  child only as the native exact-child launch, reads the bounded bootstrap frame from stdin, opens the
-  child claim through the native adapter, passes the selected child environment opaquely, and releases
-  the transferred handles after mapping. The 8.2 source was reconciled narrowly in the same order:
-  the addon now builds one bounded wide environment block (`CREATE_UNICODE_ENVIRONMENT`) instead of
-  inheriting the parent raw block, exposes per-attempt parent `release`, and exports
-  `openOwnershipClaimChild` that maps the transferred section, validates magic/version/attempt, provides
-  the child read/CAS operations and releases its handles. Fail-closed is preserved: a missing child
-  open, launch, claim, bound replacement or malformed frame refuses without an unbound spawn or
-  pathname fallback. Verified: `node scripts/build.mjs` -> 65 production modules parse. `openspec
-  validate recover-unreachable-broker-ownership --strict` -> valid. `node --test
+  rows 13-16. Blocker: none. **Correction evidence - Done.** CoS found that the first pass still
+  called `launchOwnershipChild` synchronously from `availability.js` and that the addon ran
+  `CreateProcessW` inline in the exported N-API call, so a slow launch held the parent's event-loop
+  settlement thread and the original timer or cancellation could not settle independently. The
+  corrected boundary is two-phase. `prepareOwnershipLaunch` synchronously creates only the bounded
+  shared cell and returns the parent's closeable claim plus an asynchronous `start`. The addon's
+  exported `launchOwnershipChild` now publishes that cell and returns the ticket without creating a
+  process. `start` queues one Node-API async work item; `CreateProcessW`, the two handle duplicates,
+  the bootstrap frame write and `ResumeThread` run in `ExecuteOwnershipLaunch` on the worker thread.
+  The parent binds `closeEffectClaimOnCancel` to the owned claim before it calls `start`, so
+  cancellation and expiry close the cell without waiting for launch or bootstrap. A close observed
+  before `ResumeThread` terminates the suspended child, and `CompleteOwnershipLaunch` re-reads the
+  control word before resolving, so a late completion rejects with `BROKER_UNAVAILABLE` instead of
+  admitting the child. `availability.js` observes the launch promise without awaiting it and ignores
+  a completion after settlement (`settled`); a pre-settlement rejection is surfaced at the normal
+  admission gate. `main.js` now passes the exact installed Node runtime (`process.execPath`) as
+  `CreateProcessW`'s application and this package's entry point as the first child argument
+  (`[packageEntryPoint(), ...args]`), matching the ordinary
+  `spawn(process.execPath, [entry, ...args])` launch. The shared deadline remains
+  `process.hrtime.bigint()` on both sides: libuv derives it from the system-wide high-resolution
+  monotonic source (QueryPerformanceCounter on Windows), so the parent write and the child read share
+  one origin. The prebuilt artifact is not rebuilt here, so an artifact that still exposes only the
+  synchronous receipt has no asynchronous `launch` and reachable recovery is refused
+  (`prepareOwnershipLaunch` requires `prepared.launch`). `portable-runtime.js` keeps the 8.1 claim as
+  the last synchronous step before `Journal.open`, readiness publication and worker start, and
+  `claimCommit: () => claim.claim('replacement')` as the last synchronous step before the bound
+  replacement. Verified: `node scripts/build.mjs` -> 65 production modules parse. `openspec validate
+  recover-unreachable-broker-ownership --strict` -> valid. `node --test
   tests/effect-claim-unit.test.mjs tests/native-launch-unit.test.mjs
   tests/launch-admission-unit.test.mjs tests/recovery-admission-unit.test.mjs
   tests/recovery-replacement-unit.test.mjs tests/authenticated-readiness-deadline.test.mjs
-  tests/lifetime-lock-unit.test.mjs` -> 104/104 pass. `node --experimental-test-module-mocks --test
-  tests/windows-storage-node-unit.test.mjs` -> 111/111 pass (including the two actual-claim orderings:
-  a close before the replacement claim and a close that wins the interlocked compare-and-set each
-  suppress the replacement and start no journal or poller). `node --experimental-test-module-mocks
+  tests/lifetime-lock-unit.test.mjs` -> 107/107 pass. The focused mocked case is
+  `a slow exact-child launch cannot delay settlement and a late completion cannot relaunch or
+  authorize effects` in `tests/recovery-admission-unit.test.mjs`: with `budgetMs: 150` the attempt
+  times out while the launch promise is still pending, the claim is closed and released, exactly one
+  candidate exists, and resolving the late promise afterward adds no launch, observation or exchange.
+  The updated `PARENT-RELEASE` case also closes the cell before resolving the asynchronous completion
+  and asserts the late result is refused. `node --experimental-test-module-mocks --test
+  tests/windows-storage-node-unit.test.mjs` -> 111/111 pass. `node --experimental-test-module-mocks
   --test tests/startup-token-environment.test.mjs tests/cold-start-credential-diagnostic.test.mjs` ->
   70/70 pass. Adjacent `node --test tests/concurrent-owner-adapters-unit.test.mjs
   tests/portable-wait-unit.test.mjs tests/local-client-abort.test.mjs
@@ -759,10 +779,17 @@ credential admission (3, 9).
 
 ## Actual and anticipated blockers
 
-- Actual blocker for the current row: none. Row 8.3 is executable with the existing checkout and
-  unit tooling: the effect wiring and its injected-adapter units need no compiler, native build or
-  load, or pinned runtime. It follows the done 8.1 claim protocol and 8.2 exact-child seam in the
-  recorded order.
+- Actual blocker for the current row: none. Row 8.3 was reopened after CoS found the launch still ran
+  inline on the parent settlement thread; the corrected two-phase source and its units are verified
+  above. Current is restored to 9.1, which is not started in this checkpoint.
+- Recorded prerequisite correction (closed): row 8.3 was reopened after its first Done mark because
+  `availability.js` called `launchOwnershipChild` synchronously and the addon ran `CreateProcessW`
+  inline in the exported N-API call. The correction prepares the closeable claim first and runs the
+  blocking launch as Node-API async work; `main.js` now passes the exact installed Node executable and
+  entrypoint; the shared clock origin is `process.hrtime.bigint()` on both sides. The focused mocked
+  slow-launch test and the updated close-before-completion case pass. The 8.1 and 8.2 evidence is
+  retained. The prebuilt artifact is not rebuilt, so reachable recovery is refused until it exposes the
+  asynchronous launch.
 - Recorded prerequisite correction (closed): row 7.1 was reopened after its Done mark because it
   used path-based rename and had no bound publication. Its correction is verified above: the commit
   now runs only through the bound native replacement, and a missing binding refuses. Rows 2-6

@@ -24,13 +24,18 @@
 // directory flush is a publication attempt, not proof of persistence across a
 // Windows restart.
 //
-// A third export launches the exact broker child for one automatic attempt. It
-// creates one unnamed, bounded, non-executable shared cell, publishes the already
-// built effect-claim image (body before magic), starts the child detached with
-// CreateProcessW, duplicates only the section handle and a SYNCHRONIZE-only
-// parent process handle into that child, and writes one bounded private bootstrap
-// frame to the child's stdin. No raw handle value travels in the command line or
-// the environment, the lifetime-lock handle is never inherited or duplicated, and
+// A third export prepares the exact broker child for one automatic attempt. The
+// preparing call creates one unnamed, bounded, non-executable shared cell and
+// publishes the already built effect-claim image (body before magic), then
+// returns the parent's closeable cell plus an asynchronous `launch` function.
+// The asynchronous launch starts the child detached with CreateProcessW on the
+// Node-API thread pool, duplicates only the section handle and a
+// SYNCHRONIZE-only parent process handle into that child, writes one bounded
+// private bootstrap frame to the child's stdin, and resumes the child only when
+// the shared cell is still open. A slow launch therefore never blocks the
+// launching attempt's settlement, and a close or a late completion cannot admit
+// an unclaimed child. No raw handle value travels in the command line or the
+// environment, the lifetime-lock handle is never inherited or duplicated, and
 // the parent never waits for launch I/O or child exit. Source only in this
 // checkpoint: no build, load or native behavior is claimed here.
 #ifndef _WIN32_WINNT
@@ -977,16 +982,19 @@ napi_value ReplaceOwnershipRecord(napi_env env, napi_callback_info info) {
 }
 
 // ---------------------------------------------------------------------------
-// Exact-child native launch and shared-cell transfer (row 8.2).
+// Exact-child native launch and shared-cell transfer (rows 8.2 and 8.3).
 //
 // One unnamed section of exactly 64 bytes is created with PAGE_READWRITE only, so
-// the cell is never executable. The launching attempt already built the complete
-// 8.1 claim image; this export publishes it body-before-magic into the fresh
-// section before any child exists. The exact child is started suspended, received
+// the cell is never executable. The preparing call already built the complete 8.1
+// claim image; this export publishes it body-before-magic into the fresh section
+// and returns the parent's closeable cell before any child exists. The exact child
+// is created later by the asynchronous launch: it is started suspended, receives
 // only the section handle and a SYNCHRONIZE-only parent process handle through
 // DuplicateHandle, and reads one bounded bootstrap frame from stdin. Nothing is
 // written to the command line or the environment, no other handle is inheritable,
-// and the parent closes its process and thread handles without waiting.
+// and the parent closes its process and thread handles without waiting. The
+// CreateProcessW and bootstrap transfer run on the Node-API thread pool so a slow
+// launch cannot hold the launching attempt's settlement boundary.
 // ---------------------------------------------------------------------------
 
 constexpr DWORD kCellBytes = 64;
@@ -1173,28 +1181,62 @@ struct LaunchResources {
   }
 };
 
-struct CellMapping {
+// One prepare-and-launch ticket. Preparation creates the section and the parent
+// mapping synchronously, so the launching attempt owns a closeable claim before
+// any blocking process work is scheduled. The asynchronous `launch` function
+// performs CreateProcessW, the handle transfer and the bootstrap frame write on
+// the Node-API thread pool, then resumes the child only if the shared cell is
+// still open. A late completion after the parent closed the cell cannot resume
+// an unadmitted child or hand back an admitted receipt.
+struct LaunchJob {
+  napi_env env = nullptr;
+  napi_async_work work = nullptr;
+  napi_deferred deferred = nullptr;
+  std::wstring command;
+  std::wstring command_line;
+  std::wstring environment_block;
+  std::wstring cwd;
+  std::string attempt;
+  unsigned char attempt_bytes[kCellAttemptBytes] = {};
+  HANDLE section = nullptr;
   unsigned char* view = nullptr;
+  bool launched = false;
+  bool completed = false;
   bool released = false;
+  DWORD pid = 0;
+  DWORD failure = 0;
+  const char* failure_message = nullptr;
+
+  void ReleaseView() {
+    if (view != nullptr) {
+      UnmapViewOfFile(view);
+      view = nullptr;
+    }
+    if (section != nullptr) {
+      CloseHandle(section);
+      section = nullptr;
+    }
+  }
+
+  ~LaunchJob() { ReleaseView(); }
 };
 
-void ReleaseCellMapping(CellMapping* mapping) {
-  if (mapping == nullptr || mapping->released) return;
-  mapping->released = true;
-  if (mapping->view != nullptr) {
-    UnmapViewOfFile(mapping->view);
-    mapping->view = nullptr;
-  }
+// Explicit per-attempt release frees the mapping only when no worker still owns
+// the section handle or the mapped control word. A pending launch defers the
+// unmap until its completion.
+void ReleaseLaunchView(LaunchJob* job) {
+  if (job == nullptr) return;
+  job->released = true;
+  if (job->launched && !job->completed) return;
+  job->ReleaseView();
 }
 
-void CleanupCellMapping(void* data) {
-  auto* mapping = static_cast<CellMapping*>(data);
-  ReleaseCellMapping(mapping);
-  delete mapping;
+void CleanupLaunchJob(void* data) {
+  delete static_cast<LaunchJob*>(data);
 }
 
 // Operations follow the 8.1 adapter convention: the first argument is the cell
-// handle and is ignored; the offset follows. The mapping pointer is the callback
+// handle and is ignored; the offset follows. The ticket pointer is the callback
 // data, so an unbound call through the copied function reference stays valid.
 bool CellOffset(napi_env env, napi_value value, uint32_t* offset) {
   if (napi_get_value_uint32(env, value, offset) != napi_ok) return false;
@@ -1212,13 +1254,13 @@ napi_value CellReadUInt32(napi_env env, napi_callback_info info) {
     Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell read request is out of bounds");
     return nullptr;
   }
-  auto* mapping = static_cast<CellMapping*>(data);
-  if (mapping->view == nullptr) {
+  auto* job = static_cast<LaunchJob*>(data);
+  if (job->view == nullptr) {
     Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell is not mapped");
     return nullptr;
   }
   const LONG value =
-      InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(mapping->view + offset), 0, 0);
+      InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(job->view + offset), 0, 0);
   napi_value result;
   if (napi_create_uint32(env, static_cast<uint32_t>(value), &result) != napi_ok) return nullptr;
   return result;
@@ -1236,15 +1278,15 @@ napi_value CellOrUInt32(napi_env env, napi_callback_info info) {
     Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell decision request is out of bounds");
     return nullptr;
   }
-  auto* mapping = static_cast<CellMapping*>(data);
-  if (mapping->view == nullptr) {
+  auto* job = static_cast<LaunchJob*>(data);
+  if (job->view == nullptr) {
     Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell is not mapped");
     return nullptr;
   }
   // One interlocked OR: a later claim compare-and-set on the same control word
   // either observes CLOSED or wins before it. The parent never reads then writes.
   const LONG previous =
-      InterlockedOr(reinterpret_cast<volatile LONG*>(mapping->view + offset), static_cast<LONG>(mask));
+      InterlockedOr(reinterpret_cast<volatile LONG*>(job->view + offset), static_cast<LONG>(mask));
   napi_value result;
   if (napi_create_uint32(env, static_cast<uint32_t>(previous), &result) != napi_ok) return nullptr;
   return result;
@@ -1259,9 +1301,13 @@ napi_value CellRelease(napi_env env, napi_callback_info info) {
     Throw(env, "EFFECT_CLAIM_CELL_RANGE", "the shared claim cell release request is invalid");
     return nullptr;
   }
-  ReleaseCellMapping(static_cast<CellMapping*>(data));
+  ReleaseLaunchView(static_cast<LaunchJob*>(data));
   return nullptr;
 }
+
+napi_value StartOwnershipLaunch(napi_env env, napi_callback_info info);
+void ExecuteOwnershipLaunch(napi_env env, void* data);
+void CompleteOwnershipLaunch(napi_env env, napi_status status, void* data);
 
 napi_value LaunchOwnershipChild(napi_env env, napi_callback_info info) {
   size_t argc = 1;
@@ -1341,8 +1387,8 @@ napi_value LaunchOwnershipChild(napi_env env, napi_callback_info info) {
   }
 
   // The selected child environment is supplied for every automatic launch so the
-  // child keeps ordinary configuration and credential-source behavior. The parent
-  // keeps the block alive through CreateProcessW, which copies it.
+  // child keeps ordinary configuration and credential-source behavior. The block
+  // is built now, but no process exists yet.
   std::wstring environment_block;
   if (!ReadEnvironmentBlock(env, environment_value, &environment_block)) {
     Throw(env, "LAUNCH_INVALID_REQUEST", "the exact-child environment is malformed");
@@ -1385,43 +1431,173 @@ napi_value LaunchOwnershipChild(napi_env env, napi_callback_info info) {
   InterlockedExchange(reinterpret_cast<volatile LONG*>(cell_bytes + kCellMagicOffset),
                       static_cast<LONG>(kCellMagic));
 
+  // The ticket owns the parent section and mapping from here. The local resource
+  // guard must not close them when preparation returns.
+  auto* job = new LaunchJob{};
+  job->env = env;
+  job->command = command;
+  job->command_line = command_line;
+  job->environment_block = environment_block;
+  job->cwd = cwd;
+  job->attempt = attempt;
+  std::memcpy(job->attempt_bytes, attempt_bytes, kCellAttemptBytes);
+  job->section = resources.section;
+  job->view = cell_bytes;
+  resources.section = nullptr;
+  resources.view = nullptr;
+
+  napi_value attempt_result;
+  napi_value cell;
+  napi_value cell_length;
+  napi_value read_function;
+  napi_value or_function;
+  napi_value release_function;
+  napi_value launch_function;
+  napi_value result;
+  bool built =
+      napi_create_object(env, &result) == napi_ok &&
+      napi_create_string_utf8(env, attempt.c_str(), attempt.size(), &attempt_result) == napi_ok &&
+      napi_create_object(env, &cell) == napi_ok &&
+      napi_create_uint32(env, kCellBytes, &cell_length) == napi_ok &&
+      napi_create_function(env, "readUInt32", NAPI_AUTO_LENGTH, CellReadUInt32, job,
+                           &read_function) == napi_ok &&
+      napi_create_function(env, "orUInt32", NAPI_AUTO_LENGTH, CellOrUInt32, job,
+                           &or_function) == napi_ok &&
+      napi_create_function(env, "release", NAPI_AUTO_LENGTH, CellRelease, job,
+                           &release_function) == napi_ok &&
+      napi_create_function(env, "launch", NAPI_AUTO_LENGTH, StartOwnershipLaunch, job,
+                           &launch_function) == napi_ok &&
+      napi_set_named_property(env, cell, "byteLength", cell_length) == napi_ok &&
+      napi_set_named_property(env, cell, "readUInt32", read_function) == napi_ok &&
+      napi_set_named_property(env, cell, "orUInt32", or_function) == napi_ok &&
+      napi_set_named_property(env, cell, "release", release_function) == napi_ok &&
+      napi_set_named_property(env, result, "attempt", attempt_result) == napi_ok &&
+      napi_set_named_property(env, result, "cell", cell) == napi_ok &&
+      napi_set_named_property(env, result, "launch", launch_function) == napi_ok;
+  if (!built) {
+    delete job;
+    Throw(env, "LAUNCH_TRANSFER_FAILED", "the exact-child launch ticket could not be created");
+    return nullptr;
+  }
+  if (napi_add_env_cleanup_hook(env, CleanupLaunchJob, job) != napi_ok) {
+    delete job;
+    Throw(env, "LAUNCH_TRANSFER_FAILED", "the exact-child launch lifetime could not be registered");
+    return nullptr;
+  }
+  return result;
+}
+
+napi_value StartOwnershipLaunch(napi_env env, napi_callback_info info) {
+  size_t argc = 0;
+  void* data = nullptr;
+  if (napi_get_cb_info(env, info, &argc, nullptr, nullptr, &data) != napi_ok || data == nullptr) {
+    Throw(env, "LAUNCH_INVALID_REQUEST", "the exact-child launch ticket is unavailable");
+    return nullptr;
+  }
+  auto* job = static_cast<LaunchJob*>(data);
+  if (job->launched) {
+    Throw(env, "LAUNCH_INVALID_REQUEST", "the exact-child launch was already scheduled");
+    return nullptr;
+  }
+  if (job->released || job->view == nullptr) {
+    Throw(env, "LAUNCH_INVALID_REQUEST", "the shared effect-claim cell was released before launch");
+    return nullptr;
+  }
+  const LONG control = InterlockedCompareExchange(
+      reinterpret_cast<volatile LONG*>(job->view + kCellControlOffset), 0, 0);
+  if ((control & 1) != 0) {
+    Throw(env, "LAUNCH_CANCELLED",
+          "the launching attempt closed the shared effect claim before launch was scheduled");
+    return nullptr;
+  }
+  job->launched = true;
+  napi_value promise;
+  if (napi_create_promise(env, &job->deferred, &promise) != napi_ok) {
+    job->launched = false;
+    Throw(env, "LAUNCH_PROCESS_FAILED", "the exact-child launch promise could not be created");
+    return nullptr;
+  }
+  napi_value resource_name;
+  if (napi_create_string_utf8(env, "proceed-ownership-launch", NAPI_AUTO_LENGTH, &resource_name) !=
+          napi_ok ||
+      napi_create_async_work(env, nullptr, resource_name, ExecuteOwnershipLaunch,
+                             CompleteOwnershipLaunch, job, &job->work) != napi_ok) {
+    job->launched = false;
+    napi_value schedule_code;
+    napi_value schedule_message;
+    napi_value schedule_error;
+    napi_create_string_utf8(env, "LAUNCH_PROCESS_FAILED", NAPI_AUTO_LENGTH, &schedule_code);
+    napi_create_string_utf8(env, "the exact-child launch could not be scheduled",
+                            NAPI_AUTO_LENGTH, &schedule_message);
+    napi_create_error(env, schedule_code, schedule_message, &schedule_error);
+    napi_reject_deferred(env, job->deferred, schedule_error);
+    job->deferred = nullptr;
+    Throw(env, "LAUNCH_PROCESS_FAILED", "the exact-child launch could not be scheduled");
+    return nullptr;
+  }
+  if (napi_queue_async_work(env, job->work) != napi_ok) {
+    napi_delete_async_work(env, job->work);
+    job->work = nullptr;
+    job->launched = false;
+    napi_value queue_code;
+    napi_value queue_message;
+    napi_value queue_error;
+    napi_create_string_utf8(env, "LAUNCH_PROCESS_FAILED", NAPI_AUTO_LENGTH, &queue_code);
+    napi_create_string_utf8(env, "the exact-child launch could not be queued", NAPI_AUTO_LENGTH,
+                            &queue_message);
+    napi_create_error(env, queue_code, queue_message, &queue_error);
+    napi_reject_deferred(env, job->deferred, queue_error);
+    job->deferred = nullptr;
+    Throw(env, "LAUNCH_PROCESS_FAILED", "the exact-child launch could not be queued");
+    return nullptr;
+  }
+  return promise;
+}
+
+void ExecuteOwnershipLaunch(napi_env /*env*/, void* data) {
+  auto* job = static_cast<LaunchJob*>(data);
+  LaunchResources resources;
+
   SECURITY_ATTRIBUTES inheritable{};
   inheritable.nLength = sizeof(inheritable);
   inheritable.bInheritHandle = TRUE;
   if (!CreatePipe(&resources.stdin_read, &resources.stdin_write, &inheritable, 0)) {
-    Throw(env, "LAUNCH_PIPE_FAILED", "the private bootstrap channel could not be created");
-    return nullptr;
+    job->failure = ERROR_OPEN_FAILED;
+    job->failure_message = "the private bootstrap channel could not be created";
+    return;
   }
   if (!SetHandleInformation(resources.stdin_write, HANDLE_FLAG_INHERIT, 0)) {
-    Throw(env, "LAUNCH_PIPE_FAILED", "the private bootstrap channel could not be constrained");
-    return nullptr;
+    job->failure = ERROR_INVALID_HANDLE;
+    job->failure_message = "the private bootstrap channel could not be constrained";
+    return;
   }
   resources.null_output =
       CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable,
                   OPEN_EXISTING, 0, nullptr);
   if (resources.null_output == INVALID_HANDLE_VALUE) {
     resources.null_output = nullptr;
-    Throw(env, "LAUNCH_PIPE_FAILED", "the child's standard output could not be directed");
-    return nullptr;
+    job->failure = ERROR_OPEN_FAILED;
+    job->failure_message = "the child's standard output could not be directed";
+    return;
   }
 
-  // The child inherits exactly two handles: the bootstrap read end and NUL. The
-  // lifetime-lock handle is not inheritable and is not in this list.
   SIZE_T attribute_size = 0;
   InitializeProcThreadAttributeList(nullptr, 1, 0, &attribute_size);
   std::vector<unsigned char> attribute_buffer(attribute_size);
   auto* attribute_list =
       reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attribute_buffer.data());
   if (InitializeProcThreadAttributeList(attribute_list, 1, 0, &attribute_size) == FALSE) {
-    Throw(env, "LAUNCH_PROCESS_FAILED", "the exact-child handle set could not be constrained");
-    return nullptr;
+    job->failure = GetLastError();
+    job->failure_message = "the exact-child handle set could not be constrained";
+    return;
   }
   HANDLE inherit_list[2] = {resources.stdin_read, resources.null_output};
   if (!UpdateProcThreadAttribute(attribute_list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit_list,
                                  sizeof(inherit_list), nullptr, nullptr)) {
     DeleteProcThreadAttributeList(attribute_list);
-    Throw(env, "LAUNCH_PROCESS_FAILED", "the exact-child handle set could not be constrained");
-    return nullptr;
+    job->failure = GetLastError();
+    job->failure_message = "the exact-child handle set could not be constrained";
+    return;
   }
 
   STARTUPINFOEXW startup{};
@@ -1438,34 +1614,33 @@ napi_value LaunchOwnershipChild(napi_env env, napi_callback_info info) {
   // child receives only the selected environment block (not the parent's raw
   // environment), and no attempt or handle value travels in it.
   const BOOL created =
-      CreateProcessW(command.c_str(), command_line.data(), nullptr, nullptr, TRUE, flags,
-                     environment_block.data(), cwd.c_str(), &startup.StartupInfo, &process);
+      CreateProcessW(job->command.c_str(), job->command_line.data(), nullptr, nullptr, TRUE, flags,
+                     job->environment_block.data(), job->cwd.c_str(), &startup.StartupInfo,
+                     &process);
   DeleteProcThreadAttributeList(attribute_list);
   if (!created) {
-    Throw(env, "LAUNCH_PROCESS_FAILED", "the exact broker child could not be started");
-    return nullptr;
+    job->failure = GetLastError();
+    job->failure_message = "the exact broker child could not be started";
+    return;
   }
   resources.child = process.hProcess;
   resources.thread = process.hThread;
   resources.child_started = true;
 
-  // Transfer exactly two handles into the child. The section is duplicated for the
-  // mapping the child opens; the parent process is duplicated with SYNCHRONIZE
-  // only, so the child can observe parent loss but cannot act on it.
   HANDLE child_section = nullptr;
-  if (!DuplicateHandle(GetCurrentProcess(), resources.section, resources.child, &child_section,
+  if (!DuplicateHandle(GetCurrentProcess(), job->section, resources.child, &child_section,
                        FILE_MAP_READ | FILE_MAP_WRITE, FALSE, 0)) {
-    Throw(env, "LAUNCH_TRANSFER_FAILED", "the shared effect-claim section could not be transferred");
-    return nullptr;
+    job->failure = GetLastError();
+    job->failure_message = "the shared effect-claim section could not be transferred";
+    return;
   }
   HANDLE child_parent = nullptr;
   if (!DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), resources.child, &child_parent,
                        SYNCHRONIZE, FALSE, 0)) {
-    Throw(env, "LAUNCH_TRANSFER_FAILED", "the parent lifetime handle could not be transferred");
-    return nullptr;
+    job->failure = GetLastError();
+    job->failure_message = "the parent lifetime handle could not be transferred";
+    return;
   }
-  // The values written in the frame are valid only in the child. The parent never
-  // closes them; it closes its own section, child and thread handles.
 
   BootstrapFrame frame{};
   frame.magic = kFrameMagic;
@@ -1473,32 +1648,88 @@ napi_value LaunchOwnershipChild(napi_env env, napi_callback_info info) {
   frame.byte_length = kFrameBytes;
   frame.section_handle = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(child_section));
   frame.parent_handle = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(child_parent));
-  std::memcpy(frame.attempt, attempt_bytes, kCellAttemptBytes);
+  std::memcpy(frame.attempt, job->attempt_bytes, kCellAttemptBytes);
   // One fixed 48-byte write into an empty pipe. It cannot fill the pipe buffer, so
   // the parent never blocks on launch I/O and never waits for the child to read.
   DWORD written = 0;
   if (!WriteFile(resources.stdin_write, &frame, sizeof(frame), &written, nullptr) ||
       written != sizeof(frame)) {
-    Throw(env, "LAUNCH_FRAME_FAILED", "the private bootstrap frame could not be delivered");
-    return nullptr;
+    job->failure = GetLastError();
+    job->failure_message = "the private bootstrap frame could not be delivered";
+    return;
   }
   CloseHandle(resources.stdin_write);
   resources.stdin_write = nullptr;
 
-  // Build the receipt while the child is still suspended, so any failure leaves a
-  // child that cannot act and that the resource guard can terminate.
-  auto* mapping = new CellMapping{cell_bytes};
+  // The shared cell is the authority. After all blocking work and before the
+  // child can act, a close that already won this boundary leaves the child
+  // suspended and terminated. A close that races the resume still reaches the
+  // child's first claim as CLOSED.
+  const LONG control = InterlockedCompareExchange(
+      reinterpret_cast<volatile LONG*>(job->view + kCellControlOffset), 0, 0);
+  if ((control & 1) != 0) {
+    TerminateProcess(resources.child, 1);
+    job->failure = ERROR_OPERATION_ABORTED;
+    job->failure_message =
+        "the launching attempt closed the shared effect claim before the child started";
+    return;
+  }
+  if (ResumeThread(resources.thread) == static_cast<DWORD>(-1)) {
+    job->failure = GetLastError();
+    job->failure_message = "the exact broker child could not be resumed";
+    return;
+  }
+  resources.child_resumed = true;
+  job->pid = process.dwProcessId;
+  job->failure = 0;
+  job->failure_message = nullptr;
+}
+
+void CompleteOwnershipLaunch(napi_env env, napi_status status, void* data) {
+  auto* job = static_cast<LaunchJob*>(data);
+  job->completed = true;
+  if (job->work != nullptr) {
+    napi_delete_async_work(env, job->work);
+    job->work = nullptr;
+  }
+  napi_value code = nullptr;
+  napi_value message = nullptr;
+  napi_value error = nullptr;
+  const char* failure_message =
+      job->failure_message != nullptr ? job->failure_message
+                                      : "the exact broker child could not be started";
+  if (status != napi_ok || job->failure != 0) {
+    napi_create_string_utf8(env, "LAUNCH_PROCESS_FAILED", NAPI_AUTO_LENGTH, &code);
+    napi_create_string_utf8(env, failure_message, NAPI_AUTO_LENGTH, &message);
+    napi_create_error(env, code, message, &error);
+    napi_reject_deferred(env, job->deferred, error);
+    if (job->released) job->ReleaseView();
+    return;
+  }
+  // A close that raced the completion still decides: the launch result is never
+  // admitted after the parent closed the shared cell.
+  const LONG control =
+      job->view == nullptr
+          ? 1
+          : InterlockedCompareExchange(
+                reinterpret_cast<volatile LONG*>(job->view + kCellControlOffset), 0, 0);
+  if ((control & 1) != 0) {
+    napi_create_string_utf8(env, "BROKER_UNAVAILABLE", NAPI_AUTO_LENGTH, &code);
+    napi_create_string_utf8(
+        env, "the launching attempt closed the shared effect claim before the launch completed",
+        NAPI_AUTO_LENGTH, &message);
+    napi_create_error(env, code, message, &error);
+    napi_reject_deferred(env, job->deferred, error);
+    if (job->released) job->ReleaseView();
+    return;
+  }
+
   napi_value attempt_result;
   napi_value pid_result;
   napi_value frame_result;
   napi_value handles_result;
   napi_value section_name;
   napi_value parent_name;
-  napi_value cell;
-  napi_value cell_length;
-  napi_value read_function;
-  napi_value or_function;
-  napi_value release_function;
   napi_value result;
   bool built =
       napi_create_object(env, &result) == napi_ok &&
@@ -1507,47 +1738,25 @@ napi_value LaunchOwnershipChild(napi_env env, napi_callback_info info) {
       napi_create_string_utf8(env, "parent", NAPI_AUTO_LENGTH, &parent_name) == napi_ok &&
       napi_set_element(env, handles_result, 0, section_name) == napi_ok &&
       napi_set_element(env, handles_result, 1, parent_name) == napi_ok &&
-      napi_create_string_utf8(env, attempt.c_str(), attempt.size(), &attempt_result) == napi_ok &&
-      napi_create_uint32(env, process.dwProcessId, &pid_result) == napi_ok &&
+      napi_create_string_utf8(env, job->attempt.c_str(), job->attempt.size(), &attempt_result) ==
+          napi_ok &&
+      napi_create_uint32(env, job->pid, &pid_result) == napi_ok &&
       napi_create_uint32(env, kFrameBytes, &frame_result) == napi_ok &&
-      napi_create_object(env, &cell) == napi_ok &&
-      napi_create_uint32(env, kCellBytes, &cell_length) == napi_ok &&
-      napi_create_function(env, "readUInt32", NAPI_AUTO_LENGTH, CellReadUInt32, mapping,
-                           &read_function) == napi_ok &&
-      napi_create_function(env, "orUInt32", NAPI_AUTO_LENGTH, CellOrUInt32, mapping,
-                           &or_function) == napi_ok &&
-      napi_create_function(env, "release", NAPI_AUTO_LENGTH, CellRelease, mapping,
-                           &release_function) == napi_ok &&
-      napi_set_named_property(env, cell, "byteLength", cell_length) == napi_ok &&
-      napi_set_named_property(env, cell, "readUInt32", read_function) == napi_ok &&
-      napi_set_named_property(env, cell, "orUInt32", or_function) == napi_ok &&
-      napi_set_named_property(env, cell, "release", release_function) == napi_ok &&
       napi_set_named_property(env, result, "attempt", attempt_result) == napi_ok &&
       napi_set_named_property(env, result, "pid", pid_result) == napi_ok &&
       napi_set_named_property(env, result, "frameBytes", frame_result) == napi_ok &&
-      napi_set_named_property(env, result, "handles", handles_result) == napi_ok &&
-      napi_set_named_property(env, result, "cell", cell) == napi_ok;
+      napi_set_named_property(env, result, "handles", handles_result) == napi_ok;
   if (!built) {
-    delete mapping;
-    Throw(env, "LAUNCH_TRANSFER_FAILED", "the exact-child launch receipt could not be created");
-    return nullptr;
+    napi_create_string_utf8(env, "LAUNCH_PROCESS_FAILED", NAPI_AUTO_LENGTH, &code);
+    napi_create_string_utf8(env, "the exact-child launch receipt could not be created",
+                            NAPI_AUTO_LENGTH, &message);
+    napi_create_error(env, code, message, &error);
+    napi_reject_deferred(env, job->deferred, error);
+    if (job->released) job->ReleaseView();
+    return;
   }
-  if (ResumeThread(resources.thread) == static_cast<DWORD>(-1)) {
-    delete mapping;
-    Throw(env, "LAUNCH_PROCESS_FAILED", "the exact broker child could not be resumed");
-    return nullptr;
-  }
-  resources.child_resumed = true;
-  if (napi_add_env_cleanup_hook(env, CleanupCellMapping, mapping) != napi_ok) {
-    // The child was resumed but this attempt cannot return a receipt. Stop only
-    // this attempt's exact child before it can act, then refuse.
-    TerminateProcess(resources.child, 1);
-    delete mapping;
-    Throw(env, "LAUNCH_TRANSFER_FAILED", "the exact-child launch receipt could not be created");
-    return nullptr;
-  }
-  resources.view_handed_off = true;
-  return result;
+  napi_resolve_deferred(env, job->deferred, result);
+  if (job->released) job->ReleaseView();
 }
 
 // ---------------------------------------------------------------------------

@@ -307,10 +307,19 @@ export async function awaitSecureAvailability({
   // already claimed the replacement boundary when the outcome is unknown.
   let parentClaim = null;
   let recoveryLaunched = false;
+  let launchFailure = null;
+  let settled = false;
   let detachCancel = () => {};
   // Cancellation and expiry are admission gates, not observations: neither may
-  // admit another read, probe, launch or adoption after any awaited boundary.
+  // admit another read, probe, launch or adoption after any awaited boundary. A
+  // launch continuation that failed before settlement is surfaced at the same
+  // gate, so no later prerequisite can stand in for it.
   const ensureActive = () => {
+    if (launchFailure !== null) {
+      const failure = launchFailure;
+      launchFailure = null;
+      throw failure;
+    }
     const cancelled = signal?.aborted === true;
     if (!cancelled && remaining() > 0) return;
     if (cancelled) {
@@ -340,9 +349,11 @@ export async function awaitSecureAvailability({
   };
   // One retained-record recovery candidate per attempt. The exact child receives
   // one shared effect-claim cell whose original monotonic deadline is this attempt's
-  // remaining budget; the parent keeps the decision side. The launch is admitted
-  // only while the attempt is active, and the launch returns without waiting for
-  // child I/O or exit.
+  // remaining budget; the parent keeps the decision side. Preparation returns the
+  // closeable claim synchronously, and it is bound to cancellation before the
+  // blocking exact-child launch is scheduled. The launch promise is observed but
+  // never awaited: a slow launch must not hold this attempt's settlement boundary,
+  // and a late completion after settlement cannot install work or relaunch.
   const startRecoveryCandidate = (message, recovery) => {
     if (typeof launchRecovery !== 'function') {
       throw startupConflict(
@@ -356,18 +367,37 @@ export async function awaitSecureAvailability({
     const remainingMs = Math.max(1, remaining());
     const deadlineAt = Date.now() + remainingMs;
     const deadlineTicks = process.hrtime.bigint() + BigInt(Math.round(remainingMs * 1_000_000));
-    const result = launchRecovery({ deadlineAt, attempt, recovery, deadlineTicks });
-    parentClaim = result?.claim ?? null;
+    // This call creates only the shared cell; it starts no process. The parent
+    // therefore owns a closeable claim before any blocking launch work exists.
+    const prepared = launchRecovery({ deadlineAt, attempt, recovery, deadlineTicks });
+    parentClaim = prepared?.claim ?? null;
     if (parentClaim === null || typeof parentClaim.close !== 'function') {
       throw startupConflict(
         'the recovery launch returned no shared effect-claim cell; the retained ownership record is left untouched',
       );
     }
-    // Close the shared cell synchronously at the cancellation effect. The cell is
-    // also closed at expiry and settlement; repeating a close is harmless.
+    // Close the shared cell synchronously at the cancellation effect, before the
+    // blocking child launch is scheduled. The cell is also closed at expiry and
+    // settlement; repeating a close is harmless.
     if (signal !== null && typeof signal?.addEventListener === 'function') {
       detachCancel = closeEffectClaimOnCancel(parentClaim, signal);
     }
+    if (typeof prepared.start !== 'function') {
+      throw startupConflict(
+        'the recovery launch provides no asynchronous exact-child start; the retained ownership record is left untouched and recovery is refused',
+      );
+    }
+    // Schedule the blocking process creation and bootstrap now that the parent
+    // owns the claim. The promise is observed only to surface a pre-settlement
+    // failure; settlement never waits on it, and a late callback is ignored
+    // because the claim is already closed.
+    const pending = prepared.start();
+    Promise.resolve(pending).then(
+      () => {},
+      (error) => {
+        if (!settled) launchFailure = error;
+      },
+    );
   };
   try {
     for (;;) {
@@ -496,7 +526,10 @@ export async function awaitSecureAvailability({
   } finally {
     // Settlement, cancellation and expiry all close the shared cell synchronously,
     // release the per-attempt mapping and release the receiver. A child that is
-    // still starting keeps its own finite startup responsibility.
+    // still starting keeps its own finite startup responsibility; a late launch
+    // completion is ignored because the shared cell is already closed.
+    settled = true;
+    launchFailure = null;
     detachCancel();
     try {
       parentClaim?.close();

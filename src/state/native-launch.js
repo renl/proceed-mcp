@@ -9,10 +9,11 @@
 //
 // This module owns the portable request, the cell image and the frame contract. It
 // builds the cell image from the 8.1 layout, validates the native receipt and
-// refuses with a secret-free portable error when the export is absent. It does
-// not start a broker, wire a recovery effect or read the child's frame; row 8.3
-// owns that wiring. No raw OS handle value travels in the request, the child's
-// arguments or its environment.
+// refuses with a secret-free portable error when the export is absent. Preparation
+// creates only the closeable claim cell; the blocking CreateProcessW and bootstrap
+// transfer are scheduled afterwards through the addon's asynchronous launch, so a
+// slow launch cannot hold the parent's settlement boundary. No raw OS handle value
+// travels in the request, the child's arguments or its environment.
 import {
   EFFECT_CLAIM_CELL_BYTES,
   EFFECT_CLAIM_FIELD,
@@ -163,12 +164,30 @@ function requireCell(cell) {
   });
 }
 
+function requirePrepared(prepared, attempt) {
+  if (prepared === null || typeof prepared !== 'object') {
+    throw refusal('the exact-child launch returned no prepared claim ticket');
+  }
+  if (prepared.attempt !== attempt) {
+    throw refusal('the exact-child launch is bound to a different attempt');
+  }
+  if (typeof prepared.launch !== 'function') {
+    throw refusal(
+      'the admitted native package provides no asynchronous exact-child launch; enrolled recovery is refused before any blocking process work',
+    );
+  }
+  return requireCell(prepared.cell);
+}
+
+// The asynchronous completion carries only the exact attempt and the child
+// identity. The parent already owns the cell from preparation, so a late
+// completion never creates or replaces the shared claim.
 function requireReceipt(receipt, attempt) {
   if (receipt === null || typeof receipt !== 'object') {
-    throw refusal('the exact-child launch returned no receipt');
+    throw refusal('the exact-child launch completed without a receipt');
   }
   if (receipt.attempt !== attempt) {
-    throw refusal('the exact-child launch is bound to a different attempt');
+    throw refusal('the exact-child launch completed for a different attempt');
   }
   if (!Number.isInteger(receipt.pid) || receipt.pid <= 0 || receipt.pid > 0xffffffff) {
     throw refusal('the exact-child launch returned no process identity');
@@ -185,15 +204,20 @@ function requireReceipt(receipt, attempt) {
   ) {
     throw refusal('the exact-child launch did not transfer exactly the section and parent handles');
   }
-  return requireCell(receipt.cell);
+  return Object.freeze({
+    attempt,
+    pid: receipt.pid,
+    frameBytes: receipt.frameBytes,
+  });
 }
 
-// Launch one exact child for an already-admitted attempt. The caller supplies the
-// already-built dependencies; production passes the fixed-path native adapter.
-// The selected child environment travels with the request so the child keeps the
-// ordinary configuration and credential-source behavior; the launch itself returns
-// immediately and never waits for launch I/O or child exit.
-export function launchOwnershipChild({
+// Prepare one exact child for an already-admitted attempt. Preparation is
+// synchronous and creates only the shared, non-executable claim cell: the parent
+// owns a closeable claim before any blocking process work is scheduled. The
+// returned `start` schedules the actual CreateProcessW and bootstrap transfer on
+// the addon's worker thread and returns a promise. A close or a late completion
+// cannot admit the child after the parent settled the attempt.
+export function prepareOwnershipLaunch({
   adapter,
   command,
   args,
@@ -219,9 +243,9 @@ export function launchOwnershipChild({
   const childEnvironment = requireEnvironment(environment, attempt);
   const cellImage = cellImageFor(attempt, deadlineTicks);
 
-  let receipt;
+  let prepared;
   try {
-    receipt = adapter.launch({
+    prepared = adapter.launch({
       command: executable,
       args: childArguments,
       cwd: workingDirectory,
@@ -231,18 +255,53 @@ export function launchOwnershipChild({
     });
   } catch (error) {
     if (error?.name === 'CliError') throw error;
-    throw refusal('the exact-child launch failed before any broker could act');
+    throw refusal('the exact-child claim could not be prepared before any broker could act');
   }
 
-  const cell = requireReceipt(receipt, attempt);
+  const cell = requirePrepared(prepared, attempt);
   const claim = attachParentEffectClaim({ attempt, deadlineTicks, cell });
-  return Object.freeze({
-    attempt,
-    pid: receipt.pid,
-    frameBytes: receipt.frameBytes,
-    cell,
-    claim,
-  });
+  let started = false;
+  const start = () => {
+    if (started) {
+      throw refusal('the exact-child launch was already scheduled; a repeated launch is refused');
+    }
+    started = true;
+    // The claim exists before any blocking work. A close that already won this
+    // boundary schedules no process creation at all.
+    if (claim.inspect().closed) {
+      claim.release();
+      throw refusal(
+        'the launching attempt closed the shared effect claim before launch was scheduled',
+      );
+    }
+    let pending;
+    try {
+      pending = prepared.launch();
+    } catch (error) {
+      claim.release();
+      if (error?.name === 'CliError') throw error;
+      throw refusal('the exact-child launch failed before any broker could act');
+    }
+    return Promise.resolve(pending).then(
+      (receipt) => {
+        // A late completion after a close cannot authorize the child or report an
+        // admitted launch. The shared cell is the authority here.
+        if (claim.inspect().closed) {
+          claim.release();
+          throw refusal(
+            'the launching attempt closed the shared effect claim before the launch completed; the child is not admitted',
+          );
+        }
+        return requireReceipt(receipt, attempt);
+      },
+      (error) => {
+        claim.release();
+        if (error?.name === 'CliError') throw error;
+        throw refusal('the exact-child launch failed before any broker could act');
+      },
+    );
+  };
+  return Object.freeze({ attempt, claim, start });
 }
 
 // Parse the one bounded bootstrap frame the exact child receives on stdin. It

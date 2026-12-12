@@ -20,9 +20,9 @@ import {
   BOOTSTRAP_FRAME_MAGIC,
   BOOTSTRAP_FRAME_MAX_BYTES,
   BOOTSTRAP_FRAME_VERSION,
-  launchOwnershipChild,
   MAX_CHILD_ARGUMENTS,
   openChildEffectClaim,
+  prepareOwnershipLaunch,
   readBootstrapFrame,
 } from '../src/state/native-launch.js';
 
@@ -44,12 +44,19 @@ function bufferClaimAdapter(buffer) {
   };
 }
 
-function validCell() {
+// Buffer-backed parent cell: `close` and the 8.1 claim decisions observe and
+// change one control word, so a late completion after a close can be exercised.
+function validCell({ onRelease = null } = {}) {
+  const buffer = Buffer.alloc(EFFECT_CLAIM_CELL_BYTES);
   return {
     byteLength: EFFECT_CLAIM_CELL_BYTES,
-    readUInt32: () => 0,
-    orUInt32: () => 0,
-    release: () => {},
+    readUInt32: (_cell, offset) => buffer.readUInt32LE(offset),
+    orUInt32: (_cell, offset, bits) => {
+      const observed = buffer.readUInt32LE(offset);
+      buffer.writeUInt32LE((observed | bits) >>> 0, offset);
+      return observed;
+    },
+    release: () => onRelease?.(),
   };
 }
 
@@ -59,19 +66,27 @@ function validReceipt(overrides = {}) {
     pid: 4242,
     frameBytes: BOOTSTRAP_FRAME_BYTES,
     handles: [...BOOTSTRAP_FRAME_HANDLES],
-    cell: validCell(),
     ...overrides,
   };
 }
 
-function captureAdapter(receipt = validReceipt()) {
+function validTicket({ receipt = validReceipt(), cell = validCell(), launch = null } = {}) {
+  return {
+    attempt: ATTEMPT,
+    cell,
+    launch: launch ?? (() => Promise.resolve(receipt)),
+  };
+}
+
+function captureAdapter(ticket = validTicket()) {
   const calls = [];
   return {
     calls,
+    ticket,
     adapter: {
       launch(request) {
         calls.push(request);
-        return receipt;
+        return ticket;
       },
     },
   };
@@ -90,9 +105,19 @@ function request() {
   };
 }
 
-test('LAUNCH-REQUEST: the native request carries no handle and no attempt in arguments or environment', () => {
+// Extract one top-level function body. Nested blocks close with indentation, so
+// the first column-zero closing brace ends the function.
+function functionBody(source, signature) {
+  const start = source.indexOf(signature);
+  assert.notEqual(start, -1, `${signature} is present`);
+  const end = source.indexOf('\n}\n', start);
+  assert.notEqual(end, -1, `${signature} is closed`);
+  return source.slice(start, end + 3);
+}
+
+test('LAUNCH-REQUEST: the native request carries no handle and no attempt in arguments or environment', async () => {
   const { adapter, calls } = captureAdapter();
-  const launch = launchOwnershipChild({ adapter, ...request() });
+  const prepared = prepareOwnershipLaunch({ adapter, ...request() });
 
   assert.equal(calls.length, 1);
   const sent = calls[0];
@@ -121,23 +146,25 @@ test('LAUNCH-REQUEST: the native request carries no handle and no attempt in arg
   );
   assert.ok(Object.isFrozen(sent.args));
 
+  // Preparation owns the claim synchronously; the blocking launch is a separate
+  // asynchronous step.
+  assert.equal(prepared.attempt, ATTEMPT);
+  assert.ok(Object.isFrozen(prepared));
+  assert.equal(typeof prepared.claim.close, 'function');
+  assert.equal(typeof prepared.claim.release, 'function');
+  assert.equal(prepared.claim.deadlineTicks, DEADLINE);
+  assert.equal(typeof prepared.start, 'function');
+
+  const launch = await prepared.start();
   assert.equal(launch.attempt, ATTEMPT);
   assert.equal(launch.pid, 4242);
   assert.equal(launch.frameBytes, BOOTSTRAP_FRAME_BYTES);
   assert.ok(Object.isFrozen(launch));
-  assert.ok(Object.isFrozen(launch.cell));
-  assert.equal(launch.cell.byteLength, EFFECT_CLAIM_CELL_BYTES);
-  assert.equal(typeof launch.cell.readUInt32, 'function');
-  assert.equal(typeof launch.cell.orUInt32, 'function');
-  assert.equal(typeof launch.cell.release, 'function', 'the parent owns per-attempt release');
-  assert.equal(typeof launch.claim.close, 'function');
-  assert.equal(typeof launch.claim.release, 'function');
-  assert.equal(launch.claim.deadlineTicks, DEADLINE);
 });
 
 test('LAUNCH-CELL-IMAGE: the published image is the open 8.1 cell with the shared deadline', () => {
   const { adapter, calls } = captureAdapter();
-  launchOwnershipChild({ adapter, ...request() });
+  prepareOwnershipLaunch({ adapter, ...request() });
   const image = calls[0].cellImage;
 
   assert.equal(image.readUInt32LE(EFFECT_CLAIM_FIELD.control), 0, 'the cell is published open');
@@ -163,7 +190,7 @@ test('LAUNCH-CELL-IMAGE: the published image is the open 8.1 cell with the share
   assert.throws(() => claim.claim('replacement'), { code: 'BROKER_UNAVAILABLE' });
 });
 
-test('LAUNCH-FRAME-BOUNDS: a frame that is not the fixed bounded size is refused', () => {
+test('LAUNCH-FRAME-BOUNDS: a frame that is not the fixed bounded size is refused', async () => {
   for (const frameBytes of [
     BOOTSTRAP_FRAME_BYTES - 1,
     BOOTSTRAP_FRAME_BYTES + 1,
@@ -172,16 +199,18 @@ test('LAUNCH-FRAME-BOUNDS: a frame that is not the fixed bounded size is refused
     undefined,
     '48',
   ]) {
-    const { adapter } = captureAdapter(validReceipt({ frameBytes }));
-    assert.throws(
-      () => launchOwnershipChild({ adapter, ...request() }),
+    const ticket = validTicket({ receipt: validReceipt({ frameBytes }) });
+    const { adapter } = captureAdapter(ticket);
+    const prepared = prepareOwnershipLaunch({ adapter, ...request() });
+    await assert.rejects(
+      prepared.start(),
       { code: 'BROKER_UNAVAILABLE', exitCode: 3 },
       `frameBytes ${String(frameBytes)} is refused`,
     );
   }
 });
 
-test('LAUNCH-HANDLES: only the exact section and parent handle set is accepted', () => {
+test('LAUNCH-HANDLES: only the exact section and parent handle set is accepted', async () => {
   const wrong = [
     [],
     ['section'],
@@ -192,16 +221,18 @@ test('LAUNCH-HANDLES: only the exact section and parent handle set is accepted',
     undefined,
   ];
   for (const handles of wrong) {
-    const { adapter } = captureAdapter(validReceipt({ handles }));
-    assert.throws(
-      () => launchOwnershipChild({ adapter, ...request() }),
+    const ticket = validTicket({ receipt: validReceipt({ handles }) });
+    const { adapter } = captureAdapter(ticket);
+    const prepared = prepareOwnershipLaunch({ adapter, ...request() });
+    await assert.rejects(
+      prepared.start(),
       { code: 'BROKER_UNAVAILABLE', exitCode: 3 },
       `handles ${JSON.stringify(handles)} is refused`,
     );
   }
 });
 
-test('LAUNCH-RECEIPT: a missing attempt echo, process identity or cell binding is refused', () => {
+test('LAUNCH-RECEIPT: a missing attempt echo, process identity or cell binding is refused', async () => {
   const cases = [
     ['attempt', 'b'.repeat(32)],
     ['attempt', undefined],
@@ -209,33 +240,54 @@ test('LAUNCH-RECEIPT: a missing attempt echo, process identity or cell binding i
     ['pid', -1],
     ['pid', 1.5],
     ['pid', '4242'],
-    ['cell', undefined],
-    ['cell', { byteLength: EFFECT_CLAIM_CELL_BYTES }],
-    ['cell', { byteLength: 32, readUInt32() {}, orUInt32() {} }],
-    ['cell', { byteLength: EFFECT_CLAIM_CELL_BYTES, readUInt32() {} }],
   ];
   for (const [key, value] of cases) {
-    const { adapter } = captureAdapter(validReceipt({ [key]: value }));
-    assert.throws(
-      () => launchOwnershipChild({ adapter, ...request() }),
+    const ticket = validTicket({ receipt: validReceipt({ [key]: value }) });
+    const { adapter } = captureAdapter(ticket);
+    const prepared = prepareOwnershipLaunch({ adapter, ...request() });
+    await assert.rejects(
+      prepared.start(),
       { code: 'BROKER_UNAVAILABLE', exitCode: 3 },
       `${key} ${String(value)} is refused`,
     );
   }
 });
 
+test('LAUNCH-PREPARED: a ticket without a closeable cell or asynchronous start is refused', () => {
+  const { adapter } = captureAdapter({
+    attempt: ATTEMPT,
+    cell: undefined,
+    launch: () => Promise.resolve(validReceipt()),
+  });
+  assert.throws(
+    () => prepareOwnershipLaunch({ adapter, ...request() }),
+    { code: 'BROKER_UNAVAILABLE', exitCode: 3 },
+  );
+
+  const syncOnly = {
+    launch() {
+      return validReceipt();
+    },
+  };
+  assert.throws(
+    () => prepareOwnershipLaunch({ adapter: syncOnly, ...request() }),
+    /async/i,
+    'a synchronous-only receipt exposes no asynchronous start and is refused',
+  );
+});
+
 test('LAUNCH-REFUSE: an absent or failing export refuses portably without an unbound spawn', () => {
   assert.throws(
-    () => launchOwnershipChild({ ...request() }),
+    () => prepareOwnershipLaunch({ ...request() }),
     { code: 'BROKER_UNAVAILABLE', exitCode: 3 },
   );
   assert.throws(
-    () => launchOwnershipChild({ adapter: {}, ...request() }),
+    () => prepareOwnershipLaunch({ adapter: {}, ...request() }),
     { code: 'BROKER_UNAVAILABLE', exitCode: 3 },
   );
   assert.throws(
     () =>
-      launchOwnershipChild({
+      prepareOwnershipLaunch({
         adapter: {
           launch() {
             throw Object.assign(new Error('synthetic native refusal'), { code: 'LAUNCH_FAILED' });
@@ -251,9 +303,25 @@ test('LAUNCH-REFUSE: an absent or failing export refuses portably without an unb
     },
   );
   assert.throws(
-    () => launchOwnershipChild({ adapter: { launch: () => null }, ...request() }),
+    () => prepareOwnershipLaunch({ adapter: { launch: () => null }, ...request() }),
     { code: 'BROKER_UNAVAILABLE', exitCode: 3 },
   );
+});
+
+test('LAUNCH-ASYNC-FAILURE: a failed asynchronous launch refuses without exposing the raw error', async () => {
+  const { adapter } = captureAdapter({
+    attempt: ATTEMPT,
+    cell: validCell(),
+    launch: () =>
+      Promise.reject(Object.assign(new Error('synthetic worker failure'), { code: 'LAUNCH_FAILED' })),
+  });
+  const prepared = prepareOwnershipLaunch({ adapter, ...request() });
+  await assert.rejects(prepared.start(), (error) => {
+    assert.equal(error.code, 'BROKER_UNAVAILABLE');
+    assert.equal(error.exitCode, 3);
+    assert.doesNotMatch(error.message, /synthetic/);
+    return true;
+  });
 });
 
 test('LAUNCH-INPUT: malformed launch inputs are rejected before the native adapter runs', () => {
@@ -261,7 +329,7 @@ test('LAUNCH-INPUT: malformed launch inputs are rejected before the native adapt
   const adapter = {
     launch() {
       launched += 1;
-      return validReceipt();
+      return validTicket();
     },
   };
   const cases = [
@@ -281,7 +349,7 @@ test('LAUNCH-INPUT: malformed launch inputs are rejected before the native adapt
   ];
   for (const [key, value] of cases) {
     assert.throws(
-      () => launchOwnershipChild({ adapter, ...request(), [key]: value }),
+      () => prepareOwnershipLaunch({ adapter, ...request(), [key]: value }),
       { code: 'INVALID_NATIVE_LAUNCH_REQUEST', exitCode: 2 },
       `${key} ${String(value)} is rejected`,
     );
@@ -307,6 +375,39 @@ test('LAUNCH-SOURCE: the addon creates a non-executable cell and transfers exact
   assert.doesNotMatch(source, /cmd\.exe|powershell/i, 'never launches through a shell');
   assert.doesNotMatch(source, /WaitForSingleObject/, 'the parent never waits for child launch or exit');
 
+  // Preparation creates the claim only. Process creation and bootstrap run on the
+  // Node-API thread pool through an asynchronous work item.
+  assert.match(source, /napi_create_promise\(/);
+  assert.match(source, /napi_create_async_work\(/);
+  assert.match(source, /napi_queue_async_work\(/);
+  assert.match(source, /napi_resolve_deferred\(/);
+  assert.match(source, /napi_reject_deferred\(/);
+  const prepareBody = functionBody(source, 'napi_value LaunchOwnershipChild(');
+  assert.doesNotMatch(
+    prepareBody,
+    /CreateProcessW\(/,
+    'preparation schedules no blocking process creation',
+  );
+  const executeBody = functionBody(
+    source,
+    'void ExecuteOwnershipLaunch(napi_env /*env*/, void* data) {',
+  );
+  assert.match(executeBody, /CreateProcessW\(/, 'process creation runs in the asynchronous work');
+  assert.match(
+    executeBody,
+    /InterlockedCompareExchange\([\s\S]*?kCellControlOffset[\s\S]*?ResumeThread\(/,
+    'the shared cell is checked after preparation and before the child can act',
+  );
+
+  // A late completion cannot report an admitted launch after the parent closed
+  // the shared cell.
+  const completeBody = functionBody(
+    source,
+    'void CompleteOwnershipLaunch(napi_env env, napi_status status, void* data) {',
+  );
+  assert.match(completeBody, /InterlockedCompareExchange\(/);
+  assert.match(completeBody, /BROKER_UNAVAILABLE/);
+
   // Exact inherited handle set: the bootstrap pipe and NUL only.
   assert.match(source, /PROC_THREAD_ATTRIBUTE_HANDLE_LIST/);
   assert.match(source, /UpdateProcThreadAttribute\(attribute_list, 0,/);
@@ -322,7 +423,7 @@ test('LAUNCH-SOURCE: the addon creates a non-executable cell and transfers exact
   );
   assert.match(
     source,
-    /DuplicateHandle\(GetCurrentProcess\(\), resources\.section, resources\.child,\s*&child_section,\s*FILE_MAP_READ \| FILE_MAP_WRITE,/,
+    /DuplicateHandle\(GetCurrentProcess\(\), job->section, resources\.child,\s*&child_section,\s*FILE_MAP_READ \| FILE_MAP_WRITE,/,
   );
   assert.doesNotMatch(source, /DuplicateHandle\([^;]*g_lock_handle/, 'never duplicates the lifetime lock');
   assert.doesNotMatch(source, /PROCESS_ALL_ACCESS/, 'no broad parent process access');
@@ -364,7 +465,9 @@ test('LAUNCH-SOURCE: the addon creates a non-executable cell and transfers exact
 
   // The launching attempt owns per-attempt release, not only environment teardown.
   assert.match(source, /CellRelease/);
-  assert.match(source, /ReleaseCellMapping/);
+  assert.match(source, /ReleaseLaunchView/);
+  assert.match(source, /ReleaseLaunchView\(static_cast<LaunchJob\*>\(data\)\)/);
+  assert.doesNotMatch(source, /ReleaseCellMapping|CleanupCellMapping/, 'the old sync mapping is gone');
 
   // The exact child maps the transferred cell and releases its handles; the child
   // boundary decision is one interlocked compare-and-set.
@@ -383,6 +486,21 @@ test('LAUNCH-SOURCE: the addon creates a non-executable cell and transfers exact
   assert.doesNotMatch(seam, /child_process|spawn\(/, 'no Node spawn path carries the cell');
   assert.doesNotMatch(seam, /process\.env/, 'no launch value travels in the environment');
   assert.doesNotMatch(seam, /nativeHandle|\bhandle\s*:/, 'no raw OS handle is a request field');
+  assert.match(seam, /export function prepareOwnershipLaunch\(/);
+  assert.match(seam, /prepared\.launch\(\)/, 'the blocking launch is scheduled after preparation');
+  assert.match(
+    seam,
+    /claim\.inspect\(\)\.closed/,
+    'a close before or after the launch refuses the result',
+  );
+
+  // main.js passes the exact installed Node executable as CreateProcessW's
+  // application and the package entry point as the first child argument, matching
+  // the ordinary spawn(process.execPath, [entry, ...args]) launch.
+  const main = await readFile(new URL('../src/cli/main.js', import.meta.url), 'utf8');
+  assert.match(main, /prepareOwnershipLaunch\(/);
+  assert.match(main, /command: process\.execPath/);
+  assert.match(main, /args: \[packageEntryPoint\(\), \.\.\.args\]/);
 });
 
 function frameBytes(overrides = {}) {
@@ -469,18 +587,19 @@ test('CHILD-BOOTSTRAP-REFUSE: a malformed frame or a missing child open refuses'
   );
 });
 
-test('PARENT-RELEASE: the launching attempt releases its own mapping per attempt', () => {
+test('PARENT-RELEASE: the launching attempt releases its own mapping and a late completion is refused', async () => {
   const released = [];
-  const receipt = validReceipt({
-    cell: {
-      byteLength: EFFECT_CLAIM_CELL_BYTES,
-      readUInt32: () => 0,
-      orUInt32: () => 0,
-      release: () => released.push('release'),
-    },
+  let resolveLaunch;
+  const pending = new Promise((resolve) => {
+    resolveLaunch = resolve;
   });
-  const { adapter } = captureAdapter(receipt);
-  const launch = launchOwnershipChild({ adapter, ...request() });
-  launch.claim.release();
-  assert.deepEqual(released, ['release']);
+  const cell = validCell({ onRelease: () => released.push('release') });
+  const { adapter } = captureAdapter(validTicket({ cell, launch: () => pending }));
+  const prepared = prepareOwnershipLaunch({ adapter, ...request() });
+  const started = prepared.start();
+  prepared.claim.close();
+  resolveLaunch(validReceipt());
+  await assert.rejects(started, { code: 'BROKER_UNAVAILABLE' });
+  assert.deepEqual(released, ['release'], 'the refused late completion releases the mapping');
+  assert.equal(prepared.claim.inspect().closed, true, 'the late completion cannot reopen the cell');
 });
