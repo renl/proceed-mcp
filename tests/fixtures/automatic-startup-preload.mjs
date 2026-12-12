@@ -7,18 +7,39 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import { syncBuiltinESMExports, registerHooks } from 'node:module';
-import { join, resolve, dirname } from 'node:path';
+import { join, resolve, dirname, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const self = new URL(import.meta.url);
 const root = self.searchParams.get('root');
 // Owned roots only: the Linux /fixtures mount, or a native Windows run directory
-// under an ignored .scratch parent. Separators are normalized first so the one
-// guarded precondition holds on both hosts.
-const ownedRoot = typeof root === 'string' ? resolve(root).replaceAll('\\', '/') : '';
+// under the declared trusted runner root `<repo>/.scratch/restart-proof`. A Windows
+// run may nest (`.scratch/restart-proof/run-<outer>/run-<inner>`): the resolved path
+// must sit strictly inside that fixed root and every segment below it must be an
+// owned `run-` directory. Check normalized resolved path segments against the
+// declared root instead of matching a loose pattern over the raw string, so strict
+// ancestry and the owned-run bound hold without accepting unrelated paths.
+const trustedRunnerRoot = resolve(
+  dirname(fileURLToPath(self)),
+  '..',
+  '..',
+  '.scratch',
+  'restart-proof',
+);
+const insideTrustedRunnerRoot = (candidate) => {
+  const relativePath = relative(trustedRunnerRoot, candidate);
+  if (relativePath === '' || isAbsolute(relativePath)) return false;
+  const segments = relativePath.split(sep);
+  if (segments.some((segment) => segment === '..' || segment === '')) return false;
+  return segments.every((segment) => /^run-[^\\/]+$/.test(segment));
+};
+const ownedRoot = typeof root === 'string' ? resolve(root) : '';
 if (
   !root ||
-  !(ownedRoot.includes('/fixtures/') || /\/\.scratch\/[^/]+\/run-[^/]+$/.test(ownedRoot))
+  !(
+    ownedRoot.replaceAll('\\', '/').includes('/fixtures/') ||
+    insideTrustedRunnerRoot(ownedRoot)
+  )
 )
   throw Error('isolated fixture root required');
 // Product paths are native; journal and record suffixes must match on \ as well

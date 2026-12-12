@@ -11,16 +11,18 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 18 of 24 - Current (`16.1`).** Rows 1-7, 8.1, 8.2, 8.3, 9.1, 10.1, 11.1, 12.1,
-13.1, 14.1 and 15.1 Done.
+**Status: Step 18 of 25 - Current (`16.0`).** Rows 1-7, 8.1, 8.2, 8.3, 9.1, 10.1, 11.1, 12.1,
+13.1, 14.1 and 15.1 Done. `16.0` is the confirmed stale-adopted-availability correction and is the
+single current step. `16.1` (the one crash proof) is Not started and remains unrun.
 
 Section 8 is split into three independently finishable source results in real prerequisite order:
 the shared effect-claim cell and its synchronous claim protocol (8.1), the exact-child native launch
 that creates and transfers that cell (8.2), and the effect wiring that withdraws the queued IPC grant
-and the safe refusal (8.3). Row 16.1 is Blocked after one authorized attempt (`2f0d125`) failed at
-setup before any product work; the crash check is still unexecuted (see row 16.1 and the blockers
-section), and rows 17.1-24 are Not started. Row 11.1 recorded the maintained CI selection decision:
-the changed existing affected files are already CI-selected, the new units stay local-only
+and the safe refusal (8.3). The one authorized crash attempt (`2f0d125`) failed at setup before any
+product work; its test-only root-guard blocker is now corrected, but the crash check stays unrun
+because a second, deeper source defect (`16.0`) must be fixed first (see rows 16.0 and 16.1 and the
+blockers section). Rows 17.1-21.1 are Not started. Row 11.1 recorded the maintained CI selection
+decision: the changed existing affected files are already CI-selected, the new units stay local-only
 under the recorded workflow-push denial, and no binding contract requires new CI registration.
 
 `8.3` was reopened in this checkpoint after CoS found a prerequisite defect in the first pass: the
@@ -814,9 +816,47 @@ before the claim invariants exist.
 
 ## 16. One representative isolated interruption proof
 
-- [ ] 16.1 Run the single authorized isolated interruption proof. **Blocked - one authorized
-  attempt ran at `2f0d125` and failed at setup; no crash check executed.** Owner: SE on the
-  disposable host. Prerequisites: rows 2-10 implemented and
+- [ ] 16.0 Correct the stale adopted-availability cache so a later normal call recovers on the same
+  adapter. **Current - confirmed source defect found while diagnosing 16.1; not implemented in this
+  pass.** Owner: SE. Prerequisites: rows 6.1 and 10.1 (normal-MCP recovery admission and entry-point
+  restriction) and 15.1 (clean native load). The native prebuilt is unaffected and needs no rebuild.
+  Why this is next and why it blocks 16.1: the proof drives one connected adapter that launches and
+  adopts the broker, kills it, then issues a single `get_approval` on that same adapter
+  (`tests/automatic-startup-checkpoint.mjs:361` starts the adapter, `:518` kills the exact broker,
+  `:533` issues the post-loss call, `:559` requires exactly one successor start). Per-request dispatch
+  already does a fresh pre-dispatch check: `createSecureLocalClient` re-reads the ownership record and
+  runs a fresh secure handshake with a stable-record comparison on every request
+  (`src/http/local-client.js:559-592`, readiness re-check at `:502-511`, per-request note at
+  `:519-522`). So a potentially sent call is never replayed after a failed check. The defect is the
+  adoption cache: `runMcp` returns the cached `adoptedAvailability` unconditionally once set
+  (`src/cli/main.js:1048`), sets it once (`:1060`) and never clears it, and `gateClient` catches only
+  `availability.acquire()` failures, not a failed pre-dispatch `client.request` (`:302-320`). After
+  the adopted broker is gone, the post-loss call short-circuits to the stale record, the fresh
+  per-request check fails closed with `BROKER_UNAVAILABLE`, no discovery or recovery launch runs, and
+  the proof's single call returns failure with `recoveryStarts === 0`. Design `design.md` -> Normal
+  MCP startup and recovery step 2 requires "allow a new attempt on later normal use when the previous
+  instance is no longer available" and "A failed pre-dispatch check can lead to discovery for that
+  call", while forbidding replay of a call that may have reached a broker. The sticky cache meets
+  neither the first nor the second requirement and is why 16.1 cannot pass yet. Minimal scope: in the
+  normal-MCP availability wiring (`src/cli/main.js`; reuse or add a definite pre-send refusal
+  classification from `src/broker/availability.js` / `src/http/local-client.js`), invalidate the
+  adopted record when a pre-dispatch check fails with a definite transport refusal (nothing sent) and
+  let that call perform one bounded discovery, then dispatch the fresh call once. Never redispatch on
+  an uncertain outcome where the request may already have reached a broker. No native source change,
+  no prebuilt change, no design/spec change, and no new retry loop. Verify: extend
+  `tests/recovery-admission-unit.test.mjs` (and `tests/authenticated-readiness-deadline.test.mjs` if
+  needed) with injected cases proving a stale adopted record is invalidated on a definite pre-send
+  refusal, exactly one bounded recovery attempt runs for that call, the same call returns the
+  recovered outcome, an uncertain post-send failure is never replayed, and a successful exchange
+  starts no second attempt; then `node --test` on the affected files, `node scripts/build.mjs` and
+  `openspec validate recover-unreachable-broker-ownership --strict` pass. Blocker: none for source
+  work. Evidence in this pass: reproduction-free source trace above; no test, proof, broker, kill or
+  native run.
+
+- [ ] 16.1 Run the single authorized isolated interruption proof. **Not started - one authorized
+  attempt ran at `2f0d125` and failed at setup; the test-only setup guard is corrected, but no crash
+  check executed and the deeper `16.0` source defect blocks a rerun.** Owner: SE on the
+  disposable host. Prerequisites: rows 2-10 implemented, 16.0 complete, and
   15.1 complete (which requires 13.1, 14.1 and the pinned runtime). Work: create fresh disposable
   state under `.scratch/restart-proof/`
   with the candidate (never `~/.proceed-mcp`). Pair with synthetic authority. Precommit one terminal
@@ -855,17 +895,23 @@ before the claim invariants exist.
   (`owned-processes.jsonl` is empty), no state record was created, no abrupt termination was
   performed, and no product code path ran. A bounded diagnostic reproduced the same preload throw
   and confirmed `init`, `owner add`, `freePort` and the candidate prebuilt are otherwise usable;
-  that diagnostic scratch was removed. Smallest correction is one test-only line: accept one or
-  more components between `.scratch` and a final `run-` directory, for example
-  `/\/\.scratch\/.+\/run-[^/]+$/`. The corrected candidate must still execute the full crash check;
-  no such run was made.
+  that diagnostic scratch was removed. **Resolved in the current checkpoint:** the smallest
+  correction (test-only) now validates the resolved root by path segments against the declared
+  trusted runner root `<repo>/.scratch/restart-proof`, requiring every segment below it to be an
+  owned `run-` directory. This accepts the legitimate nested
+  `.scratch/restart-proof/run-<id>/run-<id>` root while keeping strict ancestry and the owned-run
+  bound; it is not a broad pattern and bypasses no native permission. The guard was syntax-checked
+  and its predicate was statically exercised on the nested, sibling, escape and `/fixtures` cases;
+  the corrected candidate must still execute the full crash check, and no such run was made. See
+  16.0 for the deeper blocker.
   Evidence retained: `.scratch/restart-proof/evidence-run-NSe2fj/summary.json` and
   `.scratch/restart-proof/run-NSe2fj/run-XSadYb/{owned-processes.jsonl,progress.json,result.json}`.
   The runner removed its synthetic credential directory in its `finally` block. No live installation,
   real state, real credential, bot, Telegram account or provider egress was used. `cleanup` is
   `PASS` (all observed processes absent); `cleanup-ready` is not claimed for the branch.
-  **Status: 16.1 stays Current.** One corrected run is needed before any pass can be claimed; it
-  was not executed here (no auto-rerun). Rows 17.1-24 are not advanced.
+  **Status: 16.1 is Not started; the crash check remains unrun.** The setup guard is corrected, but
+  the deeper source defect `16.0` must be fixed and verified before this proof can be rerun. Nothing
+  is claimed as passed here and no auto-rerun was made. Rows 17.1-21.1 are not advanced.
 
 ## 17. Independent candidate review
 
@@ -948,9 +994,10 @@ failed. Until then it stays unverified.
 Deferred / unrun (never counted as passed):
 
 - The separate Windows-restart acceptance case. Row 16 covers only abrupt broker interruption.
-- The single isolated abrupt-broker-interruption proof (16.1) is Blocked after one authorized
-  attempt (`2f0d125`) failed at setup and is never counted as passed. No crash substitute, waiver,
-  skip or permission bypass is recorded; the crash check itself remains unexecuted.
+- The single isolated abrupt-broker-interruption proof (16.1) is Not started: one authorized
+  attempt (`2f0d125`) failed at setup (guard corrected in this checkpoint) and the deeper source
+  defect `16.0` must be fixed and verified first. It is never counted as passed. No crash substitute,
+  waiver, skip or permission bypass is recorded; the crash check itself remains unexecuted.
 - A real OpenCode client and the user's installed package.
 - Recovery on other Windows or Node versions, emulation, redirected storage, or other platforms.
 - Reproducing the native prebuilt on a second host or toolchain, and npm publish or package
@@ -960,7 +1007,7 @@ Deferred / unrun (never counted as passed):
 
 | Governing requirement | Executable rows | Primary evidence |
 |---|---|---|
-| R1 Normal MCP use recovers enrolled ownership after interruption | 6, 8, 9, 16 | Admission and deadline units, drain units, isolated proof |
+| R1 Normal MCP use recovers enrolled ownership after interruption | 6, 8, 9, 16.0, 16 | Admission and deadline units, drain units, stale-adoption correction, isolated proof |
 | R2 Recovery limited to normal MCP startup | 10 | Entry-point unit cases |
 | R3 Enrollment limited to fresh Windows state | 2, 4 | Provenance and enrollment units |
 | R4 Enrollment persists and limits use to the admitted package | 5, 14, 15 | Record, package and load units |
@@ -989,18 +1036,26 @@ credential admission (3, 9).
 
 ## Actual and anticipated blockers
 
-- Actual blocker for the current row (16.1): the single authorized attempt at `2f0d125` failed at
-  setup because the new preload owned-root guard rejected the maintained runner's nested
+- Current blocker (16.0, the confirmed source defect): the normal-MCP availability wiring caches the
+  adopted record and never invalidates it, so after an adopted broker is gone a later normal call on
+  the same adapter cannot discover or recover (see row 16.0 for the exact `src/cli/main.js`,
+  `src/http/local-client.js` and checkpoint line trace). This blocks the 16.1 crash check on the same
+  connected adapter. Reproduction-free source evidence only; no test, proof, broker, kill or native
+  run was performed in this pass.
+- Resolved in this checkpoint (16.1 setup): the single authorized attempt at `2f0d125` failed at
+  setup because the preload owned-root guard rejected the maintained runner's nested
   `.scratch/restart-proof/run-<id>/run-<id>` path (`isolated fixture root required`). No broker
-  launched and no crash check executed. Smallest correction is one test-only line in
-  `tests/fixtures/automatic-startup-preload.mjs` to accept one or more components between `.scratch`
-  and a final `run-` directory. A corrected run is still required and was not auto-rerun. See row
-  16.1 for the exact command, result, evidence paths and sanitized comparisons. The staged Node
-  24.22.2 runtime and the exact prebuilt remain present.
+  launched and no crash check executed. The guard now validates normalized resolved path segments
+  against the declared trusted runner root and accepts the nested run directory without loosening
+  ancestry; it was syntax-checked and its predicate was statically exercised. A corrected crash run
+  is still required and was not auto-rerun. See row 16.1 for the exact command, result, evidence
+  paths and sanitized comparisons. The staged Node 24.22.2 runtime and the exact prebuilt remain
+  present.
   Row 13.1 built the Windows x64 prebuilt from the
   verified portable Node 24.22.2 input with MSVC 14.51.36231, and row 14.1 admitted exactly that
   artifact in the package `files` allowlist and the installed-byte digest, with the dry-run listing
-  verified. Rows 14.1 and 15.1 are Done, so Current is 16.1. Earlier evidence retained: row 12.1 on
+  verified. Rows 14.1 and 15.1 are Done. Current is `16.0` (the confirmed cache correction); `16.1`
+  follows it. Earlier evidence retained: row 12.1 on
   the final pre-archive candidate (`fe6c47b`) passed 473 grouped unit cases, build parse and strict
   validation, all exit 0. The full-repo formatter check is unrun because no dev dependencies are
   installed and no
@@ -1021,8 +1076,9 @@ credential admission (3, 9).
   supplied valid provenance, enrollment, lock, participating record and admission evidence; that
   evidence is retained.
 - Row 16 runtime and load prerequisites are closed: the verified portable Node 24.22.2 input is
-  staged and the clean prebuilt load passed in 15.1. The remaining row 16.1 blocker is the absent
-  maintained path for the native Windows interruption-and-recovery journey; see row 16.1. Locally
+  staged and the clean prebuilt load passed in 15.1. The remaining 16.1 blocker is the confirmed
+  stale-adopted-availability source defect in `16.0`; the maintained native interruption path now
+  exists and its setup guard is corrected. See rows 16.0 and 16.1. Locally
   present toolchain: Visual Studio Build Tools 2026 / MSVC
   14.51.36231. Unverified and never passed here: the single isolated interruption proof (16.1), a
   real broker and restart, and the native lock, launch and restart behavior of the artifact. The
