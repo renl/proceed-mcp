@@ -11,11 +11,12 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 15 of 24 - Current (`13.1`).** Rows 1-7, 8.1, 8.2, 8.3, 9.1, 10.1, 11.1 and 12.1 Done.
+**Status: Step 16 of 24 - Current (`14.1`).** Rows 1-7, 8.1, 8.2, 8.3, 9.1, 10.1, 11.1, 12.1
+and 13.1 Done.
 Section 8 is split into three independently finishable source results in real prerequisite order:
 the shared effect-claim cell and its synchronous claim protocol (8.1), the exact-child native launch
 that creates and transfers that cell (8.2), and the effect wiring that withdraws the queued IPC grant
-and the safe refusal (8.3). Rows 13.1-24 Not started. Row 11.1 recorded the maintained CI selection
+and the safe refusal (8.3). Rows 14.1-24 Not started. Row 11.1 recorded the maintained CI selection
 decision: the changed existing affected files are already CI-selected, the new units stay local-only
 under the recorded workflow-push denial, and no binding contract requires new CI registration.
 
@@ -71,9 +72,11 @@ content.
 - Recorded constraint: a prior workflow push was denied. Do not bypass it. If the branch push that
   includes `.github/workflows/ci.yml` is denied, stop and report the exact error to CoS. Do not use
   another credential or path, and do not open the PR with an unregistered CI file.
-- The pinned Node 24.22.2 x64 runtime and headers are absent on this host. They are required only by
-  rows 13-15 and 16. Installing them needs separate scoped authorization. This task does not request
-  or perform that installation. Rows 2-12 do not depend on it.
+- The pinned Node 24.22.2 x64 runtime, headers and import library are staged as one official portable
+  input under the ignored `.scratch/node-v24.22.2-win-x64-inputs/` path. Nothing is installed and no
+  global environment changed. The input is required by rows 13-16 and is retained until the last
+  native row; SE is the sole custodian and disposes it with the worktree or after that row. Rows 2-12
+  do not depend on it.
 - Deferred host and runtime checks stay at the rows and post-deploy obligations they actually
   protect. They are not preconditions for independent source rows.
 
@@ -701,14 +704,37 @@ before the claim invariants exist.
 
 ## 13. Windows x64 prebuilt build
 
-- [ ] 13.1 Build the Windows x64 prebuilt artifact from the pinned toolchain. Owner: SE. Work: build
-  `prebuilds/win32-x64/proceed-ownership.node` with `NAPI_VERSION=8` before packing. Ship no
-  `binding.gyp`, install hook, download or compiler fallback. Keep other platforms inert. Verify:
-  the build command exits 0, the artifact exists, and its hash is recorded. Covers the build half of
-  R4 and R5. Prerequisites: 3.1, MSVC build tools (present: VS Build Tools 2026, MSVC 14.51.36231)
-  and the exact Node 24.22.2 runtime and headers (absent on this host). Installing them needs
-  separate scoped authorization. Anticipated actual blocker: the missing Node 24.22.2 runtime and
-  headers.
+- [x] 13.1 Build the Windows x64 prebuilt artifact from the pinned toolchain. **Done.** Owner: SE.
+  Work given at pickup: build `prebuilds/win32-x64/proceed-ownership.node` with `NAPI_VERSION=8`
+  before packing. Ship no `binding.gyp`, install hook, download or compiler fallback. Keep other
+  platforms inert. Prerequisites: 3.1 and MSVC build tools (present: VS Build Tools 2026, MSVC
+  14.51.36231), plus the exact Node 24.22.2 runtime, headers and import library (now staged as the
+  verified portable input described below). Evidence: no first-party build recipe existed, so this
+  row adds the narrow recipe `scripts/build-native-win32-x64.mjs`. It invokes `cl.exe` from an
+  already-open MSVC x64 developer shell with an explicit header directory and import library, refuses
+  when `cl.exe`, the header or the import library is missing, and has no download, install, hook,
+  harness or compiler-fallback path. Object, import-library and disassembly files stay in the ignored
+  `.scratch/native-ownership-build/`. Inputs: the official portable Node v24.22.2 win-x64 runtime and
+  headers under `.scratch/node-v24.22.2-win-x64-inputs/` (`node-v24.22.2-win-x64/node.exe`,
+  `node-v24.22.2/include/node/`, `win-x64/node.lib`). The official `SHASUMS256.txt` entries match the
+  staged archives: zip `ca1bff5d8ead13c9f2ea404a176db46bd430704d5b5113734049fa365e7799e2`, headers
+  `c5cc7d27906f5b22405a24726a05b9a20c728360225aebed284836c4ae315af5`. The runtime reports
+  `v24.22.2 x64` (`process.versions.napi` 10, `modules` 137). Nothing was installed and no global
+  environment changed. Command run inside `vcvars64.bat` (VS Build Tools 2026, MSVC 14.51.36231) with
+  that pinned `node.exe`:
+  `cl /nologo /LD /MD /O2 /W3 /EHsc /std:c++17 /utf-8 /DNAPI_VERSION=8 /I<node include> /Fo<scratch obj dir>\ /Fd<scratch>\proceed-ownership.pdb native/ownership/proceed-ownership.cc /link /DLL /OUT:prebuilds/win32-x64/proceed-ownership.node /IMPLIB:<scratch>\proceed-ownership.lib <node.lib> ntdll.lib`
+  -> exit 0, no warnings and no source errors, so no source change was needed in the pinned
+  candidate. Artifact: `prebuilds/win32-x64/proceed-ownership.node`, 78,336 bytes, SHA-256
+  `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d`. `dumpbin` on that exact file:
+  File Type DLL, `8664 machine (x64)`, DLL characteristics `0x160` (NX compatible, dynamic base, high
+  entropy VA), exactly two exports, `napi_register_module_v1` and
+  `node_api_module_get_api_version_v1`; the code at that second export's RVA `0x9E90` is
+  `B8 08 00 00 00  mov eax,8`, so the module reports Node-API 8, the declared floor. Imports are
+  `node.exe`, `ntdll.dll` (`NtSetInformationFile`) and the dynamic CRT (`/MD`), with no static CRT.
+  Covers the build half of R4 and R5 only. Not claimed here: package admission (14.1), a clean
+  prebuilt load (15.1), real state, broker, bot, Telegram, an install, publish, PR, archive or merge.
+  The retained `.scratch` input is needed by rows 14-16; SE is the sole custodian and removes it after
+  the last native row or with the worktree. Blocker: none.
 
 ## 14. Package admission
 
@@ -866,43 +892,42 @@ credential admission (3, 9).
 |---|---|
 | Windows 11 Pro x64 (10.0.26300) | Present |
 | Local non-redirected NTFS (`C:`) | Present, healthy NTFS |
-| Visual Studio Build Tools 2026, MSVC 14.51.36231 | Present, needed by row 13 |
+| Visual Studio Build Tools 2026, MSVC 14.51.36231 | Present, used by 13.1 |
 | OpenSpec CLI 1.15.0 | Present |
 | Ignored disposable scratch (`.scratch/`) | Present in the worktree |
-| Node.js 24.22.2 x64 (qualified runtime and headers) | **Absent**. nvm holds 20.11.1, 22.23.1, 26.3.1 and 26.13.0. Needed only by rows 13-15 and 16. Installing it needs separate scoped authorization. This task does not request or perform the install. Rows 2-12 do not depend on it. |
+| Node.js 24.22.2 x64 (runtime, headers, import library) | **Present as a portable scratch input only.** The official `node-v24.22.2-win-x64.zip` and `node-v24.22.2-headers.tar.gz` are unpacked under the ignored `.scratch/node-v24.22.2-win-x64-inputs/`, and the runtime reports `v24.22.2 x64`. Both archives match the official `SHASUMS256.txt`. Nothing is installed, nvm is unchanged, and no global environment changed. Retained for rows 14-16; SE is the sole custodian and disposes it after the last native row or with the worktree. |
 | Real installation, bot, Telegram, credentials | Out of scope and not accessed |
 
 ## Actual and anticipated blockers
 
-- Actual blocker for the current row: none. Row 12.1 is verified above on the final pre-archive
-  candidate (`fe6c47b`) with 473 grouped unit cases, build parse and strict validation, all exit 0.
-  Row 12.1 is Done, so Current is 13.1. The full-repo formatter check is unrun because no dev
-  dependencies are installed and no install is authorized; it is not a CI gate (CI checks only
-  `ci.yml`), so it is recorded as unrun, not a failure. The eight new unit files stay local-only
-  under the recorded workflow-push denial. No binding contract requires new CI registration, so this
-  is recorded, not a failed check. Row 13.1 is blocked only by the missing pinned runtime and
-  headers below.
+- Actual blocker for the current row: none. Row 13.1 is verified above: the Windows x64 prebuilt was
+  built from the verified portable Node 24.22.2 input with MSVC 14.51.36231, exit 0, artifact hash
+  recorded. Row 13.1 is Done, so Current is 14.1. Earlier evidence retained: row 12.1 on the final
+  pre-archive candidate (`fe6c47b`) passed 473 grouped unit cases, build parse and strict validation,
+  all exit 0. The full-repo formatter check is unrun because no dev dependencies are installed and no
+  install is authorized; it is not a CI gate (CI checks only `ci.yml`), so it is recorded as unrun,
+  not a failure. The eight new unit files stay local-only under the recorded workflow-push denial. No
+  binding contract requires new CI registration, so this is recorded, not a failed check.
 - Recorded prerequisite correction (closed): row 8.3 was reopened after its first Done mark because
   `availability.js` called `launchOwnershipChild` synchronously and the addon ran `CreateProcessW`
   inline in the exported N-API call. The correction prepares the closeable claim first and runs the
   blocking launch as Node-API async work; `main.js` now passes the exact installed Node executable and
   entrypoint; the shared clock origin is `process.hrtime.bigint()` on both sides. The focused mocked
   slow-launch test and the updated close-before-completion case pass. The 8.1 and 8.2 evidence is
-  retained. The prebuilt artifact is not rebuilt, so reachable recovery is refused until it exposes the
-  asynchronous launch.
+  retained. The prebuilt artifact is now built by 13.1 from this source, so it contains the
+  asynchronous launch; a clean load under the pinned runtime stays row 15.1 and is not claimed here.
 - Recorded prerequisite correction (closed): row 7.1 was reopened after its Done mark because it
   used path-based rename and had no bound publication. Its correction is verified above: the commit
   now runs only through the bound native replacement, and a missing binding refuses. Rows 2-6
   supplied valid provenance, enrollment, lock, participating record and admission evidence; that
   evidence is retained.
-- Anticipated blocker for rows 13-16: the qualified Node 24.22.2 runtime and headers are absent.
-  Resolution owner: CoS with user scoped authorization. Resume trigger: the pinned runtime and
-  headers are installed under that authorization. Locally present toolchain: Visual Studio Build
-  Tools 2026 / MSVC 14.51.36231. Missing input: the Node 24.22.2 x64 runtime and its matching
-  headers; nvm holds other versions only. An official portable scratch-only path exists but is not
-  acquired here: the official Node.js 24.22.2 win-x64 zip and matching headers tarball can be
-  unzipped under `.scratch/` and used without a global install (target headers via `--nodedir` on the
-  Node-API build). Acquiring or using it needs separate scoped authorization.
+- Anticipated blocker for rows 14-16 (13.1 no longer blocked): the verified portable Node 24.22.2
+  input is staged, so row 14.1 package admission can proceed without a compiler, and rows 15.1 and
+  16.1 keep their own prerequisites and authorizations. Locally present toolchain: Visual Studio
+  Build Tools 2026 / MSVC 14.51.36231. Unverified and never passed here: a clean prebuilt load under
+  the pinned runtime (15.1), the single isolated interruption proof (16.1), and any native behavior
+  of the artifact. The retained `.scratch` input and `.scratch/native-ownership-build/` outputs are
+  ignored and are disposed by SE, the sole custodian, after the last native row or with the worktree.
 - Anticipated blocker for rows 19.2-20: a workflow-file push may be denied, as a prior one was. This
   branch does not change `.github/workflows/ci.yml`, so the row 19.2 push carries no workflow-file
   change and the recorded workflow-push denial should not trigger. If any push or PR creation is
