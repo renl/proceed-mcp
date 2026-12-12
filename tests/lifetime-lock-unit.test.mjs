@@ -276,6 +276,7 @@ test('NATIVE-LOADER: only the fixed admitted path and required exports are accep
   const open = () => {};
   const close = () => {};
   const replace = () => {};
+  const observe = () => {};
   const launch = () => {};
   const adapter = loadNativeOwnershipAdapter({
     platform: 'win32',
@@ -286,6 +287,7 @@ test('NATIVE-LOADER: only the fixed admitted path and required exports are accep
         openLifetimeLock: open,
         closeLifetimeLock: close,
         replaceOwnershipRecord: replace,
+        observeOwnershipRecord: observe,
         launchOwnershipChild: launch,
       };
     },
@@ -294,6 +296,7 @@ test('NATIVE-LOADER: only the fixed admitted path and required exports are accep
   assert.equal(adapter.open, open);
   assert.equal(adapter.close, close);
   assert.equal(adapter.replace, replace);
+  assert.equal(adapter.observe, observe);
   assert.equal(adapter.launch, launch);
   assert.equal(adapter.binaryPath, nativeOwnershipPath());
   assert.ok(Object.isFrozen(adapter));
@@ -326,6 +329,22 @@ test('NATIVE-LOADER: only the fixed admitted path and required exports are accep
         platform: 'win32',
         arch: 'x64',
         requireModule: () => ({ openLifetimeLock: open, closeLifetimeLock: close }),
+      }),
+    { code: 'LIFETIME_LOCK_UNAVAILABLE', exitCode: 3 },
+  );
+  // A binary without the exact-record observation export is refused: the commit
+  // could otherwise bind only the bytes and accept a same-byte object swap.
+  assert.throws(
+    () =>
+      loadNativeOwnershipAdapter({
+        platform: 'win32',
+        arch: 'x64',
+        requireModule: () => ({
+          openLifetimeLock: open,
+          closeLifetimeLock: close,
+          replaceOwnershipRecord: replace,
+          launchOwnershipChild: launch,
+        }),
       }),
     { code: 'LIFETIME_LOCK_UNAVAILABLE', exitCode: 3 },
   );
@@ -374,4 +393,23 @@ test('LIFETIME-SOURCE: the addon source has no delete, duplicate or inherit path
   assert.match(source, /FlushFileBuffers\(directory\)/, 'publishes the replaced directory entry');
   assert.doesNotMatch(source, /std::rename\s*\(/, 'never renames by pathname');
   assert.doesNotMatch(source, /\bReplaceFile[AW]?\s*\(/, 'never uses the pathname replace API');
+
+  // Row 16.3: the commit requires the observed record object identity in addition
+  // to the exact bytes, and the addon exports the exact-record observation.
+  assert.match(source, /observeOwnershipRecord/, 'exports the exact-record observation');
+  assert.match(
+    source,
+    /expectedTargetIdentity/,
+    'the commit requires the observed target object identity',
+  );
+  assert.match(
+    source,
+    /SameIdentity\(target_identity, expected_target_volume/,
+    'the commit compares the observed object identity, not only bytes',
+  );
+  assert.match(
+    source,
+    /OWNERSHIP_REPLACE_TARGET_IDENTITY_MISMATCH/,
+    'a different record object fails closed with its distinct code',
+  );
 });

@@ -21,6 +21,11 @@ let serial;
 const raw = 'SYNTHETIC-PRIVATE-ERROR';
 const token = 'a'.repeat(64);
 const channel = { protocol: 'tls-psk-v1', psk: 'b'.repeat(64) };
+// Row 16.3: the synthetic native observation returns this record object identity.
+const OBSERVED_RECORD_IDENTITY = Object.freeze({
+  volumeSerial: '0123456789abcdef',
+  fileId: '4'.repeat(32),
+});
 const pathApi = () => (process.platform === 'win32' ? win32 : posix);
 const failure = (code) => Object.assign(new Error(raw), { code });
 const names = [
@@ -441,13 +446,31 @@ function syntheticLifetimeAdapter() {
 // It is not a native, Win32 or restart proof.
 function syntheticOwnershipReplacement() {
   const requests = [];
+  const observations = [];
   return {
     requests,
+    observations,
+    // Row 16.3: the exact record observation returns the object identity and the
+    // bytes it read. It is synthetic and proves only what the JS attempt binds.
+    observe(request) {
+      observations.push(request);
+      assert.equal(request.targetName, 'broker.lock');
+      const target = pathApi().join(request.stateDir, request.targetName);
+      return {
+        identity: OBSERVED_RECORD_IDENTITY,
+        bytes: Buffer.from(entry(target).bytes),
+      };
+    },
     replace(request) {
       requests.push(request);
       assert.equal(request.targetName, 'broker.lock');
       assert.equal(request.stagedName.includes('/'), false, 'a single staging component');
       assert.equal(request.stagedName.includes('\\'), false, 'a single staging component');
+      assert.deepEqual(
+        request.expectedTargetIdentity,
+        OBSERVED_RECORD_IDENTITY,
+        'the observed record identity is bound into the commit',
+      );
       const target = pathApi().join(request.stateDir, request.targetName);
       const staged = pathApi().join(request.stateDir, request.stagedName);
       assert.ok(
@@ -1118,9 +1141,19 @@ test('WIN-RECOVERY-REPLACE: a verified retained participating record is replaced
         ['replacement', 'journal', 'ready'],
         'each named effect takes one synchronous shared claim in order',
       );
+      assert.equal(replacement.observations.length, 1, 'exactly one record-object observation');
       assert.equal(replacement.requests.length, 1, 'exactly one bound replacement');
+      const observation = replacement.observations[0];
+      assert.equal(observation.stateDir, paths.stateDir, 'the verified state directory binds observation');
+      assert.equal(observation.targetName, 'broker.lock', 'the observed target is a single component');
+      assert.deepEqual(observation.expectedDirectory, LIFETIME_DIRECTORY);
       const request = replacement.requests[0];
       assert.equal(request.stateDir, paths.stateDir, 'the verified state directory is bound');
+      assert.deepEqual(
+        request.expectedTargetIdentity,
+        OBSERVED_RECORD_IDENTITY,
+        'the observed record identity travels through to the commit',
+      );
       assert.equal(request.targetName, 'broker.lock', 'the retained target is a single component');
       assert.ok(
         request.stagedName.startsWith('broker.lock.tmp-'),

@@ -186,9 +186,12 @@ export async function startPortableRuntime({
           'BROKER_INSTANCE_CONFLICT',
         );
       }
-      if (typeof recovery.replacement?.replace !== 'function') {
+      if (
+        typeof recovery.replacement?.replace !== 'function' ||
+        typeof recovery.replacement?.observe !== 'function'
+      ) {
         throw blockedPrerequisite(
-          'retained-record replacement requires the admitted bound native replacement boundary; enrolled recovery is refused (LIFETIME_LOCK_UNAVAILABLE)',
+          'retained-record replacement requires the admitted bound native observation and replacement boundary; enrolled recovery is refused (LIFETIME_LOCK_UNAVAILABLE)',
           'LIFETIME_LOCK_UNAVAILABLE',
         );
       }

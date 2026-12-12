@@ -22,7 +22,10 @@
 // publication and re-verifies the published object identity. No pathname string
 // is renamed, and a failure rejects the attempt instead of falling back. The
 // directory flush is a publication attempt, not proof of persistence across a
-// Windows restart.
+// Windows restart. One observation export re-opens the same verified record and
+// returns its native object identity (volume serial and 128-bit file ID) plus the
+// exact bytes it read, so the commit can require that same object rather than only
+// the same bytes.
 //
 // A third export prepares the exact broker child for one automatic attempt. The
 // preparing call creates one unnamed, bounded, non-executable shared cell and
@@ -806,6 +809,17 @@ napi_value ReplaceOwnershipRecord(napi_env env, napi_callback_info info) {
           "the expected state directory identity is malformed");
     return nullptr;
   }
+  // Row 16.3: the commit requires the identity of the exact record object the
+  // attempt observed before staging, not only its bytes. A same-byte replacement of
+  // that object is refused even though the content comparison passes.
+  std::string expected_target_volume;
+  std::string expected_target_file;
+  if (!GetExpectedIdentity(env, argv[0], "expectedTargetIdentity", &expected_target_volume,
+                           &expected_target_file)) {
+    Throw(env, "OWNERSHIP_REPLACE_FAILED",
+          "expectedTargetIdentity must be the observed record object identity");
+    return nullptr;
+  }
   std::string expected_bytes;
   if (!GetBufferBytes(env, expected_value, &expected_bytes) || expected_bytes.empty() ||
       expected_bytes.size() > kRecordMaxBytes) {
@@ -864,6 +878,14 @@ napi_value ReplaceOwnershipRecord(napi_env env, napi_callback_info info) {
     CloseAll(directory, target, INVALID_HANDLE_VALUE);
     Throw(env, "OWNERSHIP_REPLACE_CHANGED",
           "the retained ownership record changed at the commit boundary");
+    return nullptr;
+  }
+  // The exact bytes can survive a swap to a different physical object. Compare the
+  // observed object identity as well, so only the verified record is replaced.
+  if (!SameIdentity(target_identity, expected_target_volume, expected_target_file)) {
+    CloseAll(directory, target, INVALID_HANDLE_VALUE);
+    Throw(env, "OWNERSHIP_REPLACE_TARGET_IDENTITY_MISMATCH",
+          "the retained ownership record object changed at the commit boundary");
     return nullptr;
   }
 
@@ -978,6 +1000,108 @@ napi_value ReplaceOwnershipRecord(napi_env env, napi_callback_info info) {
   napi_set_named_property(env, result, "identity", identity_value);
   napi_set_named_property(env, result, "published", published_value);
   CloseAll(directory, target, staged);
+  return result;
+}
+
+// Row 16.3: observe the exact retained record object before staging. The
+// observation re-opens the verified state directory, requires its retained
+// identity, opens the target by one name relative to that handle, and returns both
+// the native object identity and the bytes it read. The recovery attempt binds
+// this identity into the commit request so a later same-byte swap of the observed
+// object is refused.
+napi_value ObserveOwnershipRecord(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 1) {
+    Throw(env, "OWNERSHIP_REPLACE_FAILED", "the ownership observation request is required");
+    return nullptr;
+  }
+  napi_valuetype options_type;
+  napi_typeof(env, argv[0], &options_type);
+  if (options_type != napi_object) {
+    Throw(env, "OWNERSHIP_REPLACE_FAILED", "the ownership observation request must be an object");
+    return nullptr;
+  }
+  napi_value state_dir_value;
+  napi_value target_value;
+  if (napi_get_named_property(env, argv[0], "stateDir", &state_dir_value) != napi_ok ||
+      napi_get_named_property(env, argv[0], "targetName", &target_value) != napi_ok) {
+    Throw(env, "OWNERSHIP_REPLACE_FAILED", "stateDir and targetName are required");
+    return nullptr;
+  }
+  std::wstring state_dir_input;
+  std::wstring target_name;
+  if (!GetWide(env, state_dir_value, &state_dir_input) ||
+      !GetWide(env, target_value, &target_name)) {
+    Throw(env, "OWNERSHIP_REPLACE_FAILED", "the state directory and record name must be strings");
+    return nullptr;
+  }
+  if (!ValidComponentName(target_name)) {
+    Throw(env, "OWNERSHIP_REPLACE_FAILED",
+          "the ownership record name must be a single path component");
+    return nullptr;
+  }
+  std::string expected_volume;
+  std::string expected_file;
+  if (!GetExpectedIdentity(env, argv[0], "expectedDirectory", &expected_volume, &expected_file)) {
+    Throw(env, "OWNERSHIP_REPLACE_IDENTITY_MISMATCH",
+          "the expected state directory identity is malformed");
+    return nullptr;
+  }
+  const std::wstring state_dir = FullPath(state_dir_input);
+  if (state_dir.empty()) {
+    Throw(env, "OWNERSHIP_REPLACE_FAILED", "the state directory path is invalid");
+    return nullptr;
+  }
+  const char* code = "OWNERSHIP_REPLACE_FAILED";
+  HANDLE directory = OpenVerifiedStateDirectory(state_dir, &code);
+  if (directory == INVALID_HANDLE_VALUE) {
+    Throw(env, RecordDirectoryError(code),
+          "the trusted state directory is not admitted for the ownership observation");
+    return nullptr;
+  }
+  Identity directory_identity;
+  if (!ReadIdentity(directory, &directory_identity)) {
+    CloseHandle(directory);
+    Throw(env, "OWNERSHIP_REPLACE_FAILED", "the state directory identity could not be read");
+    return nullptr;
+  }
+  if (!SameIdentity(directory_identity, expected_volume, expected_file)) {
+    CloseHandle(directory);
+    Throw(env, "OWNERSHIP_REPLACE_IDENTITY_MISMATCH",
+          "the state directory does not match the retained enrollment identity");
+    return nullptr;
+  }
+  NTSTATUS status = 0;
+  HANDLE target = OpenRecordRelative(directory, target_name, kRecordDesiredAccess, &status);
+  if (target == INVALID_HANDLE_VALUE) {
+    CloseHandle(directory);
+    Throw(env, RecordStatusError(status),
+          "the retained ownership record could not be opened relative to the verified directory");
+    return nullptr;
+  }
+  Identity target_identity;
+  std::string target_bytes;
+  ULONGLONG target_size = 0;
+  if (!VerifyRecordObject(target, &target_size, &code) || !ReadIdentity(target, &target_identity) ||
+      target_size > kRecordMaxBytes || !ReadRecordBytes(target, &target_bytes, &code)) {
+    CloseAll(directory, target, INVALID_HANDLE_VALUE);
+    Throw(env, code, "the retained ownership record is not an ordinary single-link record");
+    return nullptr;
+  }
+  napi_value result;
+  napi_value bytes_value;
+  if (napi_create_object(env, &result) != napi_ok ||
+      napi_create_buffer_copy(env, target_bytes.size(), target_bytes.data(), nullptr,
+                              &bytes_value) != napi_ok) {
+    CloseAll(directory, target, INVALID_HANDLE_VALUE);
+    Throw(env, "OWNERSHIP_REPLACE_FAILED",
+          "the ownership observation result could not be created");
+    return nullptr;
+  }
+  napi_set_named_property(env, result, "identity", IdentityObject(env, target_identity));
+  napi_set_named_property(env, result, "bytes", bytes_value);
+  CloseAll(directory, target, INVALID_HANDLE_VALUE);
   return result;
 }
 
@@ -2019,6 +2143,7 @@ NAPI_MODULE_INIT() {
   napi_value open_function;
   napi_value close_function;
   napi_value replace_function;
+  napi_value observe_function;
   napi_value launch_function;
   napi_value open_child_function;
   napi_create_function(env, "openLifetimeLock", NAPI_AUTO_LENGTH, OpenLifetimeLock, nullptr,
@@ -2027,6 +2152,8 @@ NAPI_MODULE_INIT() {
                        &close_function);
   napi_create_function(env, "replaceOwnershipRecord", NAPI_AUTO_LENGTH, ReplaceOwnershipRecord,
                        nullptr, &replace_function);
+  napi_create_function(env, "observeOwnershipRecord", NAPI_AUTO_LENGTH, ObserveOwnershipRecord,
+                       nullptr, &observe_function);
   napi_create_function(env, "launchOwnershipChild", NAPI_AUTO_LENGTH, LaunchOwnershipChild,
                        nullptr, &launch_function);
   napi_create_function(env, "openOwnershipClaimChild", NAPI_AUTO_LENGTH, OpenOwnershipClaimChild,
@@ -2034,6 +2161,7 @@ NAPI_MODULE_INIT() {
   napi_set_named_property(env, exports, "openLifetimeLock", open_function);
   napi_set_named_property(env, exports, "closeLifetimeLock", close_function);
   napi_set_named_property(env, exports, "replaceOwnershipRecord", replace_function);
+  napi_set_named_property(env, exports, "observeOwnershipRecord", observe_function);
   napi_set_named_property(env, exports, "launchOwnershipChild", launch_function);
   napi_set_named_property(env, exports, "openOwnershipClaimChild", open_child_function);
   return exports;

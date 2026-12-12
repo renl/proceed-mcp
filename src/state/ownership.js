@@ -354,10 +354,11 @@ function createOwnershipRelease(lockFile, contents, created) {
 // through the caller-supplied bound replacement boundary. The boundary is the
 // admitted native operation that re-opens the verified state directory, requires
 // the retained directory identity, opens the target and staging names relative to
-// that directory handle, compares the exact prior bytes at the commit boundary,
-// renames by name within the verified directory and flushes that directory before
-// reporting publication. This module never renames by pathname and has no
-// fallback: a missing binding refuses before staging.
+// that directory handle, compares the exact prior bytes and the observed object
+// identity at the commit boundary, renames by name within the verified directory
+// and flushes that directory before reporting publication. This module never
+// renames by pathname and has no fallback: a missing binding refuses before
+// staging.
 export async function replaceExactOwnershipRecord({
   lockFile,
   expected,
@@ -454,6 +455,31 @@ export async function replaceExactOwnershipRecord({
     }
   }
 
+  // Row 16.3: observe the exact record object through the same admitted native
+  // boundary and bind its identity into the commit. The identity is captured before
+  // staging, so a same-byte swap of the observed object between this observation and
+  // the commit is refused even when the bytes still compare equal. The observation
+  // reads its own bytes; they must equal the retained bytes so the identity belongs
+  // to the verified record and not a different object.
+  let observed;
+  try {
+    observed = observedTargetRecord(
+      await replacement.observe({
+        stateDir: dirname(lockFile),
+        targetName: basename(lockFile),
+        expectedDirectory: expected.state_identity,
+      }),
+    );
+  } catch (cause) {
+    if (cause?.name === 'CliError') throw cause;
+    throw replacementFailure(cause);
+  }
+  if (!observed.bytes.equals(expected.bytes)) {
+    throw conflictRecord(
+      'the retained ownership record changed before staging; replacement is refused and ownership is left untouched',
+    );
+  }
+
   const instance = randomBytes(16).toString('hex');
   const contents = formatOwnershipRecord({
     pid: successor.pid,
@@ -508,6 +534,7 @@ export async function replaceExactOwnershipRecord({
         stagedName: basename(staged),
         expectedDirectory: expected.state_identity,
         expectedTarget: expected.bytes,
+        expectedTargetIdentity: observed.identity,
       });
     } catch (cause) {
       throw replacementFailure(cause);
@@ -554,7 +581,47 @@ function replacementProblem(replacement) {
   if (typeof replacement.replace !== 'function') {
     return 'the bound native ownership replacement does not provide its replace operation; enrolled recovery is refused without a pathname fallback';
   }
+  // The exact-observation boundary is required, not optional: the commit must bind
+  // to the observed record object so a same-byte swap cannot be accepted.
+  if (typeof replacement.observe !== 'function') {
+    return 'the bound native ownership replacement does not provide its observation operation; enrolled recovery is refused without a pathname fallback';
+  }
   return null;
+}
+
+// The observation must report the native record identity and the exact bytes it
+// read. A malformed or partial receipt cannot bind the commit.
+function observedTargetRecord(receipt) {
+  if (receipt === null || typeof receipt !== 'object') {
+    throw storageFailure(
+      'the bound native ownership observation did not return the observed record',
+      'STORAGE_FAILURE',
+    );
+  }
+  const identity = receipt.identity;
+  if (
+    identity === null ||
+    typeof identity !== 'object' ||
+    typeof identity.volumeSerial !== 'string' ||
+    !VOLUME_SERIAL_PATTERN.test(identity.volumeSerial) ||
+    typeof identity.fileId !== 'string' ||
+    !FILE_ID_PATTERN.test(identity.fileId)
+  ) {
+    throw storageFailure(
+      'the bound native ownership observation did not report a valid record identity; replacement is refused',
+      'PROTECTION_UNVERIFIED',
+    );
+  }
+  if (!Buffer.isBuffer(receipt.bytes)) {
+    throw storageFailure(
+      'the bound native ownership observation did not return the observed record bytes; replacement is refused',
+      'STORAGE_FAILURE',
+    );
+  }
+  return {
+    identity: { volumeSerial: identity.volumeSerial, fileId: identity.fileId },
+    bytes: Buffer.from(receipt.bytes),
+  };
 }
 
 // The native boundary reports a refused, changed, redirected or unpublished
@@ -569,6 +636,10 @@ function replacementFailure(cause) {
     case 'OWNERSHIP_REPLACE_MISSING':
       return conflictRecord(
         'the retained ownership record changed or is contended at the commit boundary; replacement is refused and ownership is left untouched',
+      );
+    case 'OWNERSHIP_REPLACE_TARGET_IDENTITY_MISMATCH':
+      return conflictRecord(
+        'the retained ownership record object changed at the commit boundary; replacement is refused and ownership is left untouched',
       );
     case 'OWNERSHIP_REPLACE_REPARSE':
       return storageFailure(

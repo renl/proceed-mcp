@@ -38,6 +38,12 @@ const PUBLISHED_IDENTITY = Object.freeze({
   volumeSerial: '0123456789abcdef',
   fileId: '3'.repeat(32),
 });
+// Row 16.3: the native observation identifies the exact record object, not only
+// its bytes. The stand-in returns this identity for the observed target.
+const OBSERVED_IDENTITY = Object.freeze({
+  volumeSerial: '0123456789abcdef',
+  fileId: '4'.repeat(32),
+});
 const GENERATION = 'a1'.repeat(16);
 const participation = Object.freeze({
   generation: GENERATION,
@@ -88,8 +94,41 @@ const successor = () => ({ pid: process.pid, port: 43189, channel, participation
 // an absolute target pathname from the caller.
 function boundReplacement(paths, outcomes = {}) {
   const calls = [];
+  const observations = [];
   return {
     calls,
+    observations,
+    // The observation re-opens the verified directory and returns the exact target
+    // object identity plus the bytes it read. It is not native, Win32 or restart
+    // proof; it proves what the JS attempt binds into the commit request.
+    async observe(request) {
+      observations.push(request);
+      assert.equal(
+        resolve(request.stateDir),
+        resolve(paths.stateDir),
+        'the verified directory is bound for the observation',
+      );
+      assert.equal(request.targetName, 'broker.lock', 'the observed target is a single component');
+      assert.deepEqual(
+        request.expectedDirectory,
+        STATE_IDENTITY,
+        'the retained directory identity binds the observation',
+      );
+      let bytes;
+      try {
+        bytes = await readFile(join(request.stateDir, request.targetName));
+      } catch (cause) {
+        if (cause?.code === 'ENOENT') {
+          // The native observation reports a missing record with its own fixed code,
+          // which the JS seam maps to the existing ownership conflict.
+          throw Object.assign(new Error('synthetic missing observed record'), {
+            code: 'OWNERSHIP_REPLACE_MISSING',
+          });
+        }
+        throw cause;
+      }
+      return { identity: outcomes.observedIdentity ?? OBSERVED_IDENTITY, bytes };
+    },
     async replace(request) {
       calls.push(request);
       assert.equal(
@@ -121,6 +160,19 @@ function boundReplacement(paths, outcomes = {}) {
         STATE_IDENTITY,
         'the retained directory identity is bound',
       );
+      assert.deepEqual(
+        request.expectedTargetIdentity,
+        OBSERVED_IDENTITY,
+        'the observed target object identity is bound into the commit request',
+      );
+      if (outcomes.identityMismatch === true) {
+        // The exact bytes still match but the physical object changed. The native
+        // commit refuses with the distinct identity code before the bytes check can
+        // admit the swap.
+        throw Object.assign(new Error('synthetic same-byte object swap'), {
+          code: 'OWNERSHIP_REPLACE_TARGET_IDENTITY_MISMATCH',
+        });
+      }
       if (outcomes.failWith !== undefined) throw outcomes.failWith;
       const target = join(request.stateDir, request.targetName);
       const staged = join(request.stateDir, request.stagedName);
@@ -161,7 +213,13 @@ test('REPLACE-EXACT: one bound replacement keeps a record visible at the commit 
     replacement,
   });
 
+  assert.equal(replacement.observations.length, 1, 'the exact record object is observed once');
   assert.equal(replacement.calls.length, 1, 'exactly one replacement');
+  assert.deepEqual(
+    replacement.calls[0].expectedTargetIdentity,
+    OBSERVED_IDENTITY,
+    'the observed record identity travels through to the commit',
+  );
   assert.equal(replaced.instance === prior.instance, false, 'the successor has a fresh instance');
   const published = await readParticipatingOwnership(paths.brokerLockFile, {
     expected: { ...expected },
@@ -487,9 +545,47 @@ test('REPLACE-BOUND: a missing, failing or unpublished binding refuses without a
   });
 });
 
-test('REPLACE-SOURCE: the ownership module commits only through the binding', async () => {
+test('REPLACE-IDENTITY: a same-byte swap of the observed record object is refused as a conflict', async (t) => {
+  const paths = await freshState(t);
+  const prior = await retainedRecord(paths);
+  // The stand-in still reports equal bytes at the commit but the observed object
+  // identity differs, so the native short form refuses with its distinct code.
+  const replacement = boundReplacement(paths, { identityMismatch: true });
+
+  await assert.rejects(
+    replaceExactOwnershipRecord({
+      lockFile: paths.brokerLockFile,
+      expected: { ...expected, bytes: prior.bytes },
+      exclusion: heldExclusion(paths),
+      successor: successor(),
+      replacement,
+    }),
+    { code: 'BROKER_INSTANCE_CONFLICT' },
+  );
+
+  assert.equal(
+    replacement.observations.length,
+    1,
+    'the attempt observed the original record object before staging',
+  );
+  assert.equal(replacement.calls.length, 1, 'the commit compared bytes and the observed identity');
+  assert.ok(
+    (await readFile(paths.brokerLockFile)).equals(prior.bytes),
+    'the observed record object is preserved and never retargeted',
+  );
+  const current = await readParticipatingOwnership(paths.brokerLockFile, { expected });
+  assert.equal(current.instance, prior.instance, 'no staging sibling is read as ownership');
+});
+
+test('REPLACE-SOURCE: the ownership module commits only through the observed binding', async () => {
   const source = await readFile(new URL('../src/state/ownership.js', import.meta.url), 'utf8');
+  assert.match(source, /replacement\.observe\(/, 'the attempt observes the exact record object');
   assert.match(source, /replacement\.replace\(/, 'the commit calls the bound replacement');
+  assert.match(
+    source,
+    /expectedTargetIdentity:\s*observed\.identity/,
+    'the observed record identity is bound into the commit request',
+  );
   assert.doesNotMatch(source, /\brename\s*\(/, 'no pathname rename call is available');
   assert.doesNotMatch(
     source,

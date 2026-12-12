@@ -13,24 +13,25 @@ ordinary Windows-restart case, a real OpenCode client and the installed package 
 post-deploy owner obligations and are never counted as passed here. Delivery is one reviewed
 implementation PR containing the CLI archive, with no merge in this task.
 
-**Status: Step 19 of 27 - Current (`16.3`) - independent native replacement identity safeguard; `16.2` remains blocked on native-level diagnosis. Total 27 executable rows; last row `21.1`.**
+**Status: Step 15 of 27 - Current (`13.1` re-run) - `16.3` is Done but its native source change makes the admitted prebuilt stale; one ordered rebuild, re-admission (if bytes change) and clean load under `13.1`-`15.1` must run before `16.4`. `16.2` remains blocked and unfinished. Total 27 executable rows; last row `21.1`.**
 Revised governing revision: `9a6c182a0f57175be14b98d80a44dda42f6a2f36` (the three owner edits to
 `proposal.md`, `design.md` and `specs/opencode-session-continuation/spec.md`), on the accepted
 plan-only revision `f788e9a74e836eed32c3d9b832ab96d2a9b7d070` and target ancestor
-`main@30843c396c3db866c63e8c9ee5bc4e610738b91a`. Rows 1.1-16.0 Done. Row `16.1` is superseded and
-withdrawn: its retained-result acceptance is replaced by the new-approval outcome, and its crash and
-diagnostic evidence is retained as history only. The step that is now Current is `16.3`: the native
-replacement commit reads the target object identity but compares only the retained bytes, so a
-same-byte swap of the observed object is not refused today. Bounded source reading for this
-checkpoint shows that safeguard is independent of the blocked `16.2` runtime diagnosis: it is a
-source and focused-unit result on the replacement path, and its inputs come from the local pre-commit
-record observation and the supplied binding, so it needs no successful successor recovery, no native
-run and no rerun. The blocked step `16.2` remains unfinished and is not Current: the authorized crash
-run's successor started once and failed at its last JS-observed `enrollment-access` boundary with
-exit 3, before the JS ownership-record open, journal open, readiness publication or polling. That
-pre-readiness failure, the `lifetime.lock` observer correction `3104ffb`, and the two diagnostic
-repetitions on `0816e03` and `5a0148b` remain valid evidence of the failure and are not rerun. Rows
-16.4 (revised isolated new-approval proof), 17.1 (independent review), 18.1 (spec-author delta
+`main@30843c396c3db866c63e8c9ee5bc4e610738b91a`. Rows 1.1-12.1 and 16.0 Done. Row `16.1` is
+superseded and withdrawn: its retained-result acceptance is replaced by the new-approval outcome,
+and its crash and diagnostic evidence is retained as history only. Row `16.3` is Done at the source
+boundary: the attempt now observes the exact retained record object through the admitted native
+observation, binds its native identity into the commit, and the commit refuses a same-byte object
+swap with a distinct fail-closed code, while the exact-bytes comparison and held-exclusion
+requirements are unchanged. Rows `13.1`, `14.1` and `15.1` are reopened: their recorded prebuilt and
+clean-load evidence covers the superseded native source, so the artifact is stale until one ordered
+rebuild and (if the bytes change) re-admission and a clean load run for this source before `16.4`.
+The blocked step `16.2` remains unfinished and is not Current: the authorized crash run's successor
+started once and failed at its last JS-observed `enrollment-access` boundary with exit 3, before the
+JS ownership-record open, journal open, readiness publication or polling. That pre-readiness failure,
+the `lifetime.lock` observer correction `3104ffb`, and the two diagnostic repetitions on `0816e03`
+and `5a0148b` remain valid evidence of the failure and are not rerun; no refusal class is claimed.
+Rows 16.4 (revised isolated new-approval proof), 17.1 (independent review), 18.1 (spec-author delta
 review), 19.1 (authorized CLI archive), 19.2 (one PR), 20.1 (CI) and 21.1 (closeout) are Not started.
 The ordinary Windows-restart case stays a deferred post-deploy owner obligation with no physical
 reboot pass here.
@@ -739,7 +740,12 @@ before the claim invariants exist.
 
 ## 13. Windows x64 prebuilt build
 
-- [x] 13.1 Build the Windows x64 prebuilt artifact from the pinned toolchain. **Done.** Owner: SE.
+- [ ] 13.1 Build the Windows x64 prebuilt artifact from the pinned toolchain. **Reopened by `16.3`;
+  re-run required before `16.4`.** The native source now also contains the exact-record observation
+  export (`observeOwnershipRecord`) and the `expectedTargetIdentity` commit comparison, so the
+  existing artifact is stale. Re-run this one ordered rebuild for the new source, keep the pinned
+  portable input, then row 14.1 re-admission (if the bytes change) and row 15.1 clean load. Previous
+  evidence below covers the superseded source and is retained as history only. Owner: SE.
   Work given at pickup: build `prebuilds/win32-x64/proceed-ownership.node` with `NAPI_VERSION=8`
   before packing. Ship no `binding.gyp`, install hook, download or compiler fallback. Keep other
   platforms inert. Prerequisites: 3.1 and MSVC build tools (present: VS Build Tools 2026, MSVC
@@ -773,7 +779,9 @@ before the claim invariants exist.
 
 ## 14. Package admission
 
-- [x] 14.1 Admit the prebuilt in the package and digest. **Done.** Owner: SE. Work: add
+- [ ] 14.1 Admit the prebuilt in the package and digest. **Reopened by `16.3`; re-run after the 13.1
+  rebuild if the artifact bytes change.** The previous admission evidence below covers the superseded
+  artifact and is retained as history only. Owner: SE. Work: add
   `prebuilds/win32-x64/proceed-ownership.node` to the exact `package.json` `files` allowlist.
   Confirm the installed-byte package digest includes it. Keep the existing portable `bin`, exports
   and Node engine requirement. Do not set root `os` or `cpu` restrictions. `npm pack --dry-run`
@@ -806,7 +814,9 @@ before the claim invariants exist.
 
 ## 15. Verified prebuilt load
 
-- [x] 15.1 Verify a clean prebuilt load under the qualified runtime. **Done.** Owner: SE. Work: load
+- [ ] 15.1 Verify a clean prebuilt load under the qualified runtime. **Reopened by `16.3`; re-run
+  after the 13.1 rebuild and 14.1 re-admission.** The previous clean-load evidence below covers the
+  superseded artifact and is retained as history only. Owner: SE. Work: load
   the artifact only by the fixed installed-package path at guarded broker startup. Refuse enrolled
   startup before journal or poller work when the binary is missing, incompatible, unloadable, or the
   runtime, platform or state binding is unverified. Never retry through unguarded startup. Verify: a
@@ -1176,14 +1186,14 @@ before the claim invariants exist.
   live installation, real state, real credential, bot, Telegram account, provider egress, reboot, PR,
   archive, merge or publish was used.
 
-- [ ] 16.3 [Current] Prove native replacement matches the exact observed record identity and bytes.
-  Owner: SE. Prerequisites: 16.0, 7.1 and 8.1-8.3 (all Done). Row `16.2` is **not** a prerequisite:
+- [x] 16.3 Prove native replacement matches the exact observed record identity and bytes. **Done at
+  the local source and focused-unit boundary.** Owner: SE. Prerequisites: 16.0, 7.1 and 8.1-8.3 (all
+  Done). Row `16.2` is **not** a prerequisite:
   bounded source reading for this checkpoint shows this safeguard is independent of the blocked
-  successor runtime diagnosis. Evidence of that independence: the native commit already observes the
-  target object identity and refuses only on changed bytes - `ReplaceOwnershipRecord` reads the target
-  identity and size at `native/ownership/proceed-ownership.cc:854-861` and compares `target_bytes`
-  with `expected_bytes` at `:863-868` - while the JS caller supplies only the retained bytes and the
-  state directory identity (`src/state/ownership.js:503-511`, `expectedTarget: expected.bytes`). The
+  successor runtime diagnosis. Evidence of that independence: before this row the native commit
+  already observed the target object identity but refused only on changed bytes - it read the target
+  identity and size and compared the target bytes with the retained bytes - while the JS caller
+  supplied only the retained bytes and the state directory identity. The
   attempt already observes the record object locally before the commit, so the missing identity
   comparison needs no recovery run, successor admission or `16.2` diagnosis for its inputs or its
   evidence. Work: pass the exact observed target object identity (volume serial and file id in the
@@ -1203,11 +1213,59 @@ before the claim invariants exist.
   identity mismatch is refused as a conflict, and a source trace shows the native commit compares
   that identity and the exact bytes. The exact-child claim is retained with the no-late-effect rule
   intact.
+  **Evidence - Done.** The addon adds `observeOwnershipRecord`. It re-opens the verified state
+  directory, requires its retained enrollment identity, opens the target by one name relative to that
+  handle, refuses a redirected, multi-link or non-regular object, and returns the native
+  volume-serial/128-bit-file-ID identity plus the exact bytes it read. `ReplaceOwnershipRecord` now
+  requires `expectedTargetIdentity` in the same native form and, at the commit boundary after the
+  exact-bytes comparison, refuses `OWNERSHIP_REPLACE_TARGET_IDENTITY_MISMATCH` when the opened target
+  identity differs from the observed one. The bytes comparison remains, so a same-byte swap of the
+  observed object is refused with the distinct code while a changed record still reports
+  `OWNERSHIP_REPLACE_CHANGED`. `src/state/native-ownership.js` requires and exposes the observation
+  export; a binary without it is refused `LIFETIME_LOCK_UNAVAILABLE`. `replaceExactOwnershipRecord`
+  requires `replacement.observe`, calls it under the verified directory and held exclusion after the
+  staging admission and before staging, requires the observed bytes to equal the retained bytes, and
+  binds `expectedTargetIdentity` into the `replace` request; the JS seam maps the distinct native
+  identity code to `BROKER_INSTANCE_CONFLICT` and leaves the prior record untouched.
+  `portable-runtime.js` refuses before reading the retained record when the observation and
+  replacement boundary is absent. The asynchronous exact-child launch and the closeable effect claim
+  are unchanged, so the original deadline and the no-late-effect rule are preserved.
+  `node --test tests/recovery-replacement-unit.test.mjs` -> 14/14 pass (the new REPLACE-IDENTITY case
+  plus the updated exact-replacement and source-trace assertions); `node --test
+  tests/lifetime-lock-unit.test.mjs` -> 15/15 pass (loader requires the observation export and the
+  source trace covers `expectedTargetIdentity`, the identity comparison and the distinct code).
+  Focused affected: `node --test tests/recovery-replacement-unit.test.mjs
+  tests/participating-record-unit.test.mjs tests/lifetime-lock-unit.test.mjs
+  tests/enrollment-unit.test.mjs tests/recovery-admission-unit.test.mjs
+  tests/effect-claim-unit.test.mjs tests/native-launch-unit.test.mjs
+  tests/launch-admission-unit.test.mjs tests/authenticated-readiness-deadline.test.mjs
+  tests/concurrent-owner-adapters-unit.test.mjs tests/ordinary-exchange-deadline.test.mjs
+  tests/wait-exchange-deadline.test.mjs tests/local-client-abort.test.mjs
+  tests/portable-wait-unit.test.mjs` -> 295/295 pass. `node --experimental-test-module-mocks --test
+  tests/windows-storage-node-unit.test.mjs` -> 116/116 pass (the runtime case asserts one observation,
+  its bound request shape and the identity carried into the commit; the refusal cases remain
+  `changed`, `legacy` and `unbound`). `node --experimental-test-module-mocks --test
+  tests/startup-token-environment.test.mjs tests/cold-start-credential-diagnostic.test.mjs` -> 70/70
+  pass. `node scripts/build.mjs` -> 66 production modules parse, exit 0. Local Node v26.13.0,
+  development feedback only; the pinned Node 24.22.2 runtime is not used or qualified. No native
+  compile, load, real shared memory, process launch, state, broker, bot, Telegram, credentials, PR,
+  archive, merge or publish. Prettier is not run because this worktree has no installed dev
+  dependencies and no install is authorized; row 12 covers the maintained format check. **Native
+  source changed, prebuilt not rebuilt here.** The admitted artifact
+  `prebuilds/win32-x64/proceed-ownership.node` (78,336 bytes, SHA-256
+  `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d`) is now stale against this
+  source and no longer exports the required observation. One ordered rebuild (13.1), re-admission if
+  the bytes change (14.1) and a clean load (15.1) must run with the retained pinned portable input
+  before row `16.4` can use the artifact; that path needs no runtime recovery. Rows 13.1-15.1 are
+  reopened for that reason. This row proves the exact source boundary and focused unit behavior; it
+  does not prove native compile, load, a same-byte swap at runtime, recovery or restart. Blocker: none
+  for this source row.
 
 - [ ] 16.2 [Blocked - not advanced] Trace and correct the enrolled successor admission before
-  readiness. Owner: SE. Prerequisite: 16.0. Sequence: row `16.3` is the sole Current and precedes
-  this blocked row because its source safeguard is independent of this diagnosis; it neither depends
-  on this row nor advances it. The single authorized crash run showed the successor started once and
+  readiness. Owner: SE. Prerequisite: 16.0. Sequence: row `16.3` completed the independent source
+  safeguard and is Done; this blocked row remains unfinished and is not Current, because its source
+  trace found no supported portable fix and the exact handled class needs separate authorization. The
+  single authorized crash run showed the successor started once and
   its last JS-observed boundary was `enrollment-access` with exit 3, before the JS ownership-record
   open, journal open, readiness publication or polling. Do not rerun the diagnostic. Trace normal
   `pair` and retained-record MCP startup to the same broker enrollment path. Compare fresh and resumed
@@ -1408,8 +1466,10 @@ unchanged baseline behavior; they are not the recovery acceptance interaction.
   Row 13.1 built the Windows x64 prebuilt from the
   verified portable Node 24.22.2 input with MSVC 14.51.36231, and row 14.1 admitted exactly that
   artifact in the package `files` allowlist and the installed-byte digest, with the dry-run listing
-  verified. Rows 14.1 and 15.1 are Done. Current is `16.3` (independent native replacement identity
-  and bytes safeguard); `16.2` (enrolled successor admission) stays blocked and unfinished; `16.1`
+  verified. Row 15.1 clean-loaded that same artifact. Those three rows are now reopened: the `16.3`
+  native source change makes that artifact stale, so one ordered rebuild, re-admission (if the bytes
+  change) and clean load must run for the new source before `16.4`. `16.3` is Done at the source and
+  focused-unit boundary; `16.2` (enrolled successor admission) stays blocked and unfinished; `16.1`
   is withdrawn and `16.0` is Done. Earlier evidence retained: row 12.1 on
   the final pre-archive candidate (`fe6c47b`) passed 473 grouped unit cases, build parse and strict
   validation, all exit 0. The full-repo formatter check is unrun because no dev dependencies are
@@ -1456,19 +1516,13 @@ unchanged baseline behavior; they are not the recovery acceptance interaction.
   build commit `a15ed76` descends from the final native-source change `ccb24fa`. Row `16.2` stays
   blocked and unfinished and is not advanced; smallest real resolution is the 16.1 fixed-code-only
   native report under separate explicit authorization.
-- New blocker record (16.3 independence and order): bounded source reading for this checkpoint checked
-  whether the native replacement identity safeguard needs a successful successor recovery. It does
-  not. `ReplaceOwnershipRecord` already reads the target identity and size
-  (`native/ownership/proceed-ownership.cc:854-861`) and refuses only on changed bytes (`:863-868`),
-  while the JS caller passes only the retained bytes and the state directory identity
-  (`src/state/ownership.js:503-511`). The missing identity comparison takes local pre-commit inputs and
-  is unit- and source-traceable with the injected replacement adapter, so row `16.3` is independently
-  actionable and is now the sole Current, ahead of the blocked `16.2`. The observed target record
-  identity is not yet surfaced to the replacement request, so exposing it is part of row `16.3`, not a
-  prerequisite sourced from `16.2`. Row `16.4` keeps its dependency on both. No source, test or run
-  was produced by this checkpoint, and no blocked-run evidence is upgraded. A native change from
-  `16.3` would need the existing rebuild, re-admission and clean-load rows 13.1-15.1 before `16.4`;
-  that path needs no runtime recovery.
+- Resolved (16.3 independence and order): bounded source reading showed the native replacement
+  identity safeguard does not need a successful successor recovery, so row `16.3` was independently
+  actionable ahead of blocked `16.2`. It is now Done at the source and focused-unit boundary (see row
+  16.3). The native source change also makes the admitted prebuilt stale, so the next required action
+  is the ordered rebuild, re-admission (if the bytes change) and clean load under reopened rows
+  13.1-15.1; that path needs no runtime recovery. `16.4` keeps its dependency on both `16.2` and
+  `16.3`. No blocked-run evidence is upgraded.
 - Recorded prerequisite correction (closed): row 8.3 was reopened after its first Done mark because
   `availability.js` called `launchOwnershipChild` synchronously and the addon ran `CreateProcessW`
   inline in the exported N-API call. The correction prepares the closeable claim first and runs the
@@ -1482,15 +1536,18 @@ unchanged baseline behavior; they are not the recovery acceptance interaction.
   now runs only through the bound native replacement, and a missing binding refuses. Rows 2-6
   supplied valid provenance, enrollment, lock, participating record and admission evidence; that
   evidence is retained.
-- Row 16 runtime and load prerequisites are closed: the verified portable Node 24.22.2 input is
-  staged and the clean prebuilt load passed in 15.1. The stale-adopted-availability source defect
+- Row 16 runtime and load prerequisites: the verified portable Node 24.22.2 input is staged. The
+  previous clean prebuilt load in 15.1 covered the superseded artifact and is retained as history
+  only; the `16.3` native source change reopens rows 13.1-15.1 for one ordered rebuild, re-admission
+  (if the bytes change) and clean load before `16.4`. The stale-adopted-availability source defect
   (`16.0`) is corrected and verified with portable units. The maintained native interruption path was
   corrected in `3104ffb` and executed once; the actual abrupt loss occurred and one successor
   started, but recovery failed before journal-open and the post-loss call returned
   `BROKER_UNAVAILABLE`. A later authorized phase-observation repetition on `5a0148b` recorded the
   last JS-observed boundary `enrollment-access` before the same exit 3 and changed no recovery
-  result. `16.1` is withdrawn; row `16.3` is the sole Current and row `16.2` is blocked and
-  unfinished. See rows 16.0-16.3. Locally present toolchain:
+  result. `16.1` is withdrawn; row `16.3` is Done at the source boundary, the prebuilt rebuild is the
+  next required action, and row `16.2` is blocked and unfinished. See rows 16.0-16.3. Locally present
+  toolchain:
   Visual Studio Build Tools 2026 / MSVC 14.51.36231. Unverified and never passed here: the revised
   isolated new-approval proof (16.4), a real broker and restart, and the native lock, launch and
   restart behavior of the artifact. The retained `.scratch` input and

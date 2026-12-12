@@ -6,11 +6,12 @@
 // This module never imports the native binary at module load, so other platforms
 // keep ordinary non-enrolled behavior without a Windows-only import.
 //
-// One artifact provides three operations: the lifetime lock open/close pair, the
-// bound ownership-record replacement, and the exact-child launch that creates and
-// transfers one shared effect-claim cell. A binary that lacks any export is
-// refused, so enrolled startup and recovery never fall back to a pathname rename,
-// an unbound spawn or an unguarded start.
+// One artifact provides these operations: the lifetime lock open/close pair, the
+// bound ownership-record observation and replacement, and the exact-child launch
+// that creates and transfers one shared effect-claim cell. A binary that lacks any
+// export is refused, so enrolled startup and recovery never fall back to a
+// pathname rename, an unobserved replacement, an unbound spawn or an unguarded
+// start.
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { blockedPrerequisite } from '../errors.js';
@@ -21,6 +22,7 @@ const REQUIRED_EXPORTS = Object.freeze([
   ['open', 'openLifetimeLock'],
   ['close', 'closeLifetimeLock'],
   ['replace', 'replaceOwnershipRecord'],
+  ['observe', 'observeOwnershipRecord'],
   ['launch', 'launchOwnershipChild'],
 ]);
 
@@ -74,6 +76,7 @@ export function loadNativeOwnershipAdapter({
     open: addon.openLifetimeLock,
     close: addon.closeLifetimeLock,
     replace: addon.replaceOwnershipRecord,
+    observe: addon.observeOwnershipRecord,
     launch: addon.launchOwnershipChild,
     // Exact-child consumption of the transferred shared cell. It is optional at
     // load time so the lifetime-lock and replacement paths keep their existing
