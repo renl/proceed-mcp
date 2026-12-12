@@ -11,11 +11,11 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 8 of 22 - Current (`8.1`).** Rows 1-7 Done. Row 8.1 is reopened as the sole
-Current. The prior call-bound admission is not effect-bound: a grant decided before cancellation
-can still be delivered to the child after cancellation, and receipt of that queued grant does not
-prove that the OS replacement, journal open or poller start was submitted before cancellation.
-The guarded recovery effect wiring is withdrawn and fails closed. Rows 9-22 Not started.
+**Status: Step 9 of 24 - Current (`8.2`).** Rows 1-7 and 8.1 Done. Section 8 is split into three
+independently finishable source results in real prerequisite order: the shared effect-claim cell and
+its synchronous claim protocol (8.1), the exact-child native launch that creates and transfers that
+cell (8.2), and the effect wiring that withdraws the queued IPC grant and the safe refusal (8.3).
+Rows 8.3 and 9-24 Not started; row 9.1 now depends on 8.3.
 
 After `19.1` archives this change, this file moves into the archive and becomes read-only. Receipts
 for `19.2`, `20.1` and `21.1` are recorded on the PR or status log, never by editing archived
@@ -347,130 +347,118 @@ content.
 
 ## 8. Admission-boundary cancellation and deadline settlement
 
-- [ ] 8.1 Bind cancellation and the original deadline to a call-bound admission boundary.
-  **Current (sole). Reopened; the prior Done mark is withdrawn.** Owner: SE. The first
-  pass (`47937b2`) marked this row Done on an environment-only recovery context
-  (`PROCEED_RECOVERY_OBSERVATION`, a lowercase SHA-256 digest) plus the propagated absolute
-  deadline. That is not call-bound authority. A detached child accepts the environment as its
-  entire admission proof, and the deadline and diagnostic report are explicitly not a revocation
-  protocol in the pinned design. The child never observes caller cancellation, so a caller that
-  settles or is cancelled can still authorize a later replacement, journal access or poller
-  start. The first pass's own evidence says "a detached child deliberately has no cross-process
-  cancellation channel" and treats the deadline as sufficient; that contradicts `design.md` ->
-  Normal MCP startup and recovery, final deadline paragraph, which requires the active attempt,
-  its deadline and the exact observation to be bound to the child without a fire-and-forget
-  launch or delayed cancellation notice, with cancellation and submission coordinated at the
-  broker admission boundary and a cancelled caller unable to authorize continuation. Work:
-  first withdraw the production retained-record replacement wiring that accepts the
-  environment-only context and keep it failing closed. Then bind each automatic attempt to a
-  private per-child admission boundary that the parent decides synchronously while that attempt
-  is still active and not expired. The replacement commit, journal access, and readiness plus
-  worker start must each obtain one one-shot grant as their last await, with only a synchronous
-  local expiry check and the effect after the grant. A missing channel, malformed attempt,
-  unauthenticated request or environment-only context must refuse with no fallback. If the exact
-  native/private launch integration needs a genuine unsettled contract choice, stop after the
-  safe correction and record the precise blocker and credible options for the owner; do not
-  present a deadline or report as sufficient. Files: `src/broker/launch-admission.js` (new),
-  `src/broker/availability.js`, `src/broker/portable-runtime.js`, `src/cli/main.js`,
-  `src/state/ownership.js`. Verify: extend `tests/recovery-admission-unit.test.mjs`,
+Section split (in-place checklist correction, 2026-12-12). The prior single row proved a per-attempt
+IPC grant, and that transport is message delivery order, not effect submission: a grant decided while
+the parent was active can reach the child after the caller cancelled, and a spawned child is not a
+submitted replacement. The owner-selected interface is one unnamed bounded non-executable shared cell
+with the shared original monotonic deadline, a fully synchronous claim at each actual effect, and an
+exact-child native launch that transfers that cell. The three source results are independently
+finishable and ordered by real prerequisite: the claim protocol (8.1), the native exact-child launch
+and transfer (8.2), then the effect wiring that withdraws the safe refusal (8.3). The current safe
+refusal stays in force until 8.3 is implemented and its units pass; no retained recovery is wired
+before the claim invariants exist.
+
+- [x] 8.1 Implement the shared effect-claim cell and its synchronous claim protocol. **Done.**
+  Owner: SE. Work: add `src/broker/effect-claim.js`. It owns one fixed 64-byte cell: a
+  little-endian `control` word (bit 0 CLOSED, bits 1-3 one-shot claims for replacement, journal, and
+  readiness plus worker start), magic, version, a 16-byte attempt tag from the exact private attempt,
+  and one 64-bit shared monotonic deadline. The launching attempt creates the cell through an
+  injected adapter, publishes the body before the magic, and closes it synchronously at the
+  cancellation or expiry effect with one interlocked OR of CLOSED; an abort binding does the same at
+  the cancellation effect. The child side validates magic, version and attempt tag, reads the
+  original deadline from the cell only, and performs one fully synchronous compare-and-set per
+  boundary immediately before its effect: a closed cell, a repeated boundary, a mismatched attempt or
+  an expired shared deadline refuses with no effect. The module imports no IPC or Node clock, reads
+  no environment value, accepts no caller-supplied deadline, and has no wall-clock fallback. Files:
+  `src/broker/effect-claim.js` (new). Verify: add `tests/effect-claim-unit.test.mjs` with injected
+  cell and clock; prove the parent observes claimed boundaries for uncertainty reporting, a close
+  before a claim and a close that wins the interlocked decision both suppress the effect without
+  setting a claim bit, a second contender for a boundary loses, each boundary is one-shot, the
+  deadline is read from the cell, malformed cells/adapters/attempts/clock refuse, and the decision is
+  synchronous and portable by source assertion. `node --test tests/effect-claim-unit.test.mjs`
+  passes. Prerequisite: 7.1 (the bound replacement primitive the wiring will gate). No native source,
+  compiler, pinned runtime, IPC or real shared memory is needed. Retained recovery stays withheld.
+  Covers R6 and the `Startup ends at its original deadline` and `A transition does not prove
+  readiness or rollback` scenarios at the decision semantics only. Evidence: `effect-claim.js` owns
+  the fixed 64-byte layout (`control`, magic, version, reserved, 16-byte attempt tag, 64-bit
+  deadline), parent `createEffectClaim`/`close`, child `openEffectClaim`/`claim`, and
+  `closeEffectClaimOnCancel`. The parent publishes the body before the magic and closes with one
+  synchronous interlocked OR of CLOSED. `claim` validates magic, version and the exact attempt tag,
+  reads the deadline from the cell only, checks the shared monotonic deadline immediately before one
+  synchronous compare-and-set, and refuses with a secret-free `BROKER_UNAVAILABLE` without setting a
+  bit on a closed cell, a repeated boundary or expiry; it returns no promise. The module imports no
+  Node IPC or clock and reads no environment value. `node --test tests/effect-claim-unit.test.mjs` ->
+  11/11 pass. Focused adjacent `node --test tests/effect-claim-unit.test.mjs
+  tests/launch-admission-unit.test.mjs tests/recovery-admission-unit.test.mjs
+  tests/recovery-replacement-unit.test.mjs tests/lifetime-lock-unit.test.mjs` -> 69/69 pass. `node
+  scripts/build.mjs` -> 64 production modules parse. `openspec validate
+  recover-unreachable-broker-ownership --strict` -> valid. Local Node v26.13.0, development feedback
+  only; the pinned Node 24.22.2 runtime is not used or qualified. Prettier is not run because this
+  worktree has no installed dev dependencies and no install is authorized; row 12 covers the
+  maintained format check. No native source, compile or load, no real shared memory, no live state,
+  broker, bot, Telegram, credentials, PR, archive, merge or publish. Retained recovery stays withheld.
+  This covers the decision semantics only; 8.2 adds the exact-child binding and 8.3 the effect wiring,
+  and rows 13-16 keep real timing, native replacement and reboot persistence. Blocker: none.
+
+- [ ] 8.2 Implement the exact-child native launch and shared-cell transfer source. **Current.
+  Prerequisite: 8.1.** Owner: SE. Work: extend `native/ownership/proceed-ownership.cc` with one
+  `launchOwnershipChild` export. It creates the unnamed bounded non-executable section with
+  `CreateFileMappingW` (`PAGE_READWRITE`, no execute), starts the child detached with
+  `CreateProcessW` (no shell, no inherited lifetime-lock handle), duplicates the section handle and a
+  `SYNCHRONIZE`-only parent process handle into that exact child with `DuplicateHandle`, and writes
+  one bounded private bootstrap frame to the child's stdin that carries only the child-local section
+  handle, the child-local parent handle and the expected attempt identity. No value travels in
+  arguments or the environment, the exact child is the only target, and the parent never waits for
+  launch I/O or child exit. Expose the required export through `src/state/native-ownership.js` and
+  add `src/state/native-launch.js` with an injectable adapter and a portable refusal when the export
+  is absent. Files: `native/ownership/proceed-ownership.cc`, `src/state/native-ownership.js`,
+  `src/state/native-launch.js` (new). Verify: extend `tests/lifetime-lock-unit.test.mjs` for the new
+  required export and add injected-adapter cases for the bootstrap frame shape, the exact-child
+  handle set, bounded frame size, missing-export refusal and the absence of any attempt value in
+  arguments or environment; source assertions cover `CreateFileMappingW`, `CreateProcessW`,
+  `DuplicateHandle` with only `SYNCHRONIZE` for the parent handle, no lifetime-lock inheritance and
+  no execute permission on the section. `node --test` passes. Covers R6 and the exact-child binding
+  half of the deadline paragraph. Prerequisite: 8.1 because the frame carries the 8.1 cell. Native
+  build and load stay rows 13-15; no compiler or pinned runtime is used here. Blocker: none.
+
+- [ ] 8.3 Wire the shared claim into each recovery effect and withdraw the safe refusal. **Not
+  started. Prerequisites: 8.1 and 8.2.** Owner: SE. Work: replace the queued IPC
+  `launch-admission` grant on the retained-record path with the 8.1 claim. Successor replacement
+  submission, journal access, and readiness plus worker start each take one claim as the last
+  synchronous step before the effect. The parent closes the cell synchronously at cancellation,
+  expiry and settlement. Settlement reports uncertainty when the replacement claim is set and the
+  outcome is unknown, and never claims rollback. Remove the safe refusal and the
+  withdrawn-observation refusal only after the 8.1 and 8.2 invariants are implemented in source. The
+  ordinary absent-record launch, its exact-child binding and the legacy and refusal behavior change
+  only where the shared claim is the required guard. Files: `src/broker/availability.js`,
+  `src/broker/portable-runtime.js`, `src/broker/launch-admission.js`, `src/cli/main.js`,
+  `src/state/ownership.js`, `src/state/native-launch.js`. Verify: extend
+  `tests/launch-admission-unit.test.mjs`, `tests/recovery-admission-unit.test.mjs`,
   `tests/authenticated-readiness-deadline.test.mjs`,
-  `tests/windows-storage-node-unit.test.mjs` and `tests/recovery-replacement-unit.test.mjs`, and
-  add `tests/launch-admission-unit.test.mjs`. Prove the parent grants only while the attempt is
-  active, denies after cancellation or expiry, and binds the request to the attempt and exact
-  child; prove the child refuses without the channel; prove a denied or withdrawn grant
-  suppresses each named effect and leaves the prior record untouched. `node --test` on the
-  affected files passes. Covers R6 and the `Startup ends at its original deadline` and `A
-  transition does not prove readiness or rollback` scenarios. Prerequisites: 6.1 and 7.1.
-  Portable synthetic units prove the decision and ordering semantics only, not real IPC timing,
-  native replacement or reboot persistence; rows 13-16 keep that qualification.
-  **Prior correction evidence - insufficient, retained for history.** The earlier correction
-  `2ccb03e` withdrew the environment-only production authority: `run serve` refuses an unbound
-  recovery observation before it constructs a runtime, and the spawn evidence was extended. The
-  reconciliation added
-  `src/broker/launch-admission.js`. `awaitSecureAvailability` generates one random 16-byte attempt
-  per candidate, passes it through `launchAutomaticBroker` and `spawnDetachedBroker`, strips
-  inherited attempt values, and answers that exact child's requests synchronously from
-  `ensureActive`: a request observed after cancellation or expiry is denied, and a request whose
-  attempt does not match this child is never answered. `runServe` requires `process.connected` and
-  `process.send`, refuses a missing or malformed attempt, deadline or channel, and constructs the
-  child admission from the exact attempt and original deadline. `startPortableRuntime` refuses
-  retained-record recovery without the admission channel, requests one one-shot grant for the
-  replacement commit, journal open, and readiness plus worker start, and keeps only the synchronous
-  local expiry check between the grant and the effect. `replaceExactOwnershipRecord` awaits
-  `submissionAdmission` after the final prior-record verification and before the synchronous commit
-  decision and the one bound native rename. An environment digest alone, a deadline, a diagnostic
-  report or a missing channel admits nothing.
-  `node --test tests/launch-admission-unit.test.mjs tests/recovery-admission-unit.test.mjs
-  tests/authenticated-readiness-deadline.test.mjs tests/recovery-replacement-unit.test.mjs
-  tests/participating-record-unit.test.mjs tests/lifetime-lock-unit.test.mjs
-  tests/enrollment-unit.test.mjs` -> 117/117 pass.
-  `node --experimental-test-module-mocks --test tests/windows-storage-node-unit.test.mjs
-  tests/startup-token-environment.test.mjs tests/cold-start-credential-diagnostic.test.mjs` ->
-  178/178 pass, including denied replacement, journal and readiness grants with no journal, no
-  poller, the prior record intact, and the per-attempt spawn binding. Adjacent `node --test
-  tests/concurrent-owner-adapters-unit.test.mjs tests/portable-wait-unit.test.mjs
-  tests/portable-execution-cancel.test.mjs tests/ordinary-exchange-deadline.test.mjs
-  tests/wait-exchange-deadline.test.mjs tests/local-client-abort.test.mjs` -> 141/141 pass.
-  `node scripts/build.mjs` -> 63 production modules parse. `openspec validate
-  recover-unreachable-broker-ownership --strict` -> valid. Local Node v26.13.0, development
-  feedback only; the pinned Node 24.22.2 runtime is not used or qualified. Prettier is not run
-  because this worktree has no installed dev dependencies and no install is authorized; row 12
-  covers the maintained format check. No native build/load, live state, broker, bot, Telegram,
-  credentials, spawned candidate, PR, archive, merge or publish. Limits: the synthetic units prove
-  the parent decision order and the child's no-await effect ordering; they do not prove real
-  cross-process IPC timing, the native replacement or reboot persistence, which remain rows 13-16.
-  The private channel is one per attempt. No cross-process revocation protocol is introduced: a
-  grant is issued only while the attempt is active, and a later boundary needs a fresh grant.
-  **Confirmed mismatch - a queued grant is not effect submission. Reopened.** The earlier
-  "resolved, no reopen" conclusion is withdrawn. The queued-transport unit only showed that a
-  GRANT decided while the parent was active can be delivered to the child after the caller
-  cancels, and that the child then resolves the boundary. It did not show that the OS replacement,
-  journal open or poller start was *submitted* before cancellation. Receipt of a queued grant is
-  message delivery order, not an effect-bound decision. The delta scenario `Startup ends at its
-  original deadline` applies when the attempt "has not initiated replacement": late completion
-  cannot authorize a transition, journal access or polling. The `design.md` Normal MCP startup and
-  recovery final deadline paragraph requires cancellation and *submission* to be coordinated at
-  the broker admission boundary, not via delayed IPC, and a cancelled caller cannot authorize
-  continuation. The prior unit is renamed to "a queued grant resolves after cancellation and is
-  not proof of effect submission" and now records the observation without claiming the risk is
-  resolved. Availability also treated a spawned recovery child as a submitted replacement
-  (`recoverySubmitted` at launch and `startupUncertain()` on settlement). Spawn is not replacement
-  submission either, so that classification is withdrawn.
-  **Mitigation - fail closed until a shared effect claim exists. Current.** The smallest safe
-  correction withdraws the guarded recovery effect wiring. `runServe` refuses any retained-record
-  recovery observation before it constructs a runtime and no longer forwards a recovery context.
-  `awaitSecureAvailability` no longer launches a recovery candidate: after the exact retained
-  record is revalidated and a definite transport refusal is observed, it fails closed with a
-  secret-free `BROKER_INSTANCE_CONFLICT` that leaves the record untouched. The 6.1 eligibility and
-  fail-closed checks remain, but the recovery launch itself is withheld. The ordinary
-  absent-record launch, its journal/ready grants and all legacy/refusal behavior are unchanged.
-  The bound replacement primitive and the runtime recovery branch remain as isolated unit
-  primitives, but they are not reachable from the normal-MCP path until a shared effect claim can
-  decide cancellation and effect submission synchronously across the parent and child. That shared
-  effect claim (an existing Architecture review candidate, not a new feature here) is the smallest
-  remaining interface requirement for row 8.1; no deadline, report, queued grant or launch may
-  stand in for it. Evidence: `node --test tests/launch-admission-unit.test.mjs
-  tests/recovery-admission-unit.test.mjs tests/authenticated-readiness-deadline.test.mjs
-  tests/recovery-replacement-unit.test.mjs tests/participating-record-unit.test.mjs
-  tests/lifetime-lock-unit.test.mjs tests/enrollment-unit.test.mjs` -> 115/115 pass.
-  `node --experimental-test-module-mocks --test tests/windows-storage-node-unit.test.mjs
-  tests/startup-token-environment.test.mjs tests/cold-start-credential-diagnostic.test.mjs` ->
-  178/178 pass. Adjacent `node --test tests/concurrent-owner-adapters-unit.test.mjs
-  tests/portable-wait-unit.test.mjs tests/portable-execution-cancel.test.mjs
-  tests/ordinary-exchange-deadline.test.mjs tests/wait-exchange-deadline.test.mjs
-  tests/local-client-abort.test.mjs` -> 141/141 pass. `node scripts/build.mjs` -> 63 production
-  modules parse. `openspec validate recover-unreachable-broker-ownership --strict` -> valid. Local
-  Node v26.13.0, development feedback only; the pinned Node 24.22.2 runtime is not used or
-  qualified. Prettier is not run because this worktree has no installed dev dependencies and no
-  install is authorized; row 12 covers the maintained format check. No native build/load, live
-  state, broker, bot, Telegram, credentials, spawned candidate, PR, archive, merge or publish.
-  Row 8.1 stays Current; row 9.1 stays Not started. Covers R6 and the two named scenarios. Drain
-  and release under exclusion stay in 9.1 and entry-point restrictions in 10.1.
+  `tests/windows-storage-node-unit.test.mjs`, `tests/recovery-replacement-unit.test.mjs` and
+  `tests/effect-claim-unit.test.mjs`; prove a parent cancellation or expiry that closes the cell
+  suppresses each named effect, leaves the prior record untouched and starts no journal or poller,
+  and that the child refuses without a transferred cell. `node --test` on the affected files passes.
+  Covers R6 and both named scenarios. Real IPC timing, native replacement and reboot persistence stay
+  rows 13-16. Blocker: none.
+
+### Retained section history (non-executable)
+
+- `2ccb03e` withdrew the environment-only production recovery authority: `run serve` refuses an
+  unbound recovery observation before it constructs a runtime.
+- `47937b2` bound attempt admission to the submission boundaries through one private per-child IPC
+  channel and answered each request synchronously from `ensureActive`.
+- `b7b6ecc` withdrew the queued-grant recovery effect wiring after the mismatch was confirmed: a
+  GRANT decided while the parent was active can be delivered after cancellation, and receipt is
+  message delivery order, not proof that the OS replacement, journal open or poller start was
+  submitted. `runServe` refuses retained-record recovery, availability fails closed with
+  `BROKER_INSTANCE_CONFLICT`, and the bound replacement primitive and runtime recovery branch remain
+  isolated unit primitives. That refusal is the starting point for 8.1-8.3.
 
 ## 9. Exclusion across operation, drain and release
 
 - [ ] 9.1 Hold exclusion through journal work, polling and the complete drain. **Not started.
-  Prerequisites: 7.1 and 8.1.** Owner: SE. Work: hold
+  Prerequisites: 7.1 and 8.3.** Owner: SE. Work: hold
   the lifetime handle across journal open, validation, replay, due expiry, readiness and polling with
   the committed cursor. Publish the successor's fresh channel key. Keep the existing authenticated
   `GET /v1/ready` exchange and final matching-instance check. Withdraw readiness, fence admission and
@@ -698,8 +686,9 @@ credential admission (3, 9).
 
 ## Actual and anticipated blockers
 
-- Actual blocker for the current row: none. Row 9.1 is executable with the existing checkout and
-  unit tooling. Its drain and release evidence needs no compiler or pinned runtime.
+- Actual blocker for the current row: none. Row 8.2 is executable with the existing checkout and
+  unit tooling: the native source and injected-adapter units need no compiler, native build or load,
+  or pinned runtime. Row 8.3 stays after 8.2 in the recorded order.
 - Recorded prerequisite correction (closed): row 7.1 was reopened after its Done mark because it
   used path-based rename and had no bound publication. Its correction is verified above: the commit
   now runs only through the bound native replacement, and a missing binding refuses. Rows 2-6
