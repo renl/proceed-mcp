@@ -275,17 +275,19 @@ test('NATIVE-LOADER: only the fixed admitted path and required exports are accep
   const loaded = [];
   const open = () => {};
   const close = () => {};
+  const replace = () => {};
   const adapter = loadNativeOwnershipAdapter({
     platform: 'win32',
     arch: 'x64',
     requireModule: (path) => {
       loaded.push(path);
-      return { openLifetimeLock: open, closeLifetimeLock: close };
+      return { openLifetimeLock: open, closeLifetimeLock: close, replaceOwnershipRecord: replace };
     },
   });
   assert.deepEqual(loaded, [nativeOwnershipPath()]);
   assert.equal(adapter.open, open);
   assert.equal(adapter.close, close);
+  assert.equal(adapter.replace, replace);
   assert.equal(adapter.binaryPath, nativeOwnershipPath());
   assert.ok(Object.isFrozen(adapter));
 
@@ -309,6 +311,17 @@ test('NATIVE-LOADER: only the fixed admitted path and required exports are accep
       }),
     { code: 'LIFETIME_LOCK_UNAVAILABLE', exitCode: 3 },
   );
+  // A binary without the bound replacement export is refused: enrolled recovery
+  // never falls back to a pathname rename.
+  assert.throws(
+    () =>
+      loadNativeOwnershipAdapter({
+        platform: 'win32',
+        arch: 'x64',
+        requireModule: () => ({ openLifetimeLock: open, closeLifetimeLock: close }),
+      }),
+    { code: 'LIFETIME_LOCK_UNAVAILABLE', exitCode: 3 },
+  );
 });
 
 test('LIFETIME-SOURCE: the addon source has no delete, duplicate or inherit path', async () => {
@@ -321,8 +334,18 @@ test('LIFETIME-SOURCE: the addon source has no delete, duplicate or inherit path
   assert.match(source, /kShareNone/, 'opens the stable lock without sharing');
   assert.match(source, /kFileOpen = 1/, 'uses open-existing disposition');
   assert.doesNotMatch(source, /\bDeleteFile[AW]?\s*\(/, 'never deletes the stable lock');
-  assert.doesNotMatch(source, /\bMoveFile[AW]?\s*\(/, 'never renames the stable lock');
+  assert.doesNotMatch(source, /\bMoveFile[AW]?\s*\(/, 'never renames by pathname');
   assert.doesNotMatch(source, /\bDuplicateHandle\s*\(/, 'never duplicates the lifetime handle');
   assert.doesNotMatch(source, /\bSetFileInformationByHandle\s*\(/, 'never rewrites the lock object');
   assert.doesNotMatch(source, /OBJ_INHERIT/, 'never makes the lifetime handle inheritable');
+
+  // The record replacement is bound to the verified directory handle and is
+  // published only after that handle is flushed. It passes no absolute pathname
+  // to the rename.
+  assert.match(source, /NtSetInformationFile/, 'replaces the record through the handle-relative call');
+  assert.match(source, /RootDirectory = directory/, 'binds the rename parent to the verified directory');
+  assert.match(source, /kRenameReplaceIfExists/, 'replaces the existing record name');
+  assert.match(source, /FlushFileBuffers\(directory\)/, 'publishes the replaced directory entry');
+  assert.doesNotMatch(source, /std::rename\s*\(/, 'never renames by pathname');
+  assert.doesNotMatch(source, /\bReplaceFile[AW]?\s*\(/, 'never uses the pathname replace API');
 });

@@ -414,6 +414,36 @@ function syntheticLifetimeAdapter() {
   };
 }
 
+// Synthetic stand-in for the admitted native bound replacement. It receives the
+// verified directory, the single-component target and staging names and the exact
+// prior bytes, then switches the two names inside the in-memory state directory.
+// It is not a native, Win32 or restart proof.
+function syntheticOwnershipReplacement() {
+  const requests = [];
+  return {
+    requests,
+    replace(request) {
+      requests.push(request);
+      assert.equal(request.targetName, 'broker.lock');
+      assert.equal(request.stagedName.includes('/'), false, 'a single staging component');
+      assert.equal(request.stagedName.includes('\\'), false, 'a single staging component');
+      const target = pathApi().join(request.stateDir, request.targetName);
+      const staged = pathApi().join(request.stateDir, request.stagedName);
+      assert.ok(
+        entry(target).bytes.equals(Buffer.from(request.expectedTarget)),
+        'the boundary compares the exact prior bytes',
+      );
+      const successorEntry = entry(staged);
+      memory.set(target, successorEntry);
+      memory.delete(staged);
+      return {
+        published: true,
+        identity: { volumeSerial: '0123456789abcdef', fileId: '3'.repeat(32) },
+      };
+    },
+  };
+}
+
 function enrollmentRecord(paths, extra = {}) {
   return `${JSON.stringify(
     {
@@ -862,6 +892,7 @@ test('WIN-RECOVERY-REPLACE: a verified retained participating record is replaced
     });
     const priorBytes = Buffer.from(prior.bytes);
     runtimeEvents = [];
+    const replacement = syntheticOwnershipReplacement();
     const runtime = await startPortableRuntime({
       paths,
       config: { broker: { port: 43189 }, owners: [] },
@@ -875,25 +906,28 @@ test('WIN-RECOVERY-REPLACE: a verified retained participating record is replaced
           state_identity: LIFETIME_DIRECTORY,
           lock_identity: LIFETIME_LOCK,
         },
+        replacement,
       },
     });
     try {
-      const renamed = effects.filter(
-        ([name, , to]) => name === 'rename' && to === paths.brokerLockFile,
+      assert.equal(replacement.requests.length, 1, 'exactly one bound replacement');
+      const request = replacement.requests[0];
+      assert.equal(request.stateDir, paths.stateDir, 'the verified state directory is bound');
+      assert.equal(request.targetName, 'broker.lock', 'the retained target is a single component');
+      assert.ok(
+        request.stagedName.startsWith('broker.lock.tmp-'),
+        'the successor is a private staging sibling',
       );
-      assert.equal(renamed.length, 1, 'exactly one same-directory replacement');
-      assert.equal(
-        pathApi().dirname(renamed[0][1]),
-        paths.stateDir,
-        'the successor was staged in the state directory',
-      );
-      assert.ok(renamed[0][1].includes('.tmp-'), 'the successor is a private staging sibling');
+      assert.deepEqual(request.expectedDirectory, LIFETIME_DIRECTORY);
+      assert.deepEqual(Buffer.from(request.expectedTarget), priorBytes);
       assert.equal(
         effects.some(
-          ([name, target]) => target === paths.brokerLockFile && name === 'unlink',
+          ([name, target]) =>
+            pathApi().resolve(target) === pathApi().resolve(paths.brokerLockFile) &&
+            ['rename', 'unlink'].includes(name),
         ),
         false,
-        'replacement never unlinks the record first',
+        'no pathname rename or unlink touches the record',
       );
       assert.notEqual(runtime.instance, prior.instance, 'the successor has a fresh instance');
       const published = JSON.parse(entry(paths.brokerLockFile).bytes.toString('utf8'));
@@ -916,8 +950,8 @@ test('WIN-RECOVERY-REPLACE: a verified retained participating record is replaced
   });
 });
 
-test('WIN-RECOVERY-REPLACE: a changed or non-participating record refuses without mutation', async (t) => {
-  for (const fault of ['changed', 'legacy'])
+test('WIN-RECOVERY-REPLACE: a changed, non-participating or unbound record refuses without mutation', async (t) => {
+  for (const fault of ['changed', 'legacy', 'unbound'])
     await t.test(fault, () =>
       unit(async (paths) => {
         existing(paths);
@@ -939,6 +973,17 @@ test('WIN-RECOVERY-REPLACE: a changed or non-participating record refuses withou
               });
         const before = Buffer.from(entry(paths.brokerLockFile).bytes);
         runtimeEvents = [];
+        const replacement = syntheticOwnershipReplacement();
+        const recovery = {
+          expected: {
+            bytes: fault === 'changed' ? Buffer.from('a different prior record') : prior.bytes,
+            generation: 'a1'.repeat(16),
+            state_identity: LIFETIME_DIRECTORY,
+            lock_identity: LIFETIME_LOCK,
+          },
+          // The unbound fault supplies no bound replacement boundary at all.
+          ...(fault === 'unbound' ? {} : { replacement }),
+        };
         await assert.rejects(
           startPortableRuntime({
             paths,
@@ -946,18 +991,13 @@ test('WIN-RECOVERY-REPLACE: a changed or non-participating record refuses withou
             secure: true,
             telegram: null,
             loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
-            recovery: {
-              expected: {
-                bytes:
-                  fault === 'changed' ? Buffer.from('a different prior record') : prior.bytes,
-                generation: 'a1'.repeat(16),
-                state_identity: LIFETIME_DIRECTORY,
-                lock_identity: LIFETIME_LOCK,
-              },
-            },
+            recovery,
           }),
-          secretFree,
+          fault === 'unbound'
+            ? { code: 'LIFETIME_LOCK_UNAVAILABLE', exitCode: 3 }
+            : secretFree,
         );
+        assert.equal(replacement.requests.length, 0, 'no bound replacement was requested');
         assert.equal(runtimeEvents.includes('recover'), false, 'no journal recovery runs');
         assert.equal(runtimeEvents.includes('ready'), false, 'readiness is never published');
         assert.equal(

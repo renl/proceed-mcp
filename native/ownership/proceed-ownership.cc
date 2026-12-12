@@ -8,9 +8,21 @@
 // handle with data-read access, no sharing, open-existing disposition, no
 // inheritance and reparse refusal. It verifies the directory and lock identities
 // by volume serial and file ID, reads the persisted generation, and roots the
-// lock handle in this process outside garbage collection. There is no unlink,
-// delete, rename, duplicate or inherit path. The handle is closed only by the
-// explicit close export, or by Windows at process termination.
+// lock handle in this process outside garbage collection. The stable lock object
+// has no unlink, delete, rename, duplicate or inherit path. The handle is closed
+// only by the explicit close export, or by Windows at process termination.
+//
+// A second export replaces the separate ownership record. It re-opens the
+// verified state directory, requires its identity to equal the retained
+// enrollment identity, opens the target and staged successor relative to that
+// directory handle, refuses redirected, multi-link or non-regular objects,
+// compares the target bytes with the exact retained bytes at the commit
+// boundary, and renames the staged successor over the target by name within that
+// verified directory only. It then flushes the directory handle before reporting
+// publication and re-verifies the published object identity. No pathname string
+// is renamed, and a failure rejects the attempt instead of falling back. The
+// directory flush is a publication attempt, not proof of persistence across a
+// Windows restart.
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
 #endif
@@ -19,8 +31,10 @@
 #include <windows.h>
 #include <winternl.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -34,14 +48,26 @@ constexpr ULONG kFileOpen = 1;
 constexpr ULONG kShareNone = 0;
 constexpr ULONG kDirectoryDesiredAccess =
     FILE_READ_ATTRIBUTES | FILE_TRAVERSE | FILE_LIST_DIRECTORY | SYNCHRONIZE;
+// Renaming within a directory removes the old child name, and FlushFileBuffers on
+// a directory handle requires write access. Both needs are part of the directory's
+// ordinary write access that the operator already holds on its own state
+// directory; this is not a permission query or repair.
+constexpr ULONG kDirectoryWriteAccess = FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | FILE_DELETE_CHILD;
 constexpr ULONG kLockDesiredAccess = FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
 constexpr ULONG kTraverseShare = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 constexpr DWORD kGenerationMax = 128;
 constexpr DWORD kPathMax = 32768;
+constexpr DWORD kRecordMaxBytes = 4096;
+constexpr ULONG kRecordDesiredAccess = FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+constexpr ULONG kStageDesiredAccess = DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+constexpr ULONG kRecordShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+constexpr ULONG kFileRenameInformationExClass = 65;
+constexpr ULONG kRenameReplaceIfExists = 0x00000001;
 
 constexpr NTSTATUS kStatusSharingViolation = static_cast<NTSTATUS>(0xC0000043L);
 constexpr NTSTATUS kStatusObjectNameNotFound = static_cast<NTSTATUS>(0xC0000034L);
 constexpr NTSTATUS kStatusObjectPathNotFound = static_cast<NTSTATUS>(0xC000003AL);
+constexpr NTSTATUS kStatusObjectNameCollision = static_cast<NTSTATUS>(0xC0000035L);
 constexpr NTSTATUS kStatusReparsePointEncountered = static_cast<NTSTATUS>(0xC000050BL);
 
 // One process holds one lifetime lock. The handle is a file-scope static so it
@@ -62,6 +88,24 @@ extern "C" NTSYSAPI NTSTATUS NTAPI NtCreateFile(
     ULONG CreateOptions,
     PVOID EaBuffer,
     ULONG EaLength);
+
+// Same reason as NtCreateFile: declared here instead of relying on winternl.h.
+// Link ntdll.lib when building the prebuilt.
+extern "C" NTSYSAPI NTSTATUS NTAPI NtSetInformationFile(
+    HANDLE FileHandle,
+    PIO_STATUS_BLOCK IoStatusBlock,
+    PVOID FileInformation,
+    ULONG Length,
+    ULONG FileInformationClass);
+
+// Mirrors the documented FILE_RENAME_INFO layout: the flags union, the optional
+// root directory handle, the byte length of the relative name and that name.
+struct RenameExInformation {
+  ULONG Flags;
+  HANDLE RootDirectory;
+  ULONG FileNameLength;
+  WCHAR FileName[1];
+};
 
 void Throw(napi_env env, const char* code, const char* message) {
   napi_throw_error(env, code, message);
@@ -211,7 +255,8 @@ HANDLE OpenAbsoluteDirectory(const std::wstring& path, const char** code) {
   return handle;
 }
 
-HANDLE OpenRelativeDirectory(HANDLE parent, const std::wstring& name, NTSTATUS* status) {
+HANDLE OpenRelativeDirectory(HANDLE parent, const std::wstring& name, ULONG desired_access,
+                              NTSTATUS* status) {
   UNICODE_STRING unicode_name{};
   unicode_name.Buffer = const_cast<PWSTR>(name.data());
   unicode_name.Length = static_cast<USHORT>(name.size() * sizeof(wchar_t));
@@ -220,7 +265,7 @@ HANDLE OpenRelativeDirectory(HANDLE parent, const std::wstring& name, NTSTATUS* 
   InitializeObjectAttributes(&attributes, &unicode_name, OBJ_CASE_INSENSITIVE, parent, nullptr);
   IO_STATUS_BLOCK io_status{};
   HANDLE handle = INVALID_HANDLE_VALUE;
-  *status = NtCreateFile(&handle, kDirectoryDesiredAccess, &attributes, &io_status, nullptr,
+  *status = NtCreateFile(&handle, desired_access, &attributes, &io_status, nullptr,
                          FILE_ATTRIBUTE_NORMAL, kTraverseShare, kFileOpen,
                          kFileDirectoryFile | kFileOpenReparsePoint | kFileSynchronousIoNonAlert,
                          nullptr, 0);
@@ -246,8 +291,11 @@ HANDLE OpenRelativeDirectory(HANDLE parent, const std::wstring& name, NTSTATUS* 
 
 // Open every component relative to the previous verified directory. A junction
 // or other reparse point is observed on the object itself and refused, so an
-// ancestor cannot silently redirect the state binding.
-HANDLE OpenVerifiedStateDirectory(const std::wstring& full_path, const char** code) {
+// ancestor cannot silently redirect the state binding. Ancestors are opened with
+// traversal access only; the final directory may additionally request the
+// ordinary write access that a rename and a directory flush need.
+HANDLE OpenVerifiedStateDirectoryWithAccess(const std::wstring& full_path, ULONG final_access,
+                                            const char** code) {
   const std::wstring root = VolumeRoot(full_path);
   if (root.empty()) {
     *code = "LIFETIME_LOCK_UNSUPPORTED";
@@ -265,9 +313,7 @@ HANDLE OpenVerifiedStateDirectory(const std::wstring& full_path, const char** co
     return INVALID_HANDLE_VALUE;
   }
 
-  HANDLE current = OpenAbsoluteDirectory(root, code);
-  if (current == INVALID_HANDLE_VALUE) return current;
-
+  std::vector<std::wstring> components;
   const std::wstring remainder = full_path.substr(root.size());
   size_t start = 0;
   while (start < remainder.size()) {
@@ -278,12 +324,23 @@ HANDLE OpenVerifiedStateDirectory(const std::wstring& full_path, const char** co
     start = separator == std::wstring::npos ? remainder.size() : separator + 1;
     if (component.empty() || component == L".") continue;
     if (component == L"..") {
-      CloseHandle(current);
       *code = "LIFETIME_LOCK_REPARSE";
       return INVALID_HANDLE_VALUE;
     }
+    components.push_back(component);
+  }
+  // A volume root cannot be the state directory for a write-capable replacement.
+  if (components.empty() && final_access != kDirectoryDesiredAccess) {
+    *code = "LIFETIME_LOCK_UNSUPPORTED";
+    return INVALID_HANDLE_VALUE;
+  }
+
+  HANDLE current = OpenAbsoluteDirectory(root, code);
+  if (current == INVALID_HANDLE_VALUE) return current;
+  for (size_t index = 0; index < components.size(); ++index) {
+    const ULONG access = index + 1 == components.size() ? final_access : kDirectoryDesiredAccess;
     NTSTATUS status = 0;
-    HANDLE next = OpenRelativeDirectory(current, component, &status);
+    HANDLE next = OpenRelativeDirectory(current, components[index], access, &status);
     CloseHandle(current);
     if (next == INVALID_HANDLE_VALUE) {
       *code = DirectoryStatusError(status);
@@ -292,6 +349,10 @@ HANDLE OpenVerifiedStateDirectory(const std::wstring& full_path, const char** co
     current = next;
   }
   return current;
+}
+
+HANDLE OpenVerifiedStateDirectory(const std::wstring& full_path, const char** code) {
+  return OpenVerifiedStateDirectoryWithAccess(full_path, kDirectoryDesiredAccess, code);
 }
 
 HANDLE OpenLockRelative(HANDLE directory, const std::wstring& name, NTSTATUS* status) {
@@ -542,16 +603,383 @@ napi_value CloseLifetimeLock(napi_env env, napi_callback_info) {
   return result;
 }
 
+// ---------------------------------------------------------------------------
+// Bound ownership-record replacement (design "Normal MCP startup and recovery"
+// steps 3-4). The state directory is re-opened through the same verified,
+// reparse-refusing walk as the lifetime lock, and its identity must equal the
+// retained enrollment identity before any record object is touched. The target
+// and the staged successor are opened by name relative to that directory handle,
+// so no absolute pathname selects the object that is renamed.
+// ---------------------------------------------------------------------------
+
+bool ValidComponentName(const std::wstring& name) {
+  if (name.empty() || name.size() > 255) return false;
+  if (name == L"." || name == L"..") return false;
+  return name.find_first_of(L"\\/:") == std::wstring::npos;
+}
+
+const char* RecordDirectoryError(const char* lock_code) {
+  if (lock_code == nullptr) return "OWNERSHIP_REPLACE_FAILED";
+  if (std::strcmp(lock_code, "LIFETIME_LOCK_MISSING") == 0) return "OWNERSHIP_REPLACE_MISSING";
+  if (std::strcmp(lock_code, "LIFETIME_LOCK_REPARSE") == 0) return "OWNERSHIP_REPLACE_REPARSE";
+  if (std::strcmp(lock_code, "LIFETIME_LOCK_UNSUPPORTED") == 0) {
+    return "OWNERSHIP_REPLACE_UNSUPPORTED";
+  }
+  return "OWNERSHIP_REPLACE_FAILED";
+}
+
+HANDLE OpenRecordRelative(HANDLE directory, const std::wstring& name, ULONG desired_access,
+                          NTSTATUS* status) {
+  UNICODE_STRING unicode_name{};
+  unicode_name.Buffer = const_cast<PWSTR>(name.data());
+  unicode_name.Length = static_cast<USHORT>(name.size() * sizeof(wchar_t));
+  unicode_name.MaximumLength = unicode_name.Length;
+  OBJECT_ATTRIBUTES attributes{};
+  InitializeObjectAttributes(&attributes, &unicode_name, OBJ_CASE_INSENSITIVE, directory, nullptr);
+  IO_STATUS_BLOCK io_status{};
+  HANDLE handle = INVALID_HANDLE_VALUE;
+  *status = NtCreateFile(&handle, desired_access, &attributes, &io_status, nullptr,
+                         FILE_ATTRIBUTE_NORMAL, kRecordShareAll, kFileOpen,
+                         kFileNonDirectoryFile | kFileOpenReparsePoint | kFileSynchronousIoNonAlert,
+                         nullptr, 0);
+  return handle;
+}
+
+const char* RecordStatusError(NTSTATUS status) {
+  if (status == kStatusObjectNameNotFound || status == kStatusObjectPathNotFound) {
+    return "OWNERSHIP_REPLACE_MISSING";
+  }
+  if (status == kStatusReparsePointEncountered) return "OWNERSHIP_REPLACE_REPARSE";
+  if (status == kStatusSharingViolation) return "OWNERSHIP_REPLACE_CONTENDED";
+  return "OWNERSHIP_REPLACE_FAILED";
+}
+
+bool VerifyRecordObject(HANDLE handle, ULONGLONG* size, const char** code) {
+  DWORD attributes = 0;
+  if (!ReadAttributes(handle, &attributes)) {
+    *code = "OWNERSHIP_REPLACE_FAILED";
+    return false;
+  }
+  if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    *code = "OWNERSHIP_REPLACE_REPARSE";
+    return false;
+  }
+  if ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+    *code = "OWNERSHIP_REPLACE_FAILED";
+    return false;
+  }
+  FILE_STANDARD_INFO standard{};
+  if (!GetFileInformationByHandleEx(handle, FileStandardInfo, &standard, sizeof(standard))) {
+    *code = "OWNERSHIP_REPLACE_FAILED";
+    return false;
+  }
+  if (standard.Directory || standard.NumberOfLinks != 1) {
+    *code = "OWNERSHIP_REPLACE_FAILED";
+    return false;
+  }
+  *size = static_cast<ULONGLONG>(standard.EndOfFile.QuadPart);
+  return true;
+}
+
+bool ReadRecordBytes(HANDLE handle, std::string* bytes, const char** code) {
+  char buffer[kRecordMaxBytes + 1] = {};
+  DWORD read = 0;
+  if (!ReadFile(handle, buffer, sizeof(buffer), &read, nullptr)) {
+    *code = "OWNERSHIP_REPLACE_FAILED";
+    return false;
+  }
+  if (read > kRecordMaxBytes) {
+    *code = "OWNERSHIP_REPLACE_CHANGED";
+    return false;
+  }
+  bytes->assign(buffer, read);
+  return true;
+}
+
+bool SameIdentity(const Identity& identity, const std::string& volume, const std::string& file) {
+  return identity.volume_serial == volume && identity.file_id == file;
+}
+
+bool HexPattern(const std::string& value, size_t expected) {
+  if (value.size() != expected) return false;
+  for (const char candidate : value) {
+    if (!((candidate >= '0' && candidate <= '9') || (candidate >= 'a' && candidate <= 'f'))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool GetExpectedIdentity(napi_env env, napi_value options, const char* name, std::string* volume,
+                         std::string* file) {
+  napi_value object;
+  if (napi_get_named_property(env, options, name, &object) != napi_ok) return false;
+  napi_valuetype type;
+  napi_typeof(env, object, &type);
+  if (type != napi_object) return false;
+  napi_value volume_value;
+  napi_value file_value;
+  if (napi_get_named_property(env, object, "volumeSerial", &volume_value) != napi_ok ||
+      napi_get_named_property(env, object, "fileId", &file_value) != napi_ok) {
+    return false;
+  }
+  if (!GetUtf8(env, volume_value, volume) || !GetUtf8(env, file_value, file)) return false;
+  return HexPattern(*volume, 16) && HexPattern(*file, 32);
+}
+
+bool GetBufferBytes(napi_env env, napi_value value, std::string* bytes) {
+  bool is_buffer = false;
+  if (napi_is_buffer(env, value, &is_buffer) != napi_ok || !is_buffer) return false;
+  void* data = nullptr;
+  size_t length = 0;
+  if (napi_get_buffer_info(env, value, &data, &length) != napi_ok) return false;
+  bytes->assign(static_cast<const char*>(data), length);
+  return true;
+}
+
+void CloseAll(HANDLE directory, HANDLE target, HANDLE staged) {
+  if (target != INVALID_HANDLE_VALUE) CloseHandle(target);
+  if (staged != INVALID_HANDLE_VALUE) CloseHandle(staged);
+  if (directory != INVALID_HANDLE_VALUE) CloseHandle(directory);
+}
+
+napi_value ReplaceOwnershipRecord(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 1) {
+    Throw(env, "OWNERSHIP_REPLACE_FAILED", "the ownership replacement request is required");
+    return nullptr;
+  }
+  napi_valuetype options_type;
+  napi_typeof(env, argv[0], &options_type);
+  if (options_type != napi_object) {
+    Throw(env, "OWNERSHIP_REPLACE_FAILED", "the ownership replacement request must be an object");
+    return nullptr;
+  }
+
+  napi_value state_dir_value;
+  napi_value target_value;
+  napi_value staged_value;
+  napi_value expected_value;
+  if (napi_get_named_property(env, argv[0], "stateDir", &state_dir_value) != napi_ok ||
+      napi_get_named_property(env, argv[0], "targetName", &target_value) != napi_ok ||
+      napi_get_named_property(env, argv[0], "stagedName", &staged_value) != napi_ok ||
+      napi_get_named_property(env, argv[0], "expectedTarget", &expected_value) != napi_ok) {
+    Throw(env, "OWNERSHIP_REPLACE_FAILED",
+          "stateDir, targetName, stagedName and expectedTarget are required");
+    return nullptr;
+  }
+  std::wstring state_dir_input;
+  std::wstring target_name;
+  std::wstring staged_name;
+  if (!GetWide(env, state_dir_value, &state_dir_input) ||
+      !GetWide(env, target_value, &target_name) || !GetWide(env, staged_value, &staged_name)) {
+    Throw(env, "OWNERSHIP_REPLACE_FAILED", "the state directory and record names must be strings");
+    return nullptr;
+  }
+  if (!ValidComponentName(target_name) || !ValidComponentName(staged_name) ||
+      target_name == staged_name) {
+    Throw(env, "OWNERSHIP_REPLACE_FAILED",
+          "the ownership record names must be distinct single path components");
+    return nullptr;
+  }
+
+  std::string expected_volume;
+  std::string expected_file;
+  if (!GetExpectedIdentity(env, argv[0], "expectedDirectory", &expected_volume, &expected_file)) {
+    Throw(env, "OWNERSHIP_REPLACE_IDENTITY_MISMATCH",
+          "the expected state directory identity is malformed");
+    return nullptr;
+  }
+  std::string expected_bytes;
+  if (!GetBufferBytes(env, expected_value, &expected_bytes) || expected_bytes.empty() ||
+      expected_bytes.size() > kRecordMaxBytes) {
+    Throw(env, "OWNERSHIP_REPLACE_FAILED", "expectedTarget must be the exact retained record bytes");
+    return nullptr;
+  }
+
+  const std::wstring state_dir = FullPath(state_dir_input);
+  if (state_dir.empty()) {
+    Throw(env, "OWNERSHIP_REPLACE_FAILED", "the state directory path is invalid");
+    return nullptr;
+  }
+  const char* code = "OWNERSHIP_REPLACE_FAILED";
+  HANDLE directory = OpenVerifiedStateDirectoryWithAccess(
+      state_dir, kDirectoryDesiredAccess | kDirectoryWriteAccess, &code);
+  if (directory == INVALID_HANDLE_VALUE) {
+    Throw(env, RecordDirectoryError(code),
+          "the trusted state directory is not admitted for the ownership replacement");
+    return nullptr;
+  }
+  Identity directory_identity;
+  if (!ReadIdentity(directory, &directory_identity)) {
+    CloseAll(directory, INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE);
+    Throw(env, "OWNERSHIP_REPLACE_FAILED", "the state directory identity could not be read");
+    return nullptr;
+  }
+  if (!SameIdentity(directory_identity, expected_volume, expected_file)) {
+    CloseAll(directory, INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE);
+    Throw(env, "OWNERSHIP_REPLACE_IDENTITY_MISMATCH",
+          "the state directory does not match the retained enrollment identity");
+    return nullptr;
+  }
+
+  NTSTATUS status = 0;
+  HANDLE target = OpenRecordRelative(directory, target_name, kRecordDesiredAccess, &status);
+  if (target == INVALID_HANDLE_VALUE) {
+    CloseAll(directory, INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE);
+    Throw(env, RecordStatusError(status),
+          "the retained ownership record could not be opened relative to the verified directory");
+    return nullptr;
+  }
+
+  // The commit boundary re-reads the target through the verified directory
+  // handle and requires the exact retained bytes. A changed or absent record is
+  // refused and never overwritten.
+  Identity target_identity;
+  std::string target_bytes;
+  ULONGLONG target_size = 0;
+  if (!VerifyRecordObject(target, &target_size, &code) || !ReadIdentity(target, &target_identity) ||
+      target_size > kRecordMaxBytes || !ReadRecordBytes(target, &target_bytes, &code)) {
+    CloseAll(directory, target, INVALID_HANDLE_VALUE);
+    Throw(env, code, "the retained ownership record is not an ordinary single-link record");
+    return nullptr;
+  }
+  if (target_bytes != expected_bytes) {
+    CloseAll(directory, target, INVALID_HANDLE_VALUE);
+    Throw(env, "OWNERSHIP_REPLACE_CHANGED",
+          "the retained ownership record changed at the commit boundary");
+    return nullptr;
+  }
+
+  HANDLE staged = OpenRecordRelative(directory, staged_name, kStageDesiredAccess, &status);
+  if (staged == INVALID_HANDLE_VALUE) {
+    // A missing staging sibling is this attempt's own failure, not a contended
+    // retained record, so it is never reported as an ownership conflict.
+    const char* staged_code =
+        (status == kStatusObjectNameNotFound || status == kStatusObjectPathNotFound ||
+         status == kStatusSharingViolation)
+            ? "OWNERSHIP_REPLACE_FAILED"
+            : RecordStatusError(status);
+    CloseAll(directory, target, INVALID_HANDLE_VALUE);
+    Throw(env, staged_code,
+          "the staged ownership successor could not be opened relative to the verified directory");
+    return nullptr;
+  }
+  Identity staged_identity;
+  ULONGLONG staged_size = 0;
+  if (!VerifyRecordObject(staged, &staged_size, &code) || !ReadIdentity(staged, &staged_identity)) {
+    CloseAll(directory, target, staged);
+    Throw(env, code, "the staged ownership successor is not an ordinary single-link record");
+    return nullptr;
+  }
+  if (staged_size == 0 || staged_size > kRecordMaxBytes) {
+    CloseAll(directory, target, staged);
+    Throw(env, "OWNERSHIP_REPLACE_FAILED", "the staged ownership successor has an invalid size");
+    return nullptr;
+  }
+  if (SameIdentity(staged_identity, target_identity.volume_serial, target_identity.file_id)) {
+    CloseAll(directory, target, staged);
+    Throw(env, "OWNERSHIP_REPLACE_FAILED",
+          "the staged ownership successor is the retained record object");
+    return nullptr;
+  }
+
+  // One rename whose parent is the verified directory handle. Replace-if-exists
+  // permits the target name to be replaced; it does not by itself prove the prior
+  // object, so the exact prior bytes were compared above.
+  const size_t name_bytes = target_name.size() * sizeof(wchar_t);
+  const size_t header = offsetof(RenameExInformation, FileName);
+  std::vector<unsigned char> rename_buffer(header + name_bytes);
+  auto* rename_info = reinterpret_cast<RenameExInformation*>(rename_buffer.data());
+  rename_info->Flags = kRenameReplaceIfExists;
+  rename_info->RootDirectory = directory;
+  rename_info->FileNameLength = static_cast<ULONG>(name_bytes);
+  std::memcpy(rename_info->FileName, target_name.data(), name_bytes);
+  IO_STATUS_BLOCK rename_status_block{};
+  const NTSTATUS rename_status =
+      NtSetInformationFile(staged, &rename_status_block, rename_buffer.data(),
+                           static_cast<ULONG>(rename_buffer.size()), kFileRenameInformationExClass);
+  if (rename_status < 0) {
+    const char* rename_code =
+        (rename_status == kStatusSharingViolation || rename_status == kStatusObjectNameCollision)
+            ? "OWNERSHIP_REPLACE_CONTENDED"
+            : "OWNERSHIP_REPLACE_FAILED";
+    CloseAll(directory, target, staged);
+    Throw(env, rename_code, "the bound ownership replacement was refused");
+    return nullptr;
+  }
+
+  // The directory entry is published only after the directory handle itself is
+  // flushed. This is an attempted durable publication; it is not proof that the
+  // entry survives a Windows restart.
+  if (!FlushFileBuffers(directory)) {
+    CloseAll(directory, target, staged);
+    Throw(env, "OWNERSHIP_REPLACE_UNPUBLISHED",
+          "the ownership replacement could not be durably published");
+    return nullptr;
+  }
+
+  HANDLE published_handle =
+      OpenRecordRelative(directory, target_name, kRecordDesiredAccess, &status);
+  if (published_handle == INVALID_HANDLE_VALUE) {
+    CloseAll(directory, target, staged);
+    Throw(env, "OWNERSHIP_REPLACE_UNPUBLISHED",
+          "the published ownership record could not be re-opened");
+    return nullptr;
+  }
+  Identity published_identity;
+  ULONGLONG published_size = 0;
+  const bool published_matches =
+      VerifyRecordObject(published_handle, &published_size, &code) &&
+      ReadIdentity(published_handle, &published_identity) &&
+      SameIdentity(published_identity, staged_identity.volume_serial, staged_identity.file_id);
+  CloseHandle(published_handle);
+  if (!published_matches) {
+    CloseAll(directory, target, staged);
+    Throw(env, "OWNERSHIP_REPLACE_UNPUBLISHED",
+          "the published ownership record is not the staged successor");
+    return nullptr;
+  }
+
+  napi_value result;
+  napi_value identity_value;
+  napi_value volume_value;
+  napi_value file_value;
+  napi_value published_value;
+  if (napi_create_object(env, &result) != napi_ok ||
+      napi_create_object(env, &identity_value) != napi_ok ||
+      napi_create_string_utf8(env, staged_identity.volume_serial.c_str(),
+                              staged_identity.volume_serial.size(), &volume_value) != napi_ok ||
+      napi_create_string_utf8(env, staged_identity.file_id.c_str(), staged_identity.file_id.size(),
+                              &file_value) != napi_ok ||
+      napi_get_boolean(env, true, &published_value) != napi_ok) {
+    CloseAll(directory, target, staged);
+    Throw(env, "OWNERSHIP_REPLACE_FAILED", "the replacement result could not be created");
+    return nullptr;
+  }
+  napi_set_named_property(env, identity_value, "volumeSerial", volume_value);
+  napi_set_named_property(env, identity_value, "fileId", file_value);
+  napi_set_named_property(env, result, "identity", identity_value);
+  napi_set_named_property(env, result, "published", published_value);
+  CloseAll(directory, target, staged);
+  return result;
+}
+
 }  // namespace
 
 NAPI_MODULE_INIT() {
   napi_value open_function;
   napi_value close_function;
+  napi_value replace_function;
   napi_create_function(env, "openLifetimeLock", NAPI_AUTO_LENGTH, OpenLifetimeLock, nullptr,
                        &open_function);
   napi_create_function(env, "closeLifetimeLock", NAPI_AUTO_LENGTH, CloseLifetimeLock, nullptr,
                        &close_function);
+  napi_create_function(env, "replaceOwnershipRecord", NAPI_AUTO_LENGTH, ReplaceOwnershipRecord,
+                       nullptr, &replace_function);
   napi_set_named_property(env, exports, "openLifetimeLock", open_function);
   napi_set_named_property(env, exports, "closeLifetimeLock", close_function);
+  napi_set_named_property(env, exports, "replaceOwnershipRecord", replace_function);
   return exports;
 }

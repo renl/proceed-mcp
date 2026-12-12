@@ -1,14 +1,18 @@
-// Row 7.1: exact retained-record replacement under continuous exclusion.
+// Row 7.1: exact retained-record replacement committed through a bound
+// replacement boundary under continuous exclusion.
 // Portable unit evidence only: real temporary state under `.scratch/`, a
-// synthetic held-exclusion session and an injected same-directory replace.
-// The injected replace is a test seam, not proof that a native handle-relative
-// rename or directory-entry durability across a Windows restart is qualified,
+// synthetic held-exclusion session and an injected bounded replacement stand-in.
+// The stand-in receives the verified state directory, the single-component
+// target and staging names, the expected directory identity and the exact prior
+// bytes, and performs a same-directory name replacement only inside that
+// directory. It proves what the JS requests and that a missing or failing binding
+// is refused with no pathname fallback. It is not native, Win32 or restart proof,
 // and no Windows API, native addon, live broker, bot, Telegram or credential is
 // accessed.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, unlink } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { blockedPrerequisite } from '../src/errors.js';
 import { writeFileAtomically } from '../src/state/files.js';
 import {
@@ -29,6 +33,10 @@ const STATE_IDENTITY = Object.freeze({
 const LOCK_IDENTITY = Object.freeze({
   volumeSerial: '0123456789abcdef',
   fileId: '2'.repeat(32),
+});
+const PUBLISHED_IDENTITY = Object.freeze({
+  volumeSerial: '0123456789abcdef',
+  fileId: '3'.repeat(32),
 });
 const GENERATION = 'a1'.repeat(16);
 const participation = Object.freeze({
@@ -74,37 +82,92 @@ function heldExclusion(paths, { closed = false, generation = GENERATION } = {}) 
 
 const successor = () => ({ pid: process.pid, port: 43189, channel, participation });
 
-test('REPLACE-EXACT: one same-directory replacement keeps a record visible at every commit boundary', async (t) => {
+// Stand-in for the admitted native boundary. It accepts only the bound request
+// shape, reads and compares the exact prior bytes at the commit point, and
+// switches the two names inside the verified directory. It never receives or uses
+// an absolute target pathname from the caller.
+function boundReplacement(paths, outcomes = {}) {
+  const calls = [];
+  return {
+    calls,
+    async replace(request) {
+      calls.push(request);
+      assert.equal(
+        resolve(request.stateDir),
+        resolve(paths.stateDir),
+        'the verified directory is bound',
+      );
+      assert.equal(
+        request.targetName,
+        'broker.lock',
+        'the retained target is a single component',
+      );
+      assert.equal(
+        request.stagedName.includes('/'),
+        false,
+        'the staging name is a single component',
+      );
+      assert.equal(
+        request.stagedName.includes('\\'),
+        false,
+        'the staging name is a single component',
+      );
+      assert.ok(
+        request.stagedName.startsWith('broker.lock.tmp-'),
+        'the staging name is a private sibling of the record',
+      );
+      assert.deepEqual(
+        request.expectedDirectory,
+        STATE_IDENTITY,
+        'the retained directory identity is bound',
+      );
+      if (outcomes.failWith !== undefined) throw outcomes.failWith;
+      const target = join(request.stateDir, request.targetName);
+      const staged = join(request.stateDir, request.stagedName);
+      const current = await readFile(target);
+      assert.ok(
+        current.equals(Buffer.from(request.expectedTarget)),
+        'the boundary compares the exact prior bytes at the commit point',
+      );
+      if (outcomes.published === false) {
+        return { published: false, identity: PUBLISHED_IDENTITY };
+      }
+      await rename(staged, target);
+      const published = await readFile(target);
+      assert.ok(published.length > 0, 'a complete successor is visible after the name switch');
+      assert.equal(published.equals(current), false, 'the successor replaced the prior bytes');
+      return {
+        published: true,
+        identity: outcomes.identity ?? PUBLISHED_IDENTITY,
+      };
+    },
+  };
+}
+
+async function stagingSiblings(paths) {
+  return (await readdir(paths.stateDir)).filter((name) => name.includes('.tmp-'));
+}
+
+test('REPLACE-EXACT: one bound replacement keeps a record visible at the commit boundary', async (t) => {
   const paths = await freshState(t);
   const prior = await retainedRecord(paths);
-  const calls = [];
-  const replace = async (from, to) => {
-    calls.push({ from, to });
-    const before = await readSecureOwnership(paths.brokerLockFile);
-    assert.notEqual(before.absent, true, 'the prior record is visible before commit');
-    assert.ok(before.bytes.equals(prior.bytes), 'the prior record is still authoritative before commit');
-    await rename(from, to);
-    const after = await readSecureOwnership(paths.brokerLockFile);
-    assert.notEqual(after.absent, true, 'a complete successor is visible after commit');
-    assert.equal(after.bytes.equals(prior.bytes), false, 'the successor replaced the prior bytes');
-  };
+  const replacement = boundReplacement(paths);
 
   const replaced = await replaceExactOwnershipRecord({
     lockFile: paths.brokerLockFile,
     expected: { ...expected, bytes: prior.bytes },
     exclusion: heldExclusion(paths),
     successor: successor(),
-    replace,
+    replacement,
   });
 
-  assert.equal(calls.length, 1, 'exactly one replacement');
-  assert.equal(resolve(calls[0].to), resolve(paths.brokerLockFile));
-  assert.equal(resolve(dirname(calls[0].from)), resolve(paths.stateDir), 'staging stays in the state directory');
+  assert.equal(replacement.calls.length, 1, 'exactly one replacement');
   assert.equal(replaced.instance === prior.instance, false, 'the successor has a fresh instance');
   const published = await readParticipatingOwnership(paths.brokerLockFile, {
     expected: { ...expected },
   });
   assert.equal(published.instance, replaced.instance, 'the published record is the successor');
+  assert.deepEqual(await stagingSiblings(paths), [], 'no staging sibling is left behind');
 
   assert.equal(await replaced.release(), true);
   assert.equal((await readSecureOwnership(paths.brokerLockFile)).absent, true);
@@ -113,8 +176,8 @@ test('REPLACE-EXACT: one same-directory replacement keeps a record visible at ev
 test('REPLACE-PRIOR: a commit-boundary refusal leaves the prior record and publishes no successor', async (t) => {
   const paths = await freshState(t);
   const prior = await retainedRecord(paths);
+  const replacement = boundReplacement(paths);
   let seen = 0;
-  let replaced = 0;
   const refusal = blockedPrerequisite('synthetic admission refused', 'BROKER_UNAVAILABLE');
 
   await assert.rejects(
@@ -127,15 +190,13 @@ test('REPLACE-PRIOR: a commit-boundary refusal leaves the prior record and publi
         seen += 1;
         if (seen === 2) throw refusal;
       },
-      replace: async () => {
-        replaced += 1;
-      },
+      replacement,
     }),
     (error) => error === refusal,
   );
 
   assert.equal(seen, 2, 'the commit-boundary admission gate was reached');
-  assert.equal(replaced, 0, 'no replacement ran after refusal');
+  assert.equal(replacement.calls.length, 0, 'no replacement ran after refusal');
   const current = await readSecureOwnership(paths.brokerLockFile);
   assert.ok(current.bytes.equals(prior.bytes), 'the prior record survives before commit');
 });
@@ -143,11 +204,11 @@ test('REPLACE-PRIOR: a commit-boundary refusal leaves the prior record and publi
 test('REPLACE-CHANGE: a record changed after admission is refused and never retargeted', async (t) => {
   const paths = await freshState(t);
   const prior = await retainedRecord(paths);
+  const replacement = boundReplacement(paths);
   const changedRecord = JSON.parse(prior.contents);
   changedRecord.instance = 'c'.repeat(32);
   const changed = Buffer.from(`${JSON.stringify(changedRecord)}\n`);
   let seen = 0;
-  let replaced = 0;
 
   await assert.rejects(
     replaceExactOwnershipRecord({
@@ -161,23 +222,25 @@ test('REPLACE-CHANGE: a record changed after admission is refused and never reta
           await writeFileAtomically(paths.brokerLockFile, changed.toString('utf8'));
         }
       },
-      replace: async () => {
-        replaced += 1;
-      },
+      replacement,
     }),
     { code: 'BROKER_INSTANCE_CONFLICT' },
   );
 
   assert.equal(seen, 2, 'the commit-boundary admission gate was reached');
-  assert.equal(replaced, 0, 'a changed record admits no replacement');
-  assert.deepEqual(await readFile(paths.brokerLockFile), changed, 'the newer record is left untouched');
+  assert.equal(replacement.calls.length, 0, 'a changed record admits no replacement');
+  assert.deepEqual(
+    await readFile(paths.brokerLockFile),
+    changed,
+    'the newer record is left untouched',
+  );
 });
 
 test('REPLACE-ABSENT: a record removed after admission is refused and never recreated', async (t) => {
   const paths = await freshState(t);
   const prior = await retainedRecord(paths);
+  const replacement = boundReplacement(paths);
   let seen = 0;
-  let replaced = 0;
 
   await assert.rejects(
     replaceExactOwnershipRecord({
@@ -189,62 +252,153 @@ test('REPLACE-ABSENT: a record removed after admission is refused and never recr
         seen += 1;
         if (seen === 2) await unlink(paths.brokerLockFile);
       },
-      replace: async () => {
-        replaced += 1;
-      },
+      replacement,
     }),
     { code: 'BROKER_INSTANCE_CONFLICT' },
   );
 
   assert.equal(seen, 2, 'the commit-boundary admission gate was reached');
-  assert.equal(replaced, 0, 'absence admits no replacement');
-  assert.equal((await readSecureOwnership(paths.brokerLockFile)).absent, true, 'no record is created');
+  assert.equal(replacement.calls.length, 0, 'absence admits no replacement');
+  assert.equal(
+    (await readSecureOwnership(paths.brokerLockFile)).absent,
+    true,
+    'no record is created',
+  );
 });
 
 test('REPLACE-REFUSE: unheld exclusion and non-participating records refuse without mutation', async (t) => {
   await t.test('closed', async (subtest) => {
     const paths = await freshState(subtest);
     const prior = await retainedRecord(paths);
+    const replacement = boundReplacement(paths);
     await assert.rejects(
       replaceExactOwnershipRecord({
         lockFile: paths.brokerLockFile,
         expected: { ...expected, bytes: prior.bytes },
         exclusion: heldExclusion(paths, { closed: true }),
         successor: successor(),
+        replacement,
       }),
       { code: 'PROTECTION_UNVERIFIED' },
     );
+    assert.equal(replacement.calls.length, 0);
     assert.ok((await readFile(paths.brokerLockFile)).equals(prior.bytes));
   });
 
   await t.test('generation', async (subtest) => {
     const paths = await freshState(subtest);
     const prior = await retainedRecord(paths);
+    const replacement = boundReplacement(paths);
     await assert.rejects(
       replaceExactOwnershipRecord({
         lockFile: paths.brokerLockFile,
         expected: { ...expected, bytes: prior.bytes },
         exclusion: heldExclusion(paths, { generation: 'b2'.repeat(16) }),
         successor: successor(),
+        replacement,
       }),
       { code: 'PROTECTION_UNVERIFIED' },
     );
+    assert.equal(replacement.calls.length, 0);
     assert.ok((await readFile(paths.brokerLockFile)).equals(prior.bytes));
   });
 
   await t.test('legacy', async (subtest) => {
     const paths = await freshState(subtest);
     const legacy = await acquireStateOwnership({ lockFile: paths.brokerLockFile, port: 43189 });
+    const replacement = boundReplacement(paths);
     await assert.rejects(
       replaceExactOwnershipRecord({
         lockFile: paths.brokerLockFile,
         expected: { ...expected, bytes: legacy.bytes },
         exclusion: heldExclusion(paths),
         successor: successor(),
+        replacement,
       }),
       { code: 'BROKER_INSTANCE_CONFLICT' },
     );
+    assert.equal(replacement.calls.length, 0);
     assert.ok((await readFile(paths.brokerLockFile)).equals(legacy.bytes));
-    assert.equal((await readdir(paths.stateDir)).some((name) => name.includes('.tmp-')), false, 'no successor is staged');
+    assert.deepEqual(await stagingSiblings(paths), [], 'no successor is staged');
   });
+});
+
+test('REPLACE-BOUND: a missing, failing or unpublished binding refuses without a pathname fallback', async (t) => {
+  await t.test('missing', async (subtest) => {
+    const paths = await freshState(subtest);
+    const prior = await retainedRecord(paths);
+    await assert.rejects(
+      replaceExactOwnershipRecord({
+        lockFile: paths.brokerLockFile,
+        expected: { ...expected, bytes: prior.bytes },
+        exclusion: heldExclusion(paths),
+        successor: successor(),
+      }),
+      { code: 'LIFETIME_LOCK_UNAVAILABLE', exitCode: 3 },
+    );
+    assert.deepEqual(await stagingSiblings(paths), [], 'the refusal precedes any staging');
+    assert.ok(
+      (await readFile(paths.brokerLockFile)).equals(prior.bytes),
+      'the prior record is untouched',
+    );
+  });
+
+  await t.test('failing', async (subtest) => {
+    const paths = await freshState(subtest);
+    const prior = await retainedRecord(paths);
+    const replacement = boundReplacement(paths, {
+      failWith: Object.assign(new Error('synthetic contended replacement'), {
+        code: 'OWNERSHIP_REPLACE_CONTENDED',
+      }),
+    });
+    await assert.rejects(
+      replaceExactOwnershipRecord({
+        lockFile: paths.brokerLockFile,
+        expected: { ...expected, bytes: prior.bytes },
+        exclusion: heldExclusion(paths),
+        successor: successor(),
+        replacement,
+      }),
+      { code: 'BROKER_INSTANCE_CONFLICT' },
+    );
+    assert.equal(replacement.calls.length, 1, 'the bound boundary was asked once');
+    assert.ok(
+      (await readFile(paths.brokerLockFile)).equals(prior.bytes),
+      'the prior record is untouched',
+    );
+    const current = await readParticipatingOwnership(paths.brokerLockFile, { expected });
+    assert.equal(current.instance, prior.instance, 'a staging sibling is never read as ownership');
+  });
+
+  await t.test('unpublished', async (subtest) => {
+    const paths = await freshState(subtest);
+    const prior = await retainedRecord(paths);
+    const replacement = boundReplacement(paths, { published: false });
+    await assert.rejects(
+      replaceExactOwnershipRecord({
+        lockFile: paths.brokerLockFile,
+        expected: { ...expected, bytes: prior.bytes },
+        exclusion: heldExclusion(paths),
+        successor: successor(),
+        replacement,
+      }),
+      { code: 'STORAGE_FAILURE' },
+    );
+    assert.equal(replacement.calls.length, 1);
+    assert.ok(
+      (await readFile(paths.brokerLockFile)).equals(prior.bytes),
+      'the prior record is untouched',
+    );
+  });
+});
+
+test('REPLACE-SOURCE: the ownership module commits only through the binding', async () => {
+  const source = await readFile(new URL('../src/state/ownership.js', import.meta.url), 'utf8');
+  assert.match(source, /replacement\.replace\(/, 'the commit calls the bound replacement');
+  assert.doesNotMatch(source, /\brename\s*\(/, 'no pathname rename call is available');
+  assert.doesNotMatch(
+    source,
+    /import \{[^}]*\brename\b[^}]*\} from 'node:fs\/promises'/,
+    'the pathname rename is not imported at all',
+  );
 });

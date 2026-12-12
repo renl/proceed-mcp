@@ -15,14 +15,22 @@
 // A retained participating record is replaced only through
 // `replaceExactOwnershipRecord` while the caller holds the verified lifetime
 // exclusion: a complete successor is staged and flushed in a unique sibling,
-// the prior record is re-verified at the commit boundary, and one atomic rename
-// replaces it. The target is never unlinked first, staging siblings are never
-// read as ownership, and a changed, absent or mixed-release record refuses
-// without retargeting to newer bytes.
+// the prior record is re-verified at the commit boundary, and the commit runs
+// through the bound native replacement boundary. That boundary re-opens the
+// verified state directory, requires its identity to equal the retained
+// enrollment identity, opens the target and staging names relative to that
+// directory handle, compares the exact prior bytes, renames by name within that
+// handle and flushes the directory before reporting publication. No pathname
+// rename is used or available as a fallback: without the binding the replacement
+// refuses. The target is never unlinked first, staging siblings are never read as
+// ownership, and a changed, absent or mixed-release record refuses without
+// retargeting to newer bytes. A process exit before commit leaves the prior
+// record; persistence of a published entry across a Windows restart remains
+// unqualified by this source and is proven only by the later host checks.
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, open, rename, unlink } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { lstat, open, unlink } from 'node:fs/promises';
+import { basename, dirname, resolve } from 'node:path';
 import manifest from '../../package.json' with { type: 'json' };
 import { blockedPrerequisite, invalidArgument, storageFailure } from '../errors.js';
 import { utcTimestamp } from '../util/values.js';
@@ -342,20 +350,21 @@ function createOwnershipRelease(lockFile, contents, created) {
   };
 }
 
-// Row 7.1: stage a complete successor in a unique sibling, re-verify the exact
-// prior record at the commit boundary, and replace it with one atomic
-// same-directory rename while the verified lifetime exclusion is still held.
-// The target is never unlinked first. A process exit before commit leaves the
-// prior record. Staging siblings use a private suffix and are never read as
-// ownership evidence. A changed, absent, legacy or mixed-release record refuses
-// and leaves whatever is currently authoritative untouched.
+// Row 7.1: stage a complete successor in a unique sibling and commit it only
+// through the caller-supplied bound replacement boundary. The boundary is the
+// admitted native operation that re-opens the verified state directory, requires
+// the retained directory identity, opens the target and staging names relative to
+// that directory handle, compares the exact prior bytes at the commit boundary,
+// renames by name within the verified directory and flushes that directory before
+// reporting publication. This module never renames by pathname and has no
+// fallback: a missing binding refuses before staging.
 export async function replaceExactOwnershipRecord({
   lockFile,
   expected,
   exclusion,
   successor,
   assertAdmitted = null,
-  replace = rename,
+  replacement = null,
 } = {}) {
   if (typeof lockFile !== 'string' || lockFile.trim() === '') {
     throw invalidArgument('the ownership record path must be a non-empty path');
@@ -411,6 +420,15 @@ export async function replaceExactOwnershipRecord({
   // closed session, a changed lock identity or a different generation refuses
   // before any staging or commit work.
   requireHeldExclusion(exclusion, expected);
+  // The bound commit operation is a prerequisite, not an optional fast path. A
+  // pathname rename is never substituted when the binding is missing.
+  const bindingProblem = replacementProblem(replacement);
+  if (bindingProblem !== null) {
+    throw blockedPrerequisite(
+      `${bindingProblem} (LIFETIME_LOCK_UNAVAILABLE)`,
+      'LIFETIME_LOCK_UNAVAILABLE',
+    );
+  }
 
   const verifyPrior = async () => {
     const prior = await readParticipatingOwnership(lockFile, { expected });
@@ -447,7 +465,19 @@ export async function replaceExactOwnershipRecord({
     // and its newer bytes are never adopted.
     if (typeof assertAdmitted === 'function') await assertAdmitted();
     await verifyPrior();
-    await replace(staged, lockFile);
+    let receipt;
+    try {
+      receipt = await replacement.replace({
+        stateDir: dirname(lockFile),
+        targetName: basename(lockFile),
+        stagedName: basename(staged),
+        expectedDirectory: expected.state_identity,
+        expectedTarget: expected.bytes,
+      });
+    } catch (cause) {
+      throw replacementFailure(cause);
+    }
+    replacementReceipt(receipt);
     committed = true;
     await verifyStorageIdentity(lockFile, created, {
       expected: 'file',
@@ -480,6 +510,84 @@ export async function replaceExactOwnershipRecord({
     bytes: Buffer.from(contents),
     release: createOwnershipRelease(lockFile, contents, created),
   };
+}
+
+function replacementProblem(replacement) {
+  if (replacement === null || typeof replacement !== 'object') {
+    return 'the bound native ownership replacement is required; enrolled recovery is refused without a pathname fallback';
+  }
+  if (typeof replacement.replace !== 'function') {
+    return 'the bound native ownership replacement does not provide its replace operation; enrolled recovery is refused without a pathname fallback';
+  }
+  return null;
+}
+
+// The native boundary reports a refused, changed, redirected or unpublished
+// commit. Every case leaves the recovery attempt fail closed and never retargets
+// to newer bytes. An unsupported platform or missing artifact keeps the existing
+// lifetime-lock unavailable family so no unguarded start is attempted.
+function replacementFailure(cause) {
+  if (cause?.name === 'CliError') return cause;
+  switch (cause?.code) {
+    case 'OWNERSHIP_REPLACE_CONTENDED':
+    case 'OWNERSHIP_REPLACE_CHANGED':
+    case 'OWNERSHIP_REPLACE_MISSING':
+      return conflictRecord(
+        'the retained ownership record changed or is contended at the commit boundary; replacement is refused and ownership is left untouched',
+      );
+    case 'OWNERSHIP_REPLACE_REPARSE':
+      return storageFailure(
+        'the ownership record or its trusted state directory is redirected; replacement is refused',
+        'PROTECTION_UNVERIFIED',
+      );
+    case 'OWNERSHIP_REPLACE_IDENTITY_MISMATCH':
+      return storageFailure(
+        'the ownership record directory does not match the verified retained state identity; replacement is refused',
+        'PROTECTION_UNVERIFIED',
+      );
+    case 'OWNERSHIP_REPLACE_UNSUPPORTED':
+      return blockedPrerequisite(
+        'the bound native ownership replacement is not supported on this platform or runtime; enrolled recovery is refused (LIFETIME_LOCK_UNAVAILABLE)',
+        'LIFETIME_LOCK_UNAVAILABLE',
+      );
+    case 'OWNERSHIP_REPLACE_UNPUBLISHED':
+      return storageFailure(
+        'the ownership replacement could not be durably published; the attempt reports failure and never claims readiness',
+        'STORAGE_FAILURE',
+      );
+    default:
+      return storageFailure(
+        'the bound ownership replacement failed; the published record is unchanged or uncertain',
+        'STORAGE_FAILURE',
+        cause,
+      );
+  }
+}
+
+// A successful commit must report publication and the published object identity.
+// A receipt without that evidence is treated as an uncertain commit.
+function replacementReceipt(receipt) {
+  if (receipt === null || typeof receipt !== 'object' || receipt.published !== true) {
+    throw storageFailure(
+      'the bound ownership replacement did not establish durable publication; the attempt reports failure',
+      'STORAGE_FAILURE',
+    );
+  }
+  const identity = receipt.identity;
+  if (
+    identity === null ||
+    typeof identity !== 'object' ||
+    typeof identity.volumeSerial !== 'string' ||
+    !VOLUME_SERIAL_PATTERN.test(identity.volumeSerial) ||
+    typeof identity.fileId !== 'string' ||
+    !FILE_ID_PATTERN.test(identity.fileId)
+  ) {
+    throw storageFailure(
+      'the bound ownership replacement did not report a valid published record identity; the commit is uncertain',
+      'PROTECTION_UNVERIFIED',
+    );
+  }
+  return receipt;
 }
 
 async function stageOwnershipSuccessor(lockFile, staged, contents) {

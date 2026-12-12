@@ -11,8 +11,8 @@ installed package remain separate post-deploy owner obligations and are never co
 here. Delivery is one reviewed implementation PR containing the CLI archive, with no merge in this
 task.
 
-**Status: Step 7 of 22 - Current (`7.1`).** Rows 1-6 Done. Row 7 Current with a recorded
-prerequisite correction. Rows 8-22 Not started.
+**Status: Step 8 of 22 - Current (`8.1`).** Rows 1-7 Done; row 7.1 was corrected after a recorded
+prerequisite defect. Row 8 Current. Rows 9-22 Not started.
 
 After `19.1` archives this change, this file moves into the archive and becomes read-only. Receipts
 for `19.2`, `20.1` and `21.1` are recorded on the PR or status log, never by editing archived
@@ -256,7 +256,7 @@ content.
 
 ## 7. Atomic replacement without an ownership gap
 
-- [ ] 7.1 Replace only the exact verified record through a bound native replacement. Owner: SE.
+- [x] 7.1 Replace only the exact verified record through a bound native replacement. Owner: SE.
   **Reopened as the sole Current - prerequisite defect in the first pass.** The first pass completed
   the surrounding checks but left two source gaps against the pinned plan, so its Done mark is
   withdrawn. (a) `replaceExactOwnershipRecord` defaulted to Node's path-based `rename(staged,
@@ -266,7 +266,7 @@ content.
   unbound pathname operation" and durable publication before the broker can act. The delta
   requirement `Recovery replaces only the verified record without an ownership gap` and its
   `Interruption during replacement does not create an ownership gap` scenario require the same. This
-  is missing source, not merely missing native qualification. Actual order: this correction is
+  is missing source, not merely missing native qualification. Actual order: this correction was
   Current because rows 8-10 build on a correctly bound commit boundary. Work: add the
   `replaceOwnershipRecord` export to `native/ownership/proceed-ownership.cc`. It opens the state
   directory through the existing verified, reparse-refusing, per-component handle walk and requires
@@ -297,11 +297,49 @@ content.
   acquisition. `requireHeldExclusion` refuses a closed or mismatched session before staging.
   `node --test tests/recovery-replacement-unit.test.mjs` -> 8/8 pass.
   `node --experimental-test-module-mocks --test tests/windows-storage-node-unit.test.mjs` -> 99/99
-  pass. Correction evidence: pending in this row; the reopen itself changes no source.
+  pass. Those counts are the first-pass state of the same files; the counts below supersede them.
+  **Correction evidence - Done.** The addon exports `replaceOwnershipRecord`. It re-opens the
+  state directory through the verified, reparse-refusing per-component handle walk with the ordinary
+  write access the rename and directory flush need, and refuses unless its volume-serial/file-ID
+  identity equals the retained enrollment identity. The target and the staged successor are opened
+  by single-component name relative to that directory handle; a redirected, multi-link or
+  non-regular object is refused, and the target bytes are compared with the exact retained bytes at
+  the commit boundary. One `NtSetInformationFile` `FileRenameInformationEx` call with `RootDirectory`
+  set to the verified directory handle and replace-if-exists then publishes the staged name.
+  `FlushFileBuffers` on that directory handle reports publication, and the published name is
+  re-opened and matched to the staged object identity. A refused, changed, redirected, unsupported
+  or unpublished commit rejects the attempt. `native-ownership.js` requires all three exports of the
+  one fixed-path artifact and exposes `replace`. `replaceExactOwnershipRecord` requires that binding
+  and refuses with `LIFETIME_LOCK_UNAVAILABLE` when it is absent, before staging and with no
+  pathname fallback. The runtime recovery seam passes the binding and refuses without it.
+  `node --test tests/recovery-replacement-unit.test.mjs` -> 13/13 pass (bound request shape,
+  prior-record survival, changed and absent refusal, the refusal cases, missing/failing/unpublished
+  binding, and a source assertion that the module has no pathname rename). `node --test
+  tests/lifetime-lock-unit.test.mjs` -> 15/15 pass (the loader accepts exactly the three exports,
+  refuses a binary without the replacement export, and source assertions cover the bound rename and
+  directory flush). `node --experimental-test-module-mocks --test
+  tests/windows-storage-node-unit.test.mjs` -> 100/100 pass (the runtime replacement asserts the
+  bound request and that no pathname rename or unlink touches the record; the refusal table gains an
+  unbound case). Focused affected: `node --test tests/recovery-replacement-unit.test.mjs
+  tests/participating-record-unit.test.mjs tests/lifetime-lock-unit.test.mjs
+  tests/enrollment-unit.test.mjs tests/recovery-admission-unit.test.mjs` -> 72/72 pass. Adjacent:
+  `node --test tests/authenticated-readiness-deadline.test.mjs
+  tests/ordinary-exchange-deadline.test.mjs tests/wait-exchange-deadline.test.mjs
+  tests/local-client-abort.test.mjs tests/concurrent-owner-adapters-unit.test.mjs
+  tests/portable-wait-unit.test.mjs` -> 158/158 pass; `node --experimental-test-module-mocks --test
+  tests/startup-token-environment.test.mjs tests/cold-start-credential-diagnostic.test.mjs` -> 69/69
+  pass. `node scripts/build.mjs` -> 62 production modules parse. Local Node v26.13.0, development
+  feedback only; the pinned Node 24.22.2 runtime is not used or qualified. No native build/load,
+  real state, broker, bot, Telegram, credentials, spawned candidate or `pair` run. Prettier is not
+  run because this worktree has no installed dev dependencies and no install is authorized; row 12
+  covers the maintained format check. The directory flush is an attempted durable publication, not
+  proof of survival across a Windows restart, and no Win32 or restart behavior is claimed here;
+  rows 13-16 keep that qualification. Cancellation settlement is 8.1, drain/release under exclusion
+  is 9.1, and entry-point restrictions are 10.1.
 
 ## 8. Admission-boundary cancellation and deadline settlement
 
-- [ ] 8.1 Bind cancellation and the original deadline to the admission boundary. Owner: SE. Work:
+- [ ] 8.1 Bind cancellation and the original deadline to the admission boundary. **Current.** Owner: SE. Work:
   bind each active attempt, its deadline and its exact observation to the child. Coordinate
   cancellation and submission of replacement, journal access and worker start at the broker
   admission boundary. A delayed prerequisite cannot admit work after cancellation or expiry wins
@@ -546,14 +584,13 @@ credential admission (3, 9).
 
 ## Actual and anticipated blockers
 
-- Actual blocker for the current row: none. Row 7.1 is the sole Current. Its first pass left the
-  commit unbound to the verified directory and target, so this correction adds the native bound
-  replacement and durable publication source. The existing checkout and unit tooling can do it; no
-  compiler, pinned runtime or native build is needed for the source correction.
-- Recorded prerequisite correction: row 7.1 was reopened after its Done mark because it used
-  path-based rename and had no bound publication. Rows 2-6 supplied valid provenance, enrollment,
-  lock, participating record and admission evidence; that evidence is retained. Rows 8-10 stay Not
-  started until this correction is verified.
+- Actual blocker for the current row: none. Row 8.1 is executable with the existing checkout and
+  unit tooling. Its cancellation and deadline units need no compiler or pinned runtime.
+- Recorded prerequisite correction (closed): row 7.1 was reopened after its Done mark because it
+  used path-based rename and had no bound publication. Its correction is verified above: the commit
+  now runs only through the bound native replacement, and a missing binding refuses. Rows 2-6
+  supplied valid provenance, enrollment, lock, participating record and admission evidence; that
+  evidence is retained.
 - Anticipated blocker for rows 13-16: the qualified Node 24.22.2 runtime and headers are absent.
   Resolution owner: CoS with user scoped authorization. Resume trigger: the pinned runtime and
   headers are installed under that authorization.

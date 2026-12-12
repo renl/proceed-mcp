@@ -143,12 +143,19 @@ export async function startPortableRuntime({
       // that already verified the exact retained record may reach this branch.
       // Without it the runtime keeps its ordinary behavior and still refuses an
       // existing record. The successor is staged, re-verified at the commit
-      // boundary, and replaced under the held lifetime exclusion. A missing,
-      // changed, legacy or mixed-release record refuses without retargeting.
+      // boundary, and committed through the bound native replacement that
+      // re-opens the verified directory and target. A missing binding refuses:
+      // there is no pathname rename fallback and no unguarded start.
       if (enrollment === null) {
         throw blockedPrerequisite(
           'retained-record recovery requires verified enrollment for this state (BROKER_INSTANCE_CONFLICT)',
           'BROKER_INSTANCE_CONFLICT',
+        );
+      }
+      if (typeof recovery.replacement?.replace !== 'function') {
+        throw blockedPrerequisite(
+          'retained-record replacement requires the admitted bound native replacement boundary; enrolled recovery is refused (LIFETIME_LOCK_UNAVAILABLE)',
+          'LIFETIME_LOCK_UNAVAILABLE',
         );
       }
       ownership = await replaceExactOwnershipRecord({
@@ -164,6 +171,7 @@ export async function startPortableRuntime({
         // The original startup deadline remains an admission gate at the commit
         // boundary; row 8 extends this to caller cancellation.
         assertAdmitted: assertNotExpired,
+        replacement: recovery.replacement,
       });
     } else {
       ownership = await acquireStateOwnership({
