@@ -277,7 +277,12 @@ content.
   flushes the directory handle before reporting publication and re-verifies the target identity
   afterwards. Expose the export through `src/state/native-ownership.js` and require it in
   `replaceExactOwnershipRecord`, which refuses when the bound binding is absent and has no pathname
-  fallback. The runtime recovery seam passes the binding and refuses without it. Files:
+  fallback. The runtime recovery seam passes the binding and refuses without it. The post-restart
+  rule is unchanged: missing ownership is accepted as clean only with verified enrollment, exclusion
+  and a publication/release invariant that rules out lost ownership for a broker that could act.
+  Otherwise the record is absent and ambiguous records are refused. Verified-enrollment admission
+  stays in rows 4-6 and the release invariant stays in 9.1; this row only keeps the replacement from
+  creating an absent-record interval. Files:
   `src/state/ownership.js`, `src/state/native-ownership.js`,
   `native/ownership/proceed-ownership.cc`, `src/broker/portable-runtime.js`
   (`src/state/lifetime-lock.js` is reused unchanged). Verify: extend
