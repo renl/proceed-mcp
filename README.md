@@ -230,6 +230,8 @@ If your client already lists a suitable `proceed` skill, use it and skip this st
 
 Keep the folder name `proceed`, the file name `SKILL.md` and the `name` and `description` frontmatter, so the client discovers the skill as `proceed`. Copying the repository file as-is is a reasonable starting point, but you can adapt the guidance to your setup or keep a reviewed copy you already have. Install one copy per client unless you intend an override.
 
+Clients discover a skill in two ways. A client can advertise it from its `description` text, so the model can propose it, and you can also load it explicitly. Advertising is a model suggestion only. It guarantees neither automatic invocation nor that the model follows the guidance.
+
 OpenCode V2 also reads the Claude Code and Codex paths in both scopes, so one copy under `.agents/skills` or `.claude/skills` can serve more than one client.
 
 Precedence is client-specific. OpenCode V2 loads a project `.opencode/skills` copy over a global `~/.config/opencode/skills` copy with the same ID, while Claude Code prefers a personal copy over a project copy with the same name. Codex CLI loads user and repository copies together and does not merge same-name skills. Confirm the copy a client lists instead of assuming it prefers the global one.
