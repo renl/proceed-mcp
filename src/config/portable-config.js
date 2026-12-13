@@ -6,6 +6,9 @@ import { invalidArgument, storageFailure } from '../errors.js';
 
 export const CONFIG_SCHEMA_VERSION = 2;
 export const TELEGRAM_TOKEN_ENV = 'PROCEED_TELEGRAM_BOT_TOKEN';
+// The flag-free foreground start has no command arguments, so it takes its
+// explicit file selection from this non-secret launch-environment setting.
+export const TELEGRAM_TOKEN_FILE_ENV = 'PROCEED_TELEGRAM_TOKEN_FILE';
 export const DEFAULT_BROKER_PORT = 43189;
 export const OWNER_ID_PATTERN = /^[a-z0-9_-]{1,64}$/;
 export const OWNER_LABEL_MAX_SCALARS = 128;

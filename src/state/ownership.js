@@ -11,7 +11,7 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, unlink } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { blockedPrerequisite, storageFailure } from '../errors.js';
 import { utcTimestamp } from '../util/values.js';
 import { assertProtectedAncestors, removeExactCreated } from './path-trust.js';
@@ -79,6 +79,40 @@ async function assertRecordPath(lockFile, fail) {
   });
 }
 
+// WT-12 CORE implements no ownership enrollment. A retained enrollment or lifetime
+// record, or an observation that cannot prove its absence, is refusal evidence: it
+// is observed by name only, never opened, and never removed, replaced, repaired or
+// adopted. This applies to every retained admission path, including legacy serving.
+const ENROLLMENT_EVIDENCE = ['enrollment.json', 'lifetime.lock'];
+
+async function assertNoEnrollmentEvidence(lockFile) {
+  const directory = dirname(lockFile);
+  for (const name of ENROLLMENT_EVIDENCE) {
+    try {
+      await lstat(join(directory, name));
+    } catch (cause) {
+      if (cause?.code === 'ENOENT') continue;
+      throw blockedPrerequisite(
+        `the state directory may carry ownership enrollment evidence (${name}) that cannot be observed; ordinary startup does not admit, remove, replace or repair it`,
+        'STATE_ENROLLMENT_REFUSED',
+      );
+    }
+    throw blockedPrerequisite(
+      `the state directory carries ownership enrollment evidence (${name}); this build has no enrolled admission, so ordinary startup refuses and the state must be left untouched`,
+      'STATE_ENROLLMENT_REFUSED',
+    );
+  }
+}
+
+// Read-only admission observation for the exact flag-free foreground start: it
+// sends no credential, creates nothing and grants nothing. Evidence and an existing
+// or uncertain record are classified before any credential advice, and the later
+// exclusive acquisition still races on the same record.
+export async function inspectOrdinaryStartAdmission(lockFile) {
+  await assertNoEnrollmentEvidence(lockFile);
+  return readSecureOwnership(lockFile);
+}
+
 // Creates the ownership record with an exclusive create, so concurrent starts
 // against the same directory cannot both acquire it even when they are
 // configured with different ports. The record is flushed before the caller
@@ -86,6 +120,7 @@ async function assertRecordPath(lockFile, fail) {
 export async function acquireStateOwnership({ lockFile, port, channel }) {
   const problem = channelProblem(channel);
   if (problem !== null) throw storageFailure(problem, 'PROTECTION_UNVERIFIED');
+  await assertNoEnrollmentEvidence(lockFile);
   // The secure record carries a secret, so its whole path is trusted before the
   // exclusive create: a redirected or replaceable ancestry refuses first and no
   // record is created at all. On Windows the target itself must also be existing

@@ -104,29 +104,29 @@ export function defaultCredentialFile({ stateDir, home = homedir() } = {}) {
 
 // Syntax only: options carry paths, never token values, and a relative,
 // URL-shaped, UNC, device or alternate-data-stream spelling is invalid input
-// before any state is consulted.
-export function validateCredentialFileOption(value) {
+// before any state is consulted. The label names the operator's actual selection
+// site, so the flag-free foreground start reports its own launch setting instead
+// of an argument it never accepts.
+export function validateCredentialFileOption(value, { label = '--telegram-token-file' } = {}) {
   if (typeof value !== 'string' || value === '') {
-    throw invalidArgument('--telegram-token-file requires a path');
+    throw invalidArgument(`${label} requires a path`);
   }
   if (value.includes('\0') || value.includes('\n') || value.includes('\r')) {
-    throw invalidArgument('--telegram-token-file must be one local filesystem path');
+    throw invalidArgument(`${label} must be one local filesystem path`);
   }
   if (posix()) {
     if (value.includes(':')) {
-      throw invalidArgument(
-        '--telegram-token-file must be a local absolute filesystem path without a colon',
-      );
+      throw invalidArgument(`${label} must be a local absolute filesystem path without a colon`);
     }
     if (value.startsWith('//')) {
-      throw invalidArgument('--telegram-token-file must not name a network share');
+      throw invalidArgument(`${label} must not name a network share`);
     }
   } else {
     const problem = windowsAbsolutePathProblem(value);
-    if (problem !== null) throw invalidArgument(`--telegram-token-file ${problem}`);
+    if (problem !== null) throw invalidArgument(`${label} ${problem}`);
   }
   if (!isAbsolute(value)) {
-    throw invalidArgument('--telegram-token-file must be an absolute filesystem path');
+    throw invalidArgument(`${label} must be an absolute filesystem path`);
   }
   return value;
 }

@@ -243,8 +243,9 @@ export async function startPortableRuntime({
   let stopping = false;
   let stopPromise = null;
   let resolveStopped;
-  // Resolves after the complete graceful drain, so a foreground `serve` can end
-  // exactly when an authenticated stop finishes instead of waiting for a signal.
+  // Resolves after the complete graceful drain with that stop's outcome, so a
+  // foreground command can end exactly when an authenticated stop finishes and
+  // report an unproven drain or release instead of a clean stop.
   const stopped = new Promise((resolve) => {
     resolveStopped = resolve;
   });
@@ -272,31 +273,50 @@ export async function startPortableRuntime({
       const pollerDrain = poller?.stop();
       const presentationDrain = presentation?.stop();
       const promptDrain = prompt?.stop();
+      // Every step of the same graceful drain reports its own outcome. A rejected
+      // step or an unproven record release makes the stop incomplete; the sequence
+      // itself is unchanged, so this is not a second drain path.
+      const uncertainty = [];
+      const drained = async (label, work) => {
+        try {
+          await work();
+        } catch {
+          uncertainty.push(label);
+        }
+      };
       stopPromise = (async () => {
         // Update consumption drains first: it fences new sends, aborts actual
         // in-flight poll/reply transport and drains its admitted core turn
         // before the authority closes, while scheduling keeps its own drain.
-        await pollerDrain?.catch(() => {});
+        await drained('telegram update drain', () => pollerDrain);
         // Question display drains next, so an already-admitted send completes and
         // its receipt installs before the authority closes.
-        await presentationDrain?.catch(() => {});
+        await drained('question display drain', () => presentationDrain);
         // Response prompts drain next, so an already-admitted prompt send still
         // records its valid late result before the authority closes.
-        await promptDrain?.catch(() => {});
+        await drained('response prompt drain', () => promptDrain);
         // Scheduling stops next, so a queued attempt settles before any close.
-        await schedule.stop();
+        await drained('expiry scheduling drain', () => schedule.stop());
         // The authority drains accepted commits before its journal and record close.
-        await broker.close().catch(() => {});
-        await journal.close().catch(() => {});
+        await drained('admitted commit drain', () => broker.close());
+        await drained('journal drain', () => journal.close());
         // Sockets close only after the journal drain and before the exact-owned
         // record is released, so an unresolved drain never frees ownership early.
-        await server.close().catch(() => {});
-        await ownership.release().catch((error) => {
+        await drained('listener drain', () => server.close());
+        // An unproven release preserves the record as uncertain ownership instead
+        // of reporting a clean stop.
+        let released = false;
+        try {
+          released = (await ownership.release()) === true;
+        } catch (error) {
           logger(
             `the ownership record was not released: ${error?.message ?? 'unknown error'}; remove it only after verifying this broker has stopped`,
           );
-        });
-        resolveStopped();
+        }
+        if (!released) uncertainty.push('ownership release');
+        const outcome = { complete: uncertainty.length === 0, uncertainty };
+        resolveStopped(outcome);
+        return outcome;
       })();
       return stopPromise;
     },

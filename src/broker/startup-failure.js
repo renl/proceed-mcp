@@ -41,6 +41,14 @@ const FAILURES = new Map([
     },
   ],
   [
+    'STATE_ENROLLMENT_REFUSED',
+    {
+      code: 'BROKER_UNAVAILABLE',
+      message:
+        'the state directory carries ownership enrollment evidence that this build cannot verify or admit; leave the state and its records untouched and do not start a second poller for that state',
+    },
+  ],
+  [
     'BROKER_STARTUP_TIMEOUT',
     {
       code: 'BROKER_UNAVAILABLE',
@@ -61,8 +69,10 @@ const FALLBACK = {
 // own selection is an input. An explicit file never suggests environment mode,
 // because that operator already chose a file and a silent source switch is not
 // allowed. A default-file selection may name the private environment alternative
-// for a later launch, which is an operator choice rather than fallback.
-export function credentialRepairGuidance({ explicitFile = false } = {}) {
+// for a later launch, which is an operator choice rather than fallback. The
+// flag-free foreground start selects its explicit file through its launch setting,
+// so its next-start wording names that setting rather than an argument it rejects.
+export function credentialRepairGuidance({ explicitFile = false, forStart = false } = {}) {
   const provision =
     explicitFile === true
       ? 'If the selected file is missing, provision it at that same destination with --telegram-token-file.'
@@ -71,6 +81,10 @@ export function credentialRepairGuidance({ explicitFile = false } = {}) {
     explicitFile === true
       ? ''
       : ' As an alternative, supply PROCEED_TELEGRAM_BOT_TOKEN privately through the trusted environment on the next launch.';
+  const selection =
+    forStart === true
+      ? 'select that same path explicitly with PROCEED_TELEGRAM_TOKEN_FILE for the next "proceed-mcp start"'
+      : 'select that same path explicitly with --telegram-token-file on the next MCP launch or pair attempt';
   return (
     'the selected automatic-startup Telegram token file is missing or unusable ' +
     '(TELEGRAM_CREDENTIAL_UNAVAILABLE). Run "proceed-mcp telegram provision" separately in a ' +
@@ -78,8 +92,9 @@ export function credentialRepairGuidance({ explicitFile = false } = {}) {
     'trusted nonterminal input. Provisioning only creates new files. ' +
     provision +
     ' If it exists, including an empty or malformed file, leave it untouched, provision a new ' +
-    'safe path with --telegram-token-file, and select that same path explicitly with ' +
-    '--telegram-token-file on the next MCP launch or pair attempt, even when it is the default ' +
+    'safe path with --telegram-token-file, and ' +
+    selection +
+    ', even when it is the default ' +
     `destination.${environment}`
   );
 }
