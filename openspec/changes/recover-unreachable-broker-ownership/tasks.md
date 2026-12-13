@@ -112,7 +112,8 @@ publish work is in scope yet.
     guidance on safe-stop absence. Never spawn, select a token source, or read a token.
   - Finish: MCP reuses a matching ready broker or returns bounded actionable failure without starting
     one.
-  - Evidence: code commit `5fd1fa3cad44abf3ec6efd377f088fe9ebf1215a` (10 files, +400/-156).
+  - Evidence: implementation commit `5fd1fa3cad44abf3ec6efd377f088fe9ebf1215a` (10 files, +400/-156)
+    and test-only follow-up `83871532c9de45a32c009903b489868dbe5dd4e0` (+36/-9).
     `src/cli/main.js` wires `mcp` to `awaitAttachableBroker`, removes its token-file option and launch
     path, and leaves `pair` on its existing launch path for row 4. `src/mcp/execution.js` runs one
     attach-only discovery per valid broker-dependent call before registration or business dispatch;
@@ -127,7 +128,7 @@ publish work is in scope yet.
     `startup-token-environment`, `cold-start-credential-diagnostic`, `portable-wait-unit`,
     `portable-execution-cancel`, `portable-registration-binding`, `harness-preparation-unit`,
     `harness-channel-unit`, `concurrent-owner-adapters-unit`, `foreground-start-unit`,
-    `broker-stop-outcome-unit`) reported 248 pass, 0 fail. `node scripts/build.mjs` reported 59
+    `broker-stop-outcome-unit`) reported 250 pass, 0 fail. `node scripts/build.mjs` reported 59
     production modules parsing and the bin target ready; `git diff --check` is clean. The pinned
     `prettier --check` was not run because this unit-only scope performs no install; no Prettier
     binary is present.
