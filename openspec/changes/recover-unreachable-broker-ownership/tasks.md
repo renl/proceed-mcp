@@ -7,14 +7,14 @@ explicitly authorized approval on the original waiting call without re-pairing. 
 saved-decision lookup or a replay is not the outcome. Physical-reboot startup and the unresolved
 abrupt-loss native refusal remain separately unverified and are never claimed here.
 
-**Status: Step 4 of 12 - Current (`4`). Total 12 executable rows. Last row `12`. Rows 1-3 are Done.**
+**Status: Step 5 of 12 - Current (`5`). Total 12 executable rows. Last row `12`. Rows 1-4 are Done.**
 
 This branch is `implement/wt-12-cli-first`, based on target `30843c396c3db866c63e8c9ee5bc4e610738b91a`.
 It carries the committed governing corrected pin (owner `design.md` and
 `specs/opencode-session-continuation/spec.md`, committed byte-exact at `31a36de8`) plus this
 checklist. Row 2 adds the flag-free `start` command and the reused stop outcome. Row 3 adds the
-attach-only MCP client. No install, live host, broker, credential, Telegram, PR, merge, archive or
-publish work is in scope yet.
+attach-only MCP client. Row 4 makes `pair` attach-only and removes the client launch seam. No
+install, live host, broker, credential, Telegram, PR, merge, archive or publish work is in scope yet.
 
 ## Working rules
 
@@ -138,7 +138,7 @@ publish work is in scope yet.
     started, so that check stays unverified on this host. `pair` still uses its existing launch path
     until row 4.
 
-- [ ] **4. Attach-only pair client - Current**
+- [x] **4. Attach-only pair client - Done**
   - Owner: SE. Prerequisite: 2.
   - Action: `proceed-mcp pair` reuses the same attach-only discovery in `src/cli/main.js`, uses the
     control credential, and spends the remaining call budget on the existing `POST /v1/pairing`
@@ -146,9 +146,39 @@ publish work is in scope yet.
     guidance when the configured broker is safely stopped. Separable from row 3 because it uses the
     control credential and the pairing exchange.
   - Finish: pair completes the existing exchange against a ready broker and never launches one.
-  - Evidence: existing unit tests.
+  - Evidence: implementation commit `5a6e3e3de80a79e9ad6296402368717a4109a981` (5 files, +154/-294,
+    including the three updated unit files). `src/cli/main.js` runs `pair` through
+    `awaitAttachableBroker` with the control credential, then spends the remaining original attempt
+    budget on the unchanged `POST /v1/pairing` exchange and the unchanged challenge validation and
+    output. `pair` no longer accepts `--telegram-token-file`, selects no token source and reads no
+    token file; the client launch seam (`launchAutomaticBroker`, its package entry point, the detached
+    spawn import) and the now-unused `tokenFileFrom` conflict parameter are removed, and `serve`
+    remains the only token-file selector. The shared `awaitSecureAvailability` and
+    `spawnDetachedBroker` helpers and the serve child deadline/report path are retained unchanged; no
+    private runtime or serve interface was deleted. `src/broker/startup-failure.js` is a comment-only
+    accuracy fix. Units: `node --experimental-test-module-mocks --test` over the 13 affected
+    maintained files (`authenticated-readiness-deadline`, `broker-enrollment-evidence-unit`,
+    `startup-token-environment`, `cold-start-credential-diagnostic`, `portable-wait-unit`,
+    `portable-execution-cancel`, `portable-registration-binding`, `harness-preparation-unit`,
+    `harness-channel-unit`, `concurrent-owner-adapters-unit`, `foreground-start-unit`,
+    `broker-stop-outcome-unit`, `automatic-startup-cli`) reported 241 pass, 0 fail. Pair units now
+    cover one attach-only success as two control-credential exchanges (`GET /v1/ready`, then
+    `POST /v1/pairing`) under one bounded budget, safe-stop `BROKER_UNAVAILABLE` with
+    `proceed-mcp start` guidance and no pairing code, no token selection or read for valid and
+    malformed environment values, rejection of the removed token-file option, an attach refusal
+    keeping its classification, and the missing-state prerequisite. Static: `node scripts/build.mjs`
+    reported 59 production modules parsing and the bin target ready; `git diff --check` is clean. The
+    pinned `prettier --check` was not run because this unit-only scope performs no install; no
+    Prettier binary is present. Structural results: a pairing code is issued only from a matching
+    ready broker's committed 201; a legacy, occupied, mismatched or enrolled/uncertain state refuses
+    through the shared discovery before local authority, and no client path can spawn a broker.
+  - Unrun and unverified: live broker discovery, TLS readiness and the real pairing exchange, Telegram
+    pairing, the installed package and Windows native behavior. The separate managed
+    `portable-mcp-catalog` check stays unrun and unverified on this host; that prior attempt stopped
+    before the adapter produced evidence and remains outside this unit-only scope. The
+    `automatic-startup-*.mjs` integration checkpoints are not run.
 
-- [ ] **5. README setup and lifecycle guidance**
+- [ ] **5. README setup and lifecycle guidance - Current**
   - Owner: SE. Prerequisite: 2, 3, 4.
   - Action: update `README.md` to match the shipped behavior: exact flag-free `proceed-mcp start`
     before `proceed-mcp pair`, clients attach and never launch, restart after a supported normal stop
