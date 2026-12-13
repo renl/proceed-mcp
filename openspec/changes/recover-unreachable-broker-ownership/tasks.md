@@ -7,14 +7,15 @@ explicitly authorized approval on the original waiting call without re-pairing. 
 saved-decision lookup or a replay is not the outcome. Physical-reboot startup and the unresolved
 abrupt-loss native refusal remain separately unverified and are never claimed here.
 
-**Status: Step 6 of 12 - Current (`6`). Total 12 executable rows. Last row `12`. Rows 1-5 are Done.**
+**Status: Step 7 of 12 - Current (`7`). Total 12 executable rows. Last row `12`. Rows 1-6 are Done.**
 
 This branch is `implement/wt-12-cli-first`, based on target `30843c396c3db866c63e8c9ee5bc4e610738b91a`.
 It carries the committed governing corrected pin (owner `design.md` and
 `specs/opencode-session-continuation/spec.md`, committed byte-exact at `31a36de8`) plus this
 checklist. Row 2 adds the flag-free `start` command and the reused stop outcome. Row 3 adds the
 attach-only MCP client. Row 4 makes `pair` attach-only and removes the client launch seam. Row 5
-aligns the README setup and lifecycle text with that behavior. No install, live host, broker,
+aligns the README setup and lifecycle text with that behavior. Row 6 aligns the installed `proceed`
+skill with the same lifecycle and truthful blocked-result guidance. No install, live host, broker,
 credential, Telegram, PR, merge, archive or publish work is in scope yet.
 
 ## Working rules
@@ -207,7 +208,7 @@ credential, Telegram, PR, merge, archive or publish work is in scope yet.
     start/stop/restart, installed package, Windows native runtime, Telegram delivery and physical
     reboot. No runtime or installed claim is made.
 
-- [ ] **6. Proceed skill setup and failure guidance - Current**
+- [x] **6. Proceed skill setup and failure guidance - Done**
   - Owner: SE. Prerequisite: 2, 3, 4.
   - Action: update the repository-owned installed skill `skills/proceed/SKILL.md` to match the same
     lifecycle and safe next steps: operator foreground start, authenticated client reuse, distinct
@@ -215,9 +216,34 @@ credential, Telegram, PR, merge, archive or publish work is in scope yet.
     without unsupported promises. It remains a separate artifact from the README and needs no runtime
     proof here.
   - Finish: the skill matches the shipped behavior and the actionable-failure contract.
-  - Evidence: skill diff and link checks.
+  - Evidence: skill commit `a667d72a7557aae2bf3b5a16fa26d999bf6c10d1` (1 file, +48/-12).
+    `skills/proceed/SKILL.md` now states that the operator runs the exact flag-free
+    `proceed-mcp start` on configured Windows or Linux in the foreground, and that MCP clients and
+    `proceed-mcp pair` authenticate to a matching ready broker and reuse it without launching a
+    broker, selecting a token source or reading a token file. First use starts the broker before
+    `pair`, which also attaches. A safely stopped broker returns `BROKER_UNAVAILABLE` with
+    `proceed-mcp start` guidance, with no pairing code or Telegram question. Restart guidance reuses
+    the same journal, keys and pairing without re-pairing, covers the default file, an explicit
+    `PROCEED_TELEGRAM_TOKEN_FILE` path and a custom `PROCEED_STATE_DIR`, and limits reboot restart to
+    a broker left safely stopped. Readiness, pairing, receipt and confirmed delivery stay distinct.
+    Refusal guidance keeps stored data, ownership records and credential files untouched, refuses
+    takeover, a second poller and a legacy or mismatched listener, and keeps token values and request
+    capabilities out of arguments, client configuration, logs and output. The private-authority,
+    lost-call, retrieval and acknowledgement text is unchanged. The guide states that the candidate
+    lifecycle is not part of `0.1.0-preview.12` and that installed first use, live host startup,
+    Telegram delivery, real client approval and physical reboot remain unverified.
+  - Verification: static refs checked against `src/cli/main.js` (argument-free `start`, attach-only
+    `pair` and `mcp`), `src/broker/availability.js` and `src/broker/startup-failure.js` (definite
+    safe-stop `BROKER_UNAVAILABLE` with `proceed-mcp start` guidance), and
+    `src/config/portable-config.js` plus `src/state/credential-file.js` (token-source environment
+    names and default file), with the package bin `proceed-mcp`. `git diff --check` is clean. The
+    skill link check reports 10 headings, 0 markdown links, 0 unresolved and valid `name` and
+    `description` frontmatter. Unrun and unverified: unit suite, package, integration, renderer,
+    preflight and broker checks; live start, stop and restart, installed package, Windows native
+    runtime, Telegram delivery, real client approval and physical reboot. No runtime or installed
+    claim is made.
 
-- [ ] **7. Focused maintained evidence**
+- [ ] **7. Focused maintained evidence - Current**
   - Owner: SE. Prerequisite: 2, 3, 4, 5, 6.
   - Action: run the existing maintained checks for the changed boundaries: unit tests, source parse or
     build, and the declared format check where available. Use Linux-runnable JavaScript/TypeScript
