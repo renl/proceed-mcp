@@ -169,9 +169,11 @@ test('README: source revision, project-local install, explicit load and limits',
     /skills\/proceed\/SKILL\.md/,
     /\.opencode\/skills\/proceed\/SKILL\.md/,
     /https:\/\/github\.com\/renl\/proceed-mcp/,
-    /revision|commit/i,
+    /source-version pin/i,
+    /candidate change/i,
     /@proceed/,
-    /id:\s*['"]?proceed/,
+    /folder name `proceed`/i,
+    /`name` and `description` frontmatter/i,
     /advertis/i,
     explicitlyLoads,
     /existing.{0,80}(?:destination|file)|(?:inspect|check).{0,80}(?:destination|overwrite)/is,
@@ -197,46 +199,58 @@ test('README: linked supported setup and harmless active-wait first use', async 
     assert.ok(anchors.has(target.slice(1)), `broken README anchor: ${target}`);
   }
   for (const anchor of [
-    '#install-the-published-preview-manual-broker-only',
-    '#one-time-setup-for-automatic-startup-unreleased-candidate',
-    '#2-add-one-owner',
-    '#4-provision-the-broker-only-token',
-    '#5-pair-the-private-chat',
-    '#6-connect-an-mcp-client',
-    '#existing-setup-stop-the-old-broker-once',
-    '#optional-foreground-mode',
-    '#optional-approval-example',
+    '#install',
+    '#first-time-setup',
+    '#connect-an-mcp-client',
+    '#load-the-proceed-skill',
+    '#first-harmless-approval',
+    '#limits',
   ]) {
     assert.ok(links.includes(anchor), `link existing setup rather than duplicate it: ${anchor}`);
     assert.ok(anchors.has(anchor.slice(1)), `setup destination must exist: ${anchor}`);
   }
-  const firstUse = text.match(/^### Try one harmless approval\r?\n([\s\S]*?)(?=^### )/m)?.[1];
+  for (const anchor of [
+    '#1-create-state',
+    '#2-add-one-owner',
+    '#3-create-a-bot-and-provision-the-token',
+    '#4-start-the-broker',
+    '#5-pair-the-private-chat',
+    '#manual-reject-and-respond-checks',
+    '#persisted-first-use-after-a-fresh-launch',
+  ])
+    assert.ok(anchors.has(anchor.slice(1)), `setup destination must exist: ${anchor}`);
+  // The operator starts the broker before pairing, and pairing only attaches to it.
+  const startAt = text.indexOf('### 4. Start the broker');
+  const pairAt = text.indexOf('### 5. Pair the private chat');
+  assert.ok(startAt !== -1 && pairAt > startAt, 'setup must start the broker before pairing');
+  const startStep = text.slice(startAt, pairAt);
+  assert.match(startStep, /proceed-mcp start/);
+  assert.match(startStep, /takes no flags/);
+  const pairStep = text.slice(pairAt, text.indexOf('## Connect an MCP client'));
+  assert.match(pairStep, /attaches? to that ready broker/);
+  assert.match(pairStep, /never starts a broker/);
+  // Clients attach to a ready broker and never launch one.
+  const clientSection = text.slice(
+    text.indexOf('## Connect an MCP client'),
+    text.indexOf('### One bot per broker'),
+  );
+  assert.match(clientSection, /never starts the broker/);
+  assert.doesNotMatch(clientSection, /starts or reuses the local broker/i);
+  const firstUse = text.match(/^### First harmless approval\r?\n([\s\S]*?)(?=^### )/m)?.[1];
   assert.ok(firstUse, 'README must retain the skill first-use section');
-  const manualSetup = firstUse.match(
-    /\*\*Published preview\.1:\*\*([\s\S]*?)(?=^- |^Follow )/m,
+  assert.match(firstUse, /\[First-time setup\]\(#first-time-setup\)/);
+  assert.match(firstUse, /broker started with `proceed-mcp start`/);
+  assert.match(firstUse, /client that attaches to it/);
+  assert.match(firstUse, /separate steps/);
+  const persisted = text.match(
+    /^### Persisted first use after a fresh launch\r?\n([\s\S]*?)(?=^### )/m,
   )?.[1];
-  const automaticSetup = firstUse.match(
-    /\*\*Unpublished preview\.2 candidate:\*\*([\s\S]*?)(?=^- |^Follow )/m,
-  )?.[1];
-  assert.ok(manualSetup, 'first use must distinguish published manual setup');
-  assert.ok(automaticSetup, 'first use must distinguish unpublished automatic setup');
-  assert.match(manualSetup, /#install-the-published-preview-manual-broker-only/);
-  assert.match(manualSetup, /manual setup/i);
-  assert.match(manualSetup, /keep.{0,40}foreground broker running/i);
-  assert.match(automaticSetup, /#one-time-setup-for-automatic-startup-unreleased-candidate/);
-  assert.match(automaticSetup, /candidate CLI, not the published npm command/i);
-  assert.match(automaticSetup, /empty state.{0,40}all six steps/is);
-  assert.match(automaticSetup, /existing state.{0,100}#existing-setup-stop-the-old-broker-once/is);
-  assert.match(
-    automaticSetup,
-    /after provisioning.{0,100}starts or securely reuses.{0,80}without a separate\s+terminal/is,
-  );
-  assert.match(automaticSetup, /#optional-foreground-mode.{0,80}without saving a token file/is);
-  assert.doesNotMatch(automaticSetup, /keep.{0,40}foreground broker running/i);
-  assert.match(
-    firstUse,
-    /Installing the skill alone does not configure or\s+connect the MCP server or implement automatic startup/i,
-  );
+  assert.ok(persisted, 'README must retain the persisted first-use section');
+  assert.match(persisted, /proceed-mcp stop --state-dir/);
+  assert.match(persisted, /Run `proceed-mcp start` again/);
+  assert.match(persisted, /you do not pair again/);
+  assert.match(persisted, /attach to the ready broker/);
+  assert.match(persisted, /do not prove recovery after a physical reboot/);
   for (const pattern of [
     /harmless/i,
     /Approve/,

@@ -465,6 +465,61 @@ test('WIN-OWNER: any existing ownership record blocks owner mutation without rea
   });
 });
 
+test('WIN-OWNER: retained enrollment evidence blocks owner mutation before any write', async () => {
+  await unit(async (paths) => {
+    existing(paths);
+    put(pathApi().join(paths.stateDir, 'lifetime.lock'), '{}');
+    const configBefore = entry(paths.configFile).bytes;
+    await assert.rejects(store.addOwner(paths, { ownerId: 'test', label: 'Test' }), {
+      code: 'STATE_ENROLLMENT_REFUSED',
+    });
+    assert.equal(memory.has(paths.ownerCredentialFile('test')), false, 'no owner credential');
+    assert.deepEqual(entry(paths.configFile).bytes, configBefore, 'configuration unchanged');
+    assert.equal(memory.has(paths.brokerLockFile), false);
+    noWindowsPolicy();
+  });
+});
+
+test('WIN-OWNER: unobservable enrollment evidence blocks owner mutation before any write', async () => {
+  await unit(async (paths) => {
+    existing(paths);
+    hooks.before = (name, args) => {
+      if (name === 'lstat' && String(args[0]).endsWith('enrollment.json')) {
+        throw failure('EACCES');
+      }
+    };
+    const configBefore = entry(paths.configFile).bytes;
+    await assert.rejects(store.addOwner(paths, { ownerId: 'test', label: 'Test' }), {
+      code: 'STATE_ENROLLMENT_REFUSED',
+    });
+    assert.equal(memory.has(paths.ownerCredentialFile('test')), false, 'no owner credential');
+    assert.deepEqual(entry(paths.configFile).bytes, configBefore, 'configuration unchanged');
+    noWindowsPolicy();
+  });
+});
+
+test('WIN-LEGACY: retained enrollment evidence blocks origin mutation before any write', async () => {
+  await unit(async (paths) => {
+    existing(paths);
+    entry(paths.configFile).bytes = Buffer.from(
+      legacyConfig.serializeConfig(legacyConfig.createEmptyConfig()),
+    );
+    put(pathApi().join(paths.stateDir, 'enrollment.json'), '{}');
+    const configBefore = entry(paths.configFile).bytes;
+    await assert.rejects(
+      store.addOrigin(paths, {
+        originId: 'test',
+        url: 'http://127.0.0.1:4096',
+        passwordEnv: 'SYNTHETIC_PASSWORD',
+      }),
+      { code: 'STATE_ENROLLMENT_REFUSED' },
+    );
+    assert.equal(memory.has(paths.originCredentialFile('test')), false, 'no origin credential');
+    assert.deepEqual(entry(paths.configFile).bytes, configBefore, 'configuration unchanged');
+    noWindowsPolicy();
+  });
+});
+
 test('WIN-RUNTIME: shared initial/final admission and recovery ordering are not init-only', async (t) => {
   for (const fault of ['none', 'initial-kind', 'final-kind'])
     await t.test(fault, () =>

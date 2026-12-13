@@ -56,7 +56,7 @@ The README MUST connect skill installation and loading to the supported empty-st
 
 ### Requirement: First-use acceptance order
 
-The operator's hands-on demonstration is scheduled after deployment of the complete program preview, not as a prerequisite to developing subsequent program outcomes. This changes acceptance order, not the required first-use result or independent boundary-proof obligations. The change proposal's Acceptance and Delivery Order section governs any still-unmet landing or exposure check. The guidance MUST preserve this acceptance order and distinguish cold persisted first-use evidence from warm reuse.
+Schedule the operator demonstration after deployment of the complete program preview, not before development of subsequent outcomes. The required first-use result and independent boundary-proof obligations do not change. The original guidance proposal's Acceptance and Delivery Order section governs any unmet landing or exposure check. Guidance MUST preserve this order and distinguish cold persisted first use from warm reuse.
 
 #### Scenario: Schedule the operator demonstration
 
@@ -70,9 +70,10 @@ The operator's hands-on demonstration is scheduled after deployment of the compl
 
 - **GIVEN** an operator assessing persisted first-use evidence against `Complete installed persisted setup and fresh-launch approval` in `openspec/specs/npm-distribution/spec.md`
 - **WHEN** the operator follows the README's persisted first-use procedure
-- **THEN** it directs a normal npm installation from the baseline empty state, followed by supported setup to initialize state, add a transport principal, privately provision the separate credential, and authorize private-chat pairing
-- **AND** it directs a clean stop of that broker through the supported path, then a fresh supported harness launch with no Telegram token in the actual launch environment or configuration
-- **AND** it directs normal MCP startup with the newly configured state unchanged and the default credential file or the same explicit file path used in setup, without token re-entry or a separate broker terminal
+- **THEN** it directs a normal npm installation from the baseline empty state, followed by supported setup to initialize state, add a transport principal and privately provision the separate credential
+- **AND** it directs the operator to run `proceed-mcp start` before authorizing private-chat pairing against that same ready broker
+- **AND** it directs a clean stop through the supported path, then another `proceed-mcp start` with unchanged state and the default credential file or the same configured explicit file path, without token re-entry or re-pairing
+- **AND** it directs a fresh supported harness with no Telegram token in its actual launch environment or configuration to authenticate to the ready broker without starting it
 - **AND** it directs loading the installed skill and expects the original active call to return the matching `approved` result for the first separately authorized, harmless Telegram Approve, followed by confirmed matching acknowledgement and a capability-free receipt
 - **AND** it states that a cold launch with pre-existing configuration can show persisted startup but does not prove installation and supported setup from empty state
 - **AND** it does not count warm reuse as proof of cold startup, provisioning, pairing or local readiness alone as proof of a completed approval, or late retrieval as proof of original-call receipt.
@@ -83,6 +84,7 @@ The operator's hands-on demonstration is scheduled after deployment of the compl
 - **WHEN** guidance or readiness evidence is reviewed
 - **THEN** the expected first-use procedure is documented, and unrun real-host, cold-start and approval checks remain deferred and unverified
 - **AND** source review, unit coverage and historical observations are not reported as proof of those checks on the candidate
+- **AND** a normal stop and explicit start do not prove actual-host reboot behavior or abrupt-loss recovery
 - **AND** independent review and any applicable candidate-specific landing or exposure decision remain separate.
 
 ### Requirement: Current workflow instruction coverage
@@ -164,7 +166,7 @@ The skill and examples MUST require keeping request capabilities and credentials
 
 ### Requirement: Actionable failures without unsupported promises
 
-The skill and README MUST identify actionable next steps for missing skill access, missing Proceed tools, incomplete setup, and tool errors while requiring truthful blocked or uncertain status. They MUST describe automatic startup or secure reuse after supported setup and distinguish local readiness from completed pairing, human receipt, or confirmed outcome delivery. They MUST describe the current Telegram waiting-call baseline without promising native permission answers, Events, post-timeout continuation, completed `doctor`, or delivery `retry`.
+The skill and README MUST give safe next steps for missing skill access or tools, incomplete setup and tool errors. Distinguish operator foreground start, authenticated client reuse, local readiness, pairing, receipt and delivery. Report blocked or uncertain results truthfully. Describe the Telegram waiting-call baseline without promising native permission answers, Events, post-timeout continuation, completed `doctor` or delivery `retry`.
 
 #### Scenario: Missing skill or tools
 
@@ -183,8 +185,10 @@ The skill and README MUST identify actionable next steps for missing skill acces
 #### Scenario: Explain startup, reuse and readiness
 
 - **GIVEN** an operator or agent consulting the README or skill before the first request
-- **WHEN** normal MCP startup and readiness are explained
-- **THEN** both guides explain that the configured adapter starts the broker when the configured state is safely unowned, or reuses a matching healthy secure broker without a separate operator-maintained `serve` terminal
-- **AND** they direct the reader to supported setup when a prerequisite is missing and do not direct manual stored-data edits or recurring manual startup
+- **WHEN** normal MCP use and readiness are explained
+- **THEN** both guides say that the operator runs the exact flag-free `proceed-mcp start` command on configured Windows or Linux and that normal clients authenticate and reuse the matching ready foreground broker without launching it
+- **AND** first use starts the broker before `proceed-mcp pair`, which also does not launch it
+- **AND** after normal exit or a reboot that leaves the broker safely stopped, the operator starts it again without re-pairing
+- **AND** the guides direct supported setup when a prerequisite is missing, without manual stored-data edits or uncertain ownership takeover
 - **AND** they explain that installation, skill loading, token provisioning, pairing and a local connection are distinct milestones, none of which alone proves a working approval or confirms receipt of a decision
 - **AND** startup failure is not a human decision.

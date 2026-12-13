@@ -13,7 +13,15 @@ const FAILURES = new Map([
     {
       code: 'BROKER_UNAVAILABLE',
       message:
-        'the local broker uses an unsupported local channel; stop it through its own Ctrl+C or operator interface, then restart it with "proceed-mcp serve --secure-local" or supply the token privately on the next automatic launch, or provision the automatic-startup token file',
+        'the configured local broker is not a matching secure instance; if a legacy broker is running, stop it through its own Ctrl+C or operator interface, then run "proceed-mcp start" with the configured private credential route. Otherwise leave the state and ownership record untouched (BROKER_INSTANCE_CONFLICT)',
+    },
+  ],
+  [
+    'BROKER_UNAVAILABLE',
+    {
+      code: 'BROKER_UNAVAILABLE',
+      message:
+        'no matching secure broker is available for this state directory; run "proceed-mcp start" in a foreground terminal, then retry. If a broker is already starting or stopping, wait for it to report readiness (BROKER_UNAVAILABLE)',
     },
   ],
   [
@@ -41,6 +49,14 @@ const FAILURES = new Map([
     },
   ],
   [
+    'STATE_ENROLLMENT_REFUSED',
+    {
+      code: 'BROKER_UNAVAILABLE',
+      message:
+        'the state directory carries ownership enrollment evidence that this build cannot verify or admit; leave the state and its records untouched and do not start a second poller for that state',
+    },
+  ],
+  [
     'BROKER_STARTUP_TIMEOUT',
     {
       code: 'BROKER_UNAVAILABLE',
@@ -61,8 +77,10 @@ const FALLBACK = {
 // own selection is an input. An explicit file never suggests environment mode,
 // because that operator already chose a file and a silent source switch is not
 // allowed. A default-file selection may name the private environment alternative
-// for a later launch, which is an operator choice rather than fallback.
-export function credentialRepairGuidance({ explicitFile = false } = {}) {
+// for a later launch, which is an operator choice rather than fallback. The
+// flag-free foreground start selects its explicit file through its launch setting,
+// so its next-start wording names that setting rather than an argument it rejects.
+export function credentialRepairGuidance({ explicitFile = false, forStart = false } = {}) {
   const provision =
     explicitFile === true
       ? 'If the selected file is missing, provision it at that same destination with --telegram-token-file.'
@@ -71,6 +89,10 @@ export function credentialRepairGuidance({ explicitFile = false } = {}) {
     explicitFile === true
       ? ''
       : ' As an alternative, supply PROCEED_TELEGRAM_BOT_TOKEN privately through the trusted environment on the next launch.';
+  const selection =
+    forStart === true
+      ? 'select that same path explicitly with PROCEED_TELEGRAM_TOKEN_FILE for the next "proceed-mcp start"'
+      : 'select that same path explicitly with --telegram-token-file on the next MCP launch or pair attempt';
   return (
     'the selected automatic-startup Telegram token file is missing or unusable ' +
     '(TELEGRAM_CREDENTIAL_UNAVAILABLE). Run "proceed-mcp telegram provision" separately in a ' +
@@ -78,8 +100,9 @@ export function credentialRepairGuidance({ explicitFile = false } = {}) {
     'trusted nonterminal input. Provisioning only creates new files. ' +
     provision +
     ' If it exists, including an empty or malformed file, leave it untouched, provision a new ' +
-    'safe path with --telegram-token-file, and select that same path explicitly with ' +
-    '--telegram-token-file on the next MCP launch or pair attempt, even when it is the default ' +
+    'safe path with --telegram-token-file, and ' +
+    selection +
+    ', even when it is the default ' +
     `destination.${environment}`
   );
 }
@@ -99,11 +122,9 @@ export function environmentCredentialGuidance() {
 }
 
 // A selected-file credential failure carries the conditional repair guidance. The
-// explicit-file selection travels on the local error from the adapter gate, so the
-// same fixed mapping serves the MCP tool result and the pair command without
-// inspecting the file or the child's text. An accepted child report is the only
-// source of file repair wording, so the parent's environment provenance keeps its
-// own fixed message.
+// mapping forwards only the caller's own selection and never inspects the file or
+// the child's text. An accepted child report is the only source of file repair
+// wording, so the parent's environment provenance keeps its own fixed message.
 export function startupToolFailure(error, { explicitFile = error?.explicitFile === true } = {}) {
   if (error?.code === 'TELEGRAM_CREDENTIAL_UNAVAILABLE') {
     if (error?.credentialProvenance === ENVIRONMENT_CREDENTIAL_PROVENANCE) {

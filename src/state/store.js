@@ -14,6 +14,7 @@ import { createFileHeader } from '../journal/framing.js';
 import { generateCredentialToken } from './credentials.js';
 import { writeFileAtomically } from './files.js';
 import { writeOwnerCredential } from './owner-credentials.js';
+import { assertNoEnrollmentEvidence } from './ownership.js';
 import { posix, removeExactCreated } from './path-trust.js';
 import {
   createProtectedDirectory,
@@ -93,6 +94,10 @@ function processIsAlive(pid) {
 // A stopped broker is required before an origin binding is added: a running
 // broker owns the configuration it already loaded.
 async function assertBrokerStopped(paths) {
+  // Record absence is not permission to mutate: retained or unobservable
+  // enrollment evidence refuses first, through the same guard ordinary startup
+  // uses.
+  await assertNoEnrollmentEvidence(paths.brokerLockFile);
   // The record may carry the channel key, so its ordinary storage observation
   // precedes its content read; a missing record is an ordinary "no broker"
   // answer.
@@ -127,6 +132,10 @@ async function assertBrokerStopped(paths) {
 // storage failure, and refusing never needs the record content, so this asks
 // only whether the entry exists: no PID probe, deletion, force or recovery.
 async function assertBrokerOwnershipAbsent(paths) {
+  // The same guard as startup and origin setup: enrollment evidence, or an
+  // observation that cannot prove its absence, refuses before the owner
+  // credential or configuration is written even when broker.lock is absent.
+  await assertNoEnrollmentEvidence(paths.brokerLockFile);
   try {
     await stat(paths.brokerLockFile);
   } catch (cause) {

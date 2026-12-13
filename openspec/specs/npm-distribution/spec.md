@@ -7,11 +7,7 @@ Make the Telegram approval preview installable from public npm with truthful set
 
 ### Requirement: Public package and explicit prerequisites
 
-The product MUST retain the historical public npm preview identity `@meshimize/proceed-mcp@0.1.0-preview.1`, requested dist-tag `preview` and user-selected MIT license. Current installation instructions MUST identify the exact source version whose behavior they describe and require checking that version's npm availability before installation. For this change, the proposed next source version is `0.1.0-preview.9`, not a claim of publication. The README MUST remain a concise current installation and use guide matching the shipped code, with historical release evidence retained in its existing records rather than a release history. A source-version guide MUST NOT claim publication without evidence. Unreleased behavior MUST NOT be presented as available in an older published package. Copyright attribution, licensing rights and publisher identity MUST be confirmed, not fabricated. Ordinary npm installation MUST require no Telegram secret or credential interaction. Proceed-owned credential provisioning MUST be an explicit operator action after installation, not an npm lifecycle hook or custom installer.
-
-Packaged instructions MUST cover one-time private provisioning of a separate ordinary plaintext token file on Windows and POSIX independently of any harness. They MUST explain that any OS principal able to read the file can obtain and misuse the token, without claiming owner-only access, encryption or a credential store. Token-specific ACL, ownership, inheritance, exact-mode and local-fixed-NTFS prerequisites MUST NOT appear as setup requirements. Windows state, journals, ownership records and local control/owner/operator/channel keys MUST likewise use ordinary OS file access without custom permission queries, admission or repair. Instructions MUST make Windows file security the operator's responsibility and disclose that OS-readable keys can be stolen and OS-writable approval data can be tampered with. Authentication and TLS do not prevent misuse of stolen local keys or tampered local records. POSIX state/key protections and application authority checks MUST remain separately explicit and unchanged.
-
-Credentials, state and keys MUST remain outside package installation/prefix directories. Package replacement or upgrade MUST preserve that external credential, state, keys, pairing, journal and uncertain artifacts without automatic migration, overwrite, rotation, reinitialization or re-pairing. This extension does not change historical publication policy or authorize another publication.
+The historical public npm identity, dist-tag and license MUST remain unchanged. Current instructions MUST identify the exact source version and require checking its npm availability before installation. Ordinary installation MUST NOT require a Telegram secret or credential interaction. Private provisioning MUST be a separate operator action. Package replacement MUST preserve external state and credentials.
 
 #### Scenario: Disclose the first-publication tag exception
 
@@ -26,6 +22,7 @@ Credentials, state and keys MUST remain outside package installation/prefix dire
 - **WHEN** the scoped preview is prepared
 - **THEN** the npm artifact MUST be `@meshimize/proceed-mcp@0.1.0-preview.1`, with public access and tag `preview`. Actual organization/package-write permissions MUST be confirmed rather than inferred from organization membership or login.
 - **AND** MCP Registry identity MUST remain `io.github.renl/proceed-mcp`, repository MUST remain `https://github.com/renl/proceed-mcp`, and MIT copyright attribution MUST remain Ng Cheng Leong.
+- **AND** copyright attribution, licensing rights and publisher identity MUST be confirmed, not fabricated.
 - **AND** package metadata, installation instructions and Registry package references MUST consistently identify the scoped npm artifact without renaming the MCP Registry identity.
 - **AND** prior unscoped pack/install proof MUST NOT qualify the renamed artifact. Affected package and clean-install gates MUST be repeated against the scoped candidate with a new recorded artifact hash.
 - **AND** native application evidence MAY be reused only for unchanged inputs and assertion scope, not as proof of scoped package delivery.
@@ -57,18 +54,21 @@ Credentials, state and keys MUST remain outside package installation/prefix dire
 
 - **GIVEN** an operator follows packaged persisted-credential instructions on Windows or POSIX
 - **WHEN** choosing the default or an explicit credential location
-- **THEN** instructions describe an ordinary plaintext token file subject to OS access controls and I/O errors, without requiring token-specific permission checks or repair, account-only parent inheritance, exact POSIX modes or local fixed NTFS
-- **AND** they explain storage separation, private input, no-overwrite provisioning, the consistent explicit credential-path alternative and removal of a higher-priority token from the actual harness launch environment to select the default persisted route
-- **AND** they distinguish unchanged POSIX state/key protection from operator-managed Windows state, journals, ownership records and local keys, with no custom Windows permission preparation or repair
-- **AND** they disclose Windows key theft and approval-record tampering risks for principals with OS access, and retain the existing private environment/foreground routes
-- **AND** the README's install/configure/start flow matches the implementation shipped with those instructions.
+- **THEN** instructions cover one-time private provisioning of a separate ordinary plaintext token file independently of any harness
+- **AND** the file is subject to OS access controls and I/O errors, without token-specific ACL, ownership, inheritance, exact-mode or local-fixed-NTFS prerequisites, permission checks or repair
+- **AND** instructions explain that any OS principal able to read the file can obtain and misuse the token, with no claim of owner-only access, encryption or a credential store
+- **AND** they explain storage separation, private input, no-overwrite provisioning, the consistent explicit credential-path alternative and removal of a higher-priority token from the actual broker launch environment to select the default persisted route
+- **AND** they distinguish unchanged POSIX state/key protections and application authority checks from operator-managed Windows state, journals, ownership records and control, owner, operator and confidential-channel keys, with no custom Windows permission queries, preparation, admission or repair
+- **AND** they disclose Windows key theft and approval-record tampering risks, explain that authentication and TLS do not prevent misuse of stolen keys or tampered records, and retain the existing private environment and foreground routes
+- **AND** the README is a concise install, configure and start guide that matches the shipped implementation.
 
 #### Scenario: Package replacement preserves configured use
 
 - **GIVEN** completed supported setup with an external plaintext token file and state, keys, pairing and journal outside installation/prefix directories satisfying the platform's storage policy
 - **WHEN** the operator replaces or upgrades the npm package
-- **THEN** those external artifacts and uncertain ownership records are neither deleted, moved, overwritten nor migrated by package replacement
-- **AND** subsequent normal MCP startup can use the unchanged configured credential, state and keys without reprovisioning, token re-entry, reinitialization, key rotation or re-pairing
+- **THEN** credentials, state and keys remain outside package installation and prefix directories, and those external artifacts, pairing, journal and uncertain artifacts, including uncertain ownership records, are neither deleted, moved, overwritten nor migrated by package replacement
+- **AND** when the configured broker is safely stopped, the operator can run `proceed-mcp start` using the unchanged credential, state and keys without reprovisioning, token re-entry, reinitialization, key rotation or re-pairing
+- **AND** normal MCP clients authenticate and reuse the ready broker without starting it
 - **AND** package replacement alone does not enable a disabled integration or prove runtime operation.
 
 #### Scenario: Current installation guidance remains primary
@@ -77,17 +77,20 @@ Credentials, state and keys MUST remain outside package installation/prefix dire
 - **WHEN** an operator follows its primary installation path
 - **THEN** that path identifies the exact version matching the documented behavior, requires checking its npm availability before installation and does not claim publication without evidence
 - **AND** historical claims remain labeled as history in their existing records rather than becoming a README release history or evidence for the current candidate
-- **AND** changed Windows storage behavior is described for proposed `0.1.0-preview.9`, not attributed to an immutable older release that does not implement it.
+- **AND** changed Windows storage behavior is described for proposed `0.1.0-preview.9`, not attributed to an immutable older release that does not implement it
+- **AND** no unreleased behavior is presented as available in an older package, and this change neither alters historical publication policy nor authorizes another publication.
 
 ### Requirement: Complete first useful action from empty state
 
-The product MUST support a documented first-use path starting without product configuration, credentials, pairing, requests, or decisions. After ordinary secret-free npm installation, supported setup MUST establish state under the platform's storage policy, a transport principal, a separate ordinary plaintext token file and authorized private pairing through installed Proceed. Windows initialization and subsequent state, journal, ownership-record and local-key operations MUST require no custom filesystem protection admission, protection queries or permission repair. POSIX state/key protections MUST remain unchanged. The persisted route MUST support the first useful approval after a fresh token-free harness launch on Windows and POSIX without token-specific permission preparation. Credential persistence alone MUST NOT count as completion. Existing private environment-token first use remains supported without persistent token provisioning. One-time persisted setup MUST remain reusable across supported harnesses without introducing harness-specific token storage. This portability requirement MUST NOT be presented as verified multi-harness compatibility without evidence.
+Document first use from an empty installation through a fresh explicit approval. After secret-free npm installation, supported setup MUST establish state, a transport principal, the selected credential and authorized private pairing. The operator MUST run flag-free `proceed-mcp start` before `proceed-mcp pair`. Normal MCP clients authenticate and reuse the ready foreground broker without starting it. Credential persistence alone MUST NOT count as completion.
 
 #### Scenario: Create foundational configuration through supported setup
 
 - **GIVEN** an installation without product configuration, pairing, requests, or decisions
 - **WHEN** the operator follows the documented first-use path
 - **THEN** operators MUST be able to create required MCP and Telegram configuration, the transport principal and request authority described in [delivery ownership](https://github.com/renl/proceed-mcp/blob/main/openspec/specs/opencode-session-continuation/spec.md), and private pairing through supported setup, not manual changes to stored request data.
+- **AND** the operator can privately provision a separate ordinary plaintext token file or use the existing private environment-token route without persistent provisioning
+- **AND** setup and subsequent operations follow platform storage policy, without custom Windows state, journal, ownership-record or local-key permission admission, protection queries or repair, and with POSIX state and key protections unchanged
 - **AND** that requirement defines the approved request-key ownership boundary, not an unresolved approval gate.
 - **AND** baseline first use MUST NOT require an OpenCode API/password, proprietary host metadata, MCP Events, a proprietary wrapper, or a dedicated connection for each agent session.
 
@@ -113,7 +116,8 @@ The product MUST support a documented first-use path starting without product co
 #### Scenario: First remote decision after installation - prepublication live proof deferred
 
 - **GIVEN** a clean installation and operator access to the documented external prerequisites
-- **WHEN** the operator completes MCP and Telegram setup without a harness API/password or proprietary session metadata, pairs the private Telegram chat, connects the first validation harness, prepares request authority through `prepare_approval`, uses it in `request_approval`, and selects Approve while that question call remains active
+- **WHEN** the operator completes MCP and Telegram configuration without a harness API/password or proprietary session metadata, runs `proceed-mcp start` and pairs the private chat against that ready broker
+- **AND** the first validation harness connects, prepares request authority through `prepare_approval` and uses it in `request_approval`, and the paired human selects Approve while that question call remains active
 - **THEN** that waiting call returns the explicit approval and matching request identity, and the human can distinguish recorded approval from confirmed delivery.
 
 #### Scenario: Baseline setup without events - prepublication live proof deferred
@@ -144,10 +148,11 @@ The product MUST support a documented first-use path starting without product co
 #### Scenario: Complete installed persisted setup and fresh-launch approval
 
 - **GIVEN** an ordinary npm installation with no credentials, state, owner, pairing, requests or decisions, documented platform storage prerequisites and ordinary OS access to a separated Windows or POSIX token destination
-- **WHEN** the operator follows installed Proceed instructions to initialize state, add a transport principal, privately provision the separate plaintext credential and authorize private-chat pairing
-- **AND** safely stops the broker and starts a fresh supported harness with no Telegram token in its environment or configuration
+- **WHEN** the operator follows installed Proceed instructions to initialize state, add a transport principal, privately provision the separate plaintext credential, run `proceed-mcp start` and authorize private-chat pairing on that same ready broker
+- **AND** safely stops the broker, runs `proceed-mcp start` again and connects a fresh supported harness with no Telegram token in its environment or configuration
 - **AND** normal MCP use calls `prepare_approval`, then `request_approval` with the returned authority, and the paired human selects Approve while the call remains active
-- **THEN** the same waiting call returns the matching explicit approval without token re-entry, token-specific permission preparation, a harness secret entry or a separate broker terminal
+- **THEN** the same waiting call returns the matching explicit approval without token re-entry, token-specific permission preparation or a harness secret entry
+- **AND** one-time persisted setup remains reusable across supported harnesses without harness-specific token storage
 - **AND** Windows initialization and subsequent operations in this path require no custom state/journal/ownership-record/local-key permission admission or repair
 - **AND** setup alone neither enables a disabled integration nor grants standing approval or native permission bypass.
 
@@ -157,6 +162,8 @@ The product MUST support a documented first-use path starting without product co
 - **WHEN** setup, package or first-use readiness is reported
 - **THEN** automated tests use normal unit tooling runnable on Linux without PowerShell or Windows dependencies, and independent review remains required
 - **AND** native Windows operation under the ordinary-access policy, POSIX state/key enforcement, terminal privacy, installed first use, login/reboot startup, actual Telegram delivery and multi-harness behavior remain unverified until permitted evidence exists
+- **AND** documentation MUST NOT present portability as verified multi-harness compatibility without evidence
+- **AND** a normal stop and explicit start do not prove actual-host reboot behavior or recovery from abrupt-loss ownership refusal
 - **AND** neither source review, unit results nor prior preview risk acceptance substitutes for candidate-specific landing or exposure decisions.
 
 ### Requirement: Non-publishing pull-request validation

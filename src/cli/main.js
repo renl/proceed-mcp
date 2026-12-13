@@ -1,11 +1,9 @@
 // Public CLI dispatch (design section 2). One command group per checkpoint;
 // `doctor` remains a documented target that this build does not implement, so
 // it fails as an invalid command rather than pretending to check anything.
-import { join, resolve } from 'node:path';
 import { writeSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { TELEGRAM_TOKEN_ENV } from '../config/portable-config.js';
+import { TELEGRAM_TOKEN_ENV, TELEGRAM_TOKEN_FILE_ENV } from '../config/portable-config.js';
 import {
   CliError,
   EXIT_CODE,
@@ -14,9 +12,8 @@ import {
   storageFailure,
 } from '../errors.js';
 import {
-  awaitSecureAvailability,
+  awaitAttachableBroker,
   probeOccupancy,
-  spawnDetachedBroker,
   startupConflict,
   startupTimeout,
   PROBE_TIMEOUT_MS,
@@ -28,13 +25,11 @@ import { lifecycleEnvelopeProblem } from '../broker/lifecycle-envelope.js';
 import {
   credentialRepairGuidance,
   environmentCredentialGuidance,
-  startupToolFailure,
   ENVIRONMENT_CREDENTIAL_PROVENANCE,
 } from '../broker/startup-failure.js';
 import {
   createSecureLocalClient,
   secureExchange,
-  LocalRequestError,
   SecureChannelError,
 } from '../http/local-client.js';
 import { createToolExecutor } from '../mcp/execution.js';
@@ -54,7 +49,7 @@ import {
 import { PROVISION_PROMPT, readTokenFromTerminal } from './terminal-input.js';
 import { readLocalCredential } from '../state/credentials.js';
 import { readOwnerCredential } from '../state/owner-credentials.js';
-import { readSecureOwnership } from '../state/ownership.js';
+import { inspectOrdinaryStartAdmission, readSecureOwnership } from '../state/ownership.js';
 import { resolveStateDir, statePaths } from '../state/paths.js';
 import { addOrigin, addOwner, initializeState, loadPortableConfiguration } from '../state/store.js';
 import { createTelegramClient } from '../telegram/client.js';
@@ -62,10 +57,9 @@ import { renderPortableHumanOutcome } from '../telegram/portable-render.js';
 import { PAIRING_CODE_PATTERN, isPlainObject, isUtcTimestamp } from '../util/values.js';
 import { parseArguments, requireOptions } from './args.js';
 
-const PACKAGE_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const TOKEN_FILE_OPTION = 'telegram-token-file';
 const STOP_BUDGET_MS = 30_000;
-// Automatic startup accepts one environment token shape: 1-4096 non-whitespace
+// Foreground start accepts one environment token shape: 1-4096 non-whitespace
 // ASCII bytes (0x21-0x7e). Unlike file or stdin input there is no line terminator
 // to remove, so the value is never trimmed, normalized or echoed.
 const MAX_ENVIRONMENT_TOKEN_BYTES = 4096;
@@ -79,8 +73,9 @@ const USAGE = [
   '  proceed-mcp telegram provision [--token-stdin] [--telegram-token-file <absolute-file>] [--state-dir <directory>]',
   '  proceed-mcp harness keygen --operator-key-file <absolute-file> [--state-dir <directory>]',
   '  proceed-mcp serve [--state-dir <directory>] [--secure-local] [--telegram-token-file <absolute-file>]',
-  '  proceed-mcp pair [--state-dir <directory>] [--telegram-token-file <absolute-file>]',
-  '  proceed-mcp mcp --owner <owner_id> [--harness-id <harness_id>] [--state-dir <directory>] [--telegram-token-file <absolute-file>]',
+  '  proceed-mcp start',
+  '  proceed-mcp pair [--state-dir <directory>]',
+  '  proceed-mcp mcp --owner <owner_id> [--harness-id <harness_id>] [--state-dir <directory>]',
   '  proceed-mcp stop [--state-dir <directory>]',
   '  proceed-mcp status [--request <request_id>] [--json] [--state-dir <directory>]',
   '  proceed-mcp retry <request_id> [--state-dir <directory>]',
@@ -92,8 +87,12 @@ const USAGE = [
   'with no path, query, fragment or credentials.',
   '',
   'The Telegram token is never stored in state or passed in command arguments.',
-  'Automatic startup selects one source, in this order: --telegram-token-file, then a nonempty',
-  `private ${TELEGRAM_TOKEN_ENV} in the launch environment, then the default credential file.`,
+  '`start` takes no arguments: it runs the secure foreground broker with PROCEED_STATE_DIR or the',
+  'existing home default, in the same process, and stops on Ctrl+C or an authenticated `stop`.',
+  'For it, select one credential source in this order: PROCEED_TELEGRAM_TOKEN_FILE, then a nonempty',
+  `private ${TELEGRAM_TOKEN_ENV}, then the default credential file.`,
+  '`serve` still runs a secure foreground broker for an explicit --telegram-token-file and rejects',
+  `that option together with a nonempty ${TELEGRAM_TOKEN_ENV}.`,
   'For the file route, "telegram provision" reads one token privately - hidden terminal input, or the',
   'existing --token-stdin nonterminal route - and writes that file once outside every repository, the',
   'state directory and npm installation; only the broker reads it. It never prompts during installation,',
@@ -112,14 +111,16 @@ const USAGE = [
   'outside this repository, the state directory and MCP configuration. It enrolls nothing and approves',
   'no work; the paired human confirms the matching public fingerprint in the private chat.',
   '`mcp`, `pair`, `status` and `stop` require the secure local channel; a legacy HTTP broker must be',
-  'stopped through its own interface and restarted with `serve --secure-local` or provisioned automatic startup.',
+  'stopped through its own interface and restarted with `proceed-mcp start` or `serve --secure-local`.',
   'This checkpoint runs portable schema 2 setup: init, owner add, pair, serve, mcp and status.',
   'Local waiting, Telegram question display and paired-human Approve, Reject and Respond are available. Respond text is instructions, not approval.',
   'Client and transport timeouts limit how long a waiting call can wait, and a timeout does not cancel the durable request.',
   'A lost waiting call does not cancel the durable request.',
   'MCP Events are unsupported in this build, and automatic resumption after a timeout is unavailable.',
-  '`mcp` starts or reuses one shared local broker when the state is safely unowned; closing the',
-  'adapter never stops that broker. `stop` authenticates and matches the instance before a graceful stop.',
+  '`mcp` and `pair` attach to a secure broker; run `proceed-mcp start` first. They never start a',
+  'broker and never read a Telegram token. MCP initialization and tool',
+  'listing remain available while no broker is running. Closing the adapter never stops the broker.',
+  '`stop` authenticates and matches the instance before a graceful stop.',
   '`doctor` is a documented target that this build does not implement.',
   '',
   'Exit codes: 0 completed, 2 invalid arguments or configuration, 3 unavailable prerequisite,',
@@ -216,19 +217,19 @@ function noPositionals(positionals, command) {
 // Options carry paths, never token values. A relative or ambiguous source is
 // invalid input before any state is read, so a missing state directory and a
 // malformed option stay distinguishable classifications. Foreground serving is
-// the only mode where a file option plus a nonempty environment token is
-// ambiguous; automatic startup ignores an inherited token entirely.
-function tokenFileFrom(options, env, { conflict = false } = {}) {
+// the only entry point that selects a token file, and there a file option plus a
+// nonempty environment token is ambiguous input.
+function tokenFileFrom(options, env) {
   const requested = options.get(TOKEN_FILE_OPTION);
-  if (requested === undefined) return { file: undefined };
+  if (requested === undefined) return undefined;
   const file = validateCredentialFileOption(requested);
   const envToken = env[TELEGRAM_TOKEN_ENV];
-  if (conflict && envToken !== undefined && envToken !== '') {
+  if (envToken !== undefined && envToken !== '') {
     throw invalidArgument(
       `--${TOKEN_FILE_OPTION} cannot be combined with ${TELEGRAM_TOKEN_ENV}; choose one credential source`,
     );
   }
-  return { file };
+  return file;
 }
 
 // A secure-admission failure is never reported as an ordinary transport error: an
@@ -248,7 +249,7 @@ function channelCliFailure(error) {
 
 function legacyUpgrade() {
   return blockedPrerequisite(
-    'the running broker uses the legacy local channel; stop it through its own Ctrl+C or operator interface, then restart with "serve --secure-local" or supply the token privately on the next automatic launch, or provision the token file for automatic startup (BROKER_INSTANCE_CONFLICT)',
+    'the running broker uses the legacy local channel; stop it through its own Ctrl+C or operator interface, then run "proceed-mcp start" with the configured private credential route (BROKER_INSTANCE_CONFLICT)',
     'BROKER_INSTANCE_CONFLICT',
   );
 }
@@ -257,42 +258,12 @@ async function secureRecordOrThrow(lockFile) {
   const record = await readSecureOwnership(lockFile);
   if (record.absent === true) {
     throw blockedPrerequisite(
-      'no broker is running for this state directory; start "proceed-mcp serve" or use automatically started startup',
+      'no broker is running for this state directory; run "proceed-mcp start"',
       'BROKER_UNAVAILABLE',
     );
   }
   if (record.schemaVersion === 1) throw legacyUpgrade();
   return record;
-}
-
-// Broker-dependent work waits for the one shared availability attempt; a failed
-// attempt becomes the documented tool-level prerequisite rather than an approval
-// or a fabricated outcome. The CLI classification is kept on the local error so
-// the adapter's fixed mapping still publishes the safe command template; the
-// underlying exception, child or TLS text is never forwarded. The parent's own
-// explicit-file selection travels on the error, so the fixed credential guidance
-// is conditional without the adapter inspecting the file.
-function gateClient(client, availability, { explicitFile = false } = {}) {
-  return {
-    async request(...args) {
-      try {
-        await availability;
-      } catch (error) {
-        throw new LocalRequestError(
-          error?.code ?? 'BROKER_UNAVAILABLE',
-          startupToolFailure(error, { explicitFile }).message,
-          { explicitFile, credentialProvenance: error?.credentialProvenance ?? null },
-        );
-      }
-      return client.request(...args);
-    },
-  };
-}
-
-function packageEntryPoint() {
-  const entry = process.argv[1];
-  if (typeof entry === 'string' && entry !== '') return resolve(entry);
-  return join(PACKAGE_ROOT, 'bin', 'proceed-mcp.js');
 }
 
 // A missing or unreachable broker stays an unavailable prerequisite; a secure
@@ -435,12 +406,34 @@ async function runOriginCommand(argv, context) {
   return runOriginAdd(rest, context);
 }
 
+// Foreground lifetime ends on the operator's Ctrl+C or an authenticated stop. The
+// listeners are removed as soon as either ending settles, so one command leaves no
+// signal handler behind.
 function waitForSignal() {
-  return new Promise((resolve) => {
-    const stop = () => resolve();
-    process.once('SIGINT', stop);
-    process.once('SIGTERM', stop);
+  const listeners = new Map();
+  const promise = new Promise((resolve) => {
+    for (const name of ['SIGINT', 'SIGTERM']) {
+      const listener = () => resolve();
+      listeners.set(name, listener);
+      process.once(name, listener);
+    }
   });
+  return {
+    promise,
+    dispose() {
+      for (const [name, listener] of listeners) process.removeListener(name, listener);
+      listeners.clear();
+    },
+  };
+}
+
+async function waitForStop(runtime) {
+  const signal = waitForSignal();
+  try {
+    await Promise.race([signal.promise, runtime.stopped]);
+  } finally {
+    signal.dispose();
+  }
 }
 
 async function runServe(argv, { stdout, stderr, env }) {
@@ -450,7 +443,7 @@ async function runServe(argv, { stdout, stderr, env }) {
   });
   noPositionals(positionals, 'serve');
 
-  const { file } = tokenFileFrom(options, env, { conflict: true });
+  const file = tokenFileFrom(options, env);
   const paths = commandStatePaths(options, env);
   const config = await loadPortableConfiguration(paths);
   const logger = (message) => stderr.write(`proceed-mcp: ${message}\n`);
@@ -470,7 +463,7 @@ async function runServe(argv, { stdout, stderr, env }) {
         `proceed-mcp: Telegram unavailable: set ${TELEGRAM_TOKEN_ENV} and restart serve; local broker only\n`,
       );
     }
-    await Promise.race([waitForSignal(), runtime.stopped]);
+    await waitForStop(runtime);
     await runtime.stop();
     stdout.write('proceed-mcp: stopped\n');
     return EXIT_CODE.OK;
@@ -505,6 +498,15 @@ async function runServe(argv, { stdout, stderr, env }) {
   // No report is due once the credential is usable: close the channel before the
   // runtime starts so it never keeps the broker alive.
   closeStartupReportChannel();
+  return runSecureBroker({ paths, config, token, startupDeadlineAt, stdout, stderr });
+}
+
+// One secure foreground assembly shared by `serve --secure-local` and the exact
+// flag-free `start`: the same secure runtime, readiness lines, Ctrl+C or
+// authenticated-stop ending, and the same truthful stop report. It never spawns,
+// never falls back between credential sources and never creates substitute state.
+async function runSecureBroker({ paths, config, token, startupDeadlineAt = null, stdout, stderr }) {
+  const logger = (message) => stderr.write(`proceed-mcp: ${message}\n`);
   const telegram = token === null ? null : createTelegramClient({ token });
   const runtime = await startPortableRuntime({
     paths,
@@ -522,10 +524,98 @@ async function runServe(argv, { stdout, stderr, env }) {
   }
   // An authenticated stop drains the same runtime as Ctrl+C, so either ending
   // completes the same graceful stop.
-  await Promise.race([waitForSignal(), runtime.stopped]);
-  await runtime.stop();
-  stdout.write('proceed-mcp: broker stopped\n');
-  return EXIT_CODE.OK;
+  await waitForStop(runtime);
+  return reportSecureStop(await runtime.stop(), { stdout, stderr });
+}
+
+// A clean stop is reported only when every reused drain step and the release of the
+// exact owned record completed. Otherwise the record stays in place as uncertain
+// ownership, and a settled stop promise is not reported as a clean stop.
+function reportSecureStop(outcome, { stdout, stderr }) {
+  if (outcome?.complete === true) {
+    stdout.write('proceed-mcp: broker stopped\n');
+    return EXIT_CODE.OK;
+  }
+  const detail =
+    Array.isArray(outcome?.uncertainty) && outcome.uncertainty.length > 0
+      ? ` (unconfirmed: ${outcome.uncertainty.join(', ')})`
+      : '';
+  stderr.write(
+    `proceed-mcp: the broker stop is incomplete${detail}; readiness was withdrawn, but ownership and uncertain state are preserved and must not be removed by hand. Inspect "proceed-mcp status" and storage access before a new attempt (BROKER_STOP_INCOMPLETE)\n`,
+  );
+  return EXIT_CODE.STORAGE;
+}
+
+// The exact flag-free foreground start. It accepts no flags or positionals, uses
+// PROCEED_STATE_DIR or the existing home default, and runs the secure broker in this
+// process. An unavailable or invalid selection fails without trying a lower-priority
+// source, and an explicit file selection is reported only through its own setting.
+function startTokenFile(env) {
+  const selected = env[TELEGRAM_TOKEN_FILE_ENV];
+  if (selected === undefined) return null;
+  return validateCredentialFileOption(selected, { label: TELEGRAM_TOKEN_FILE_ENV });
+}
+
+async function startCredentialToken({ file, explicitFile, stateDir }) {
+  try {
+    return await loadCredentialFile({ file, stateDir });
+  } catch (error) {
+    // A protection, storage or integrity refusal is not a credential repair hint:
+    // only the selected-file credential classification gets the fixed guidance.
+    if (error?.code !== 'TELEGRAM_CREDENTIAL_UNAVAILABLE') throw error;
+    throw blockedPrerequisite(
+      credentialRepairGuidance({ explicitFile, forStart: true }),
+      'TELEGRAM_CREDENTIAL_UNAVAILABLE',
+    );
+  }
+}
+
+async function runStart(argv, { stdout, stderr, env }) {
+  const { positionals } = parseArguments(argv);
+  noPositionals(positionals, 'start');
+
+  const paths = statePaths(resolveStateDir({ env }));
+  // Enrollment evidence, ownership and storage refusals come before any credential
+  // advice: a locked or enrolled state is not a credential problem, and an enrolled
+  // state must not be pointed at initialization. This read-only observation grants no
+  // admission, and the exclusive acquisition inside the runtime still decides against
+  // a concurrent start.
+  const admission = await inspectOrdinaryStartAdmission(paths.brokerLockFile);
+  if (admission.absent !== true) {
+    if (admission.schemaVersion === 1) {
+      throw blockedPrerequisite(
+        'the running broker uses the legacy local channel; stop it through its own Ctrl+C or operator interface, then run "proceed-mcp start" (BROKER_INSTANCE_CONFLICT)',
+        'BROKER_INSTANCE_CONFLICT',
+      );
+    }
+    throw blockedPrerequisite(
+      'another broker may own the configured state directory; start never replaces an ownership record and no automatic recovery exists (STATE_NOT_OWNED)',
+      'STATE_NOT_OWNED',
+    );
+  }
+  const config = await loadPortableConfiguration(paths);
+
+  // One deterministic source: the explicit launch setting, then a nonempty private
+  // environment token, then the per-state default file.
+  const explicitFile = startTokenFile(env);
+  let token;
+  if (explicitFile !== null) {
+    token = await startCredentialToken({
+      file: explicitFile,
+      explicitFile: true,
+      stateDir: paths.stateDir,
+    });
+  } else {
+    token = environmentTokenFrom(env);
+    if (token === null) {
+      token = await startCredentialToken({
+        file: defaultCredentialFile({ stateDir: paths.stateDir }),
+        explicitFile: false,
+        stateDir: paths.stateDir,
+      });
+    }
+  }
+  return runSecureBroker({ paths, config, token, startupDeadlineAt: null, stdout, stderr });
 }
 
 // Explicit, create-only provisioning (design sections 1-3). The token arrives
@@ -638,17 +728,17 @@ async function runHarnessCommand(argv, context) {
   return runHarnessKeygen(rest, context);
 }
 
-// Automatic startup selects a source only for an admitted cold launch: an absent
-// or exactly empty environment value is not a source and leaves the default file.
+// Foreground start selects a token source only from its own launch input: an
+// absent or exactly empty environment value is not a source and leaves the
+// default file.
 function environmentTokenProblem() {
   const error = blockedPrerequisite(
     environmentCredentialGuidance(),
     'TELEGRAM_CREDENTIAL_UNAVAILABLE',
   );
-  // Private provenance only: this is the parent's own environment input, rejected
-  // before any child exists. No accepted report can exist for this attempt, so the
-  // public classification stays the same while callers keep this message instead of
-  // the selected-file repair wording.
+  // Private provenance only: the operator's own launch input, rejected before the
+  // broker starts. The public classification stays the same while callers keep
+  // this message instead of the selected-file repair wording.
   error.credentialProvenance = ENVIRONMENT_CREDENTIAL_PROVENANCE;
   return error;
 }
@@ -666,84 +756,35 @@ function environmentTokenFrom(env) {
   return value;
 }
 
-// Launch the installed broker entry point from this same package using the
-// current runtime executable and one selected source. Selection happens only for
-// an admitted cold launch, so reusing a matching healthy broker loads, validates
-// or defaults nothing: an explicitly selected file wins, then a nonempty command
-// environment value, then the existing default file. A selected-source failure
-// never falls back, and only the selected environment value travels to the child,
-// never into arguments or a serialized launch description.
-function launchAutomaticBroker({ paths, file, env, deadlineAt }) {
-  const environmentToken = file === undefined ? environmentTokenFrom(env) : null;
-  const selectedFile =
-    file ??
-    (environmentToken === null ? defaultCredentialFile({ stateDir: paths.stateDir }) : null);
-  try {
-    return spawnDetachedBroker({
-      executable: packageEntryPoint(),
-      args:
-        environmentToken === null
-          ? ['serve', '--telegram-token-file', selectedFile, '--state-dir', paths.stateDir]
-          : ['serve', '--secure-local', '--state-dir', paths.stateDir],
-      cwd: PACKAGE_ROOT,
-      environment: env,
-      environmentToken,
-      deadlineAt,
-    });
-  } catch {
-    // A synchronous launch failure becomes a fixed availability classification,
-    // never raw spawn arguments, options or an environment dump.
-    throw blockedPrerequisite(
-      'the broker could not be launched for automatic startup; inspect "proceed-mcp status" before a new attempt (BROKER_UNAVAILABLE)',
-      'BROKER_UNAVAILABLE',
-    );
-  }
-}
-
+// Design sections 1-3: `pair` is attach-only. It reuses a matching ready broker
+// through the shared client discovery, spends the remaining original attempt
+// budget on the existing control-authenticated pairing exchange, and never starts
+// a broker, selects a token source or reads a Telegram token. A safely stopped
+// broker is one actionable prerequisite naming `proceed-mcp start`.
 async function runPair(argv, { stdout, env }) {
-  const { positionals, options } = parseArguments(argv, {
-    valueOptions: ['state-dir', TOKEN_FILE_OPTION],
-  });
+  const { positionals, options } = parseArguments(argv, { valueOptions: ['state-dir'] });
   noPositionals(positionals, 'pair');
 
   const attemptStart = performance.now();
-  const { file, paths, config, control } = await withinStartupBudget(attemptStart, async () => {
-    const { file } = tokenFileFrom(options, env);
+  const { paths, config, control } = await withinStartupBudget(attemptStart, async () => {
     const paths = commandStatePaths(options, env);
     const config = await loadPortableConfiguration(paths);
     const control = await readLocalCredential(
       paths.controlCredentialFile,
       'the control credential',
     );
-    return { file, paths, config, control };
+    return { paths, config, control };
   });
 
-  // Design sections 1 and 3: pairing ensures the same shared broker availability
-  // before the control-authenticated challenge, so an initial pairing needs no
-  // manual broker terminal. A secure foreground broker is reused without a token
-  // file, and a launch candidate still races on the exclusive ownership record.
-  let record;
-  try {
-    record = await awaitSecureAvailability({
-      lockFile: paths.brokerLockFile,
-      port: config.broker.port,
-      token: control,
-      budgetMs: remainingStartupBudget(attemptStart),
-      launch: ({ deadlineAt }) => launchAutomaticBroker({ paths, file, env, deadlineAt }),
-    });
-  } catch (error) {
-    // The parent's own environment input is its own classification: no child ran and
-    // no report exists, so the environment-specific message travels unchanged.
-    if (error?.credentialProvenance === ENVIRONMENT_CREDENTIAL_PROVENANCE) throw error;
-    // This entry point renders the shared credential repair wording itself, so an
-    // accepted child report and a selected-source failure use the same guidance.
-    // Nothing is inspected, retried or switched before that diagnostic.
-    if (error?.code !== 'TELEGRAM_CREDENTIAL_UNAVAILABLE') throw error;
-    throw blockedPrerequisite(
-      credentialRepairGuidance({ explicitFile: file !== undefined }),
-      'TELEGRAM_CREDENTIAL_UNAVAILABLE',
-    );
-  }
+  // The same attach-only discovery the MCP client uses: retained evidence, a
+  // legacy, occupied or uncertain listener and any unauthenticated channel refuse
+  // before local authority, and only authenticated matching readiness is adopted.
+  const record = await awaitAttachableBroker({
+    lockFile: paths.brokerLockFile,
+    port: config.broker.port,
+    token: control,
+    budgetMs: remainingStartupBudget(attemptStart),
+  });
 
   let response;
   try {
@@ -770,16 +811,14 @@ async function runPair(argv, { stdout, env }) {
 // Design section 3: one stdio MCP server for the operator-selected transport
 // principal. Only schema-2 owner state is read, and only that owner's protected
 // credential; no harness URL, password, host admission or proprietary metadata is
-// needed to serve the catalog, and stdout is left to protocol messages alone. Tool
-// execution uses that credential against the configured loopback broker port, so
-// preparation reserves real authority and the waiting call is bounded by its caller
-// rather than by a product-internal exchange deadline. One availability attempt
-// starts at adapter launch: it never blocks initialization or catalog traffic, and
-// broker-dependent calls await its shared result. The adapter passes only the
-// nonsecret credential path to a detached broker child; it never opens that file.
+// needed to serve the catalog, and stdout is left to protocol messages alone. The
+// adapter is attach-only: it never spawns a broker, selects a token source or reads
+// a token file. Initialization and tool listing wait for nothing, and each valid
+// broker-dependent call gets one original startup budget for attach-only discovery,
+// secure readiness and the final record check before it dispatches.
 async function runMcp(argv, { env }) {
   const { positionals, options } = parseArguments(argv, {
-    valueOptions: ['state-dir', 'owner', 'harness-id', TOKEN_FILE_OPTION],
+    valueOptions: ['state-dir', 'owner', 'harness-id'],
   });
   noPositionals(positionals, 'mcp');
   requireOptions(options, ['owner']);
@@ -793,11 +832,9 @@ async function runMcp(argv, { env }) {
     if (problem !== null) throw invalidArgument(problem);
   }
 
-  // The one availability attempt starts at adapter launch: prerequisites, launch
-  // and adoption all share this original budget.
-  const attemptStart = performance.now();
-  const { file, paths, config, credential } = await withinStartupBudget(attemptStart, async () => {
-    const { file } = tokenFileFrom(options, env);
+  // Broker-independent prerequisites are read once and stay bounded. They never
+  // start, select or read a Telegram credential.
+  const { paths, config, credential } = await withinStartupBudget(performance.now(), async () => {
     const paths = commandStatePaths(options, env);
     const config = await loadPortableConfiguration(paths);
     const ownerId = options.get('owner');
@@ -814,47 +851,31 @@ async function runMcp(argv, { env }) {
       paths.ownerCredentialFile(owner.owner_id),
       owner.owner_id,
     );
-    return { file, paths, config, credential };
+    return { paths, config, credential };
   });
-  const controller = new AbortController();
-  const availability = awaitSecureAvailability({
-    lockFile: paths.brokerLockFile,
-    port: config.broker.port,
-    token: credential,
-    budgetMs: remainingStartupBudget(attemptStart),
-    signal: controller.signal,
-    launch: ({ deadlineAt }) => launchAutomaticBroker({ paths, file, env, deadlineAt }),
-  });
-  // A failed attempt is reported through broker-dependent calls, never as a
-  // process crash during initialization.
-  availability.catch(() => {});
 
-  const client = gateClient(
-    createSecureLocalClient({
-      port: config.broker.port,
-      lockFile: paths.brokerLockFile,
-      token: credential,
-      // One construction-time snapshot of the remaining original startup budget:
-      // this long-lived adapter holds no per-command deadline, so recomputing a
-      // remainder per request would shrink toward zero and refuse a healthy exchange.
-      timeoutMs: remainingStartupBudget(attemptStart),
-    }),
-    availability,
-    { explicitFile: file !== undefined },
-  );
+  const client = createSecureLocalClient({
+    port: config.broker.port,
+    lockFile: paths.brokerLockFile,
+    token: credential,
+  });
   // The waiting call is caller-bounded: it installs no product-internal exchange
   // deadline, because one broker poll turnover is slower than an ordinary management
   // exchange and only the caller's own limits end the wait.
-  const waitClient = gateClient(
-    createSecureLocalClient({
-      port: config.broker.port,
+  const waitClient = createSecureLocalClient({
+    port: config.broker.port,
+    lockFile: paths.brokerLockFile,
+    token: credential,
+    mode: 'caller',
+  });
+  const ensureReady = (signal) =>
+    awaitAttachableBroker({
       lockFile: paths.brokerLockFile,
+      port: config.broker.port,
       token: credential,
-      mode: 'caller',
-    }),
-    availability,
-    { explicitFile: file !== undefined },
-  );
+      budgetMs: STARTUP_BUDGET_MS,
+      signal,
+    });
 
   // The executor owns this adapter's private registration: it is created lazily by
   // the first implemented call, renewed while the adapter lives, and released here.
@@ -865,6 +886,7 @@ async function runMcp(argv, { env }) {
     waitClient,
     registration: createRegistrationBinding({ client }),
     harnessId: harnessId ?? null,
+    ensureReady,
   });
   try {
     await runMcpServer({
@@ -873,14 +895,12 @@ async function runMcp(argv, { env }) {
       // executor selects eligibility, and the report never delays or repeats this result.
       onResultWritten: (message, response) => executor.reportWritten(response.result),
       onInputClosed: () => {
-        // EOF abandons discovery immediately; a launched detached candidate keeps
-        // its own finite startup responsibility.
-        controller.abort();
+        // EOF fences new work; an in-flight attach attempt is cancelled by its own
+        // invocation signal.
         void executor.close();
       },
     });
   } finally {
-    controller.abort();
     await executor.close();
   }
   return EXIT_CODE.OK;
@@ -1186,6 +1206,7 @@ async function dispatch(argv, context) {
   if (command === 'telegram') return runTelegramCommand(rest, context);
   if (command === 'harness') return runHarnessCommand(rest, context);
   if (command === 'serve') return runServe(rest, context);
+  if (command === 'start') return runStart(rest, context);
   if (command === 'pair') return runPair(rest, context);
   if (command === 'mcp') return runMcp(rest, context);
   if (command === 'stop') return runStop(rest, context);

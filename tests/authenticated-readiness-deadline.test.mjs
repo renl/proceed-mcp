@@ -50,6 +50,7 @@ const fake = {
     if (options.abortRead === index) controller.abort();
     if (options.changedRead === index) return { ...record, bytes: Buffer.from('replacement') };
     if (options.absent) return { absent: true };
+    if (options.legacy) return { schemaVersion: 1, bytes: Buffer.from('legacy'), path: record.path };
     return record;
   },
   tls(connectOptions) {
@@ -95,10 +96,16 @@ const fake = {
     const request = new EventEmitter();
     request.end = () => queueMicrotask(() => {
       advance(options.httpCost);
+      const spec = options.httpResponses?.length
+        ? options.httpResponses.shift()
+        : {
+            status: options.httpStatus ?? 200,
+            body: options.httpBody ?? { ...envelope(), ...options.envelope },
+          };
       const response = new EventEmitter();
-      response.statusCode = 200;
+      response.statusCode = spec.status;
       respond(response);
-      response.emit('data', Buffer.from(JSON.stringify({ ...envelope(), ...options.envelope })));
+      response.emit('data', Buffer.from(JSON.stringify(spec.body)));
       response.emit('end');
     });
     return request;
@@ -108,14 +115,22 @@ const fake = {
     socket.destroyed = false;
     socket.destroy = () => { socket.destroyed = true; };
     sockets.push(socket);
-    queueMicrotask(() => socket.emit('connect'));
+    queueMicrotask(() => {
+      if (options.occupancy === 'refused') {
+        const error = new Error('synthetic refusal');
+        error.code = 'ECONNREFUSED';
+        socket.emit('error', error);
+      } else {
+        socket.emit('connect');
+      }
+    });
     return socket;
   },
   async delay(ms) { advance(ms); },
 };
 globalThis.__readinessDeadlineUnit = fake;
 const wrappers = {
-  ownership: 'export const readSecureOwnership = (...a) => globalThis.__readinessDeadlineUnit.read(...a);',
+  ownership: 'export const readSecureOwnership = (...a) => globalThis.__readinessDeadlineUnit.read(...a); export const inspectReadOnlyAdmission = (...a) => globalThis.__readinessDeadlineUnit.read(...a);',
   tls: 'export default { connect: (...a) => globalThis.__readinessDeadlineUnit.tls(...a) };',
   http: 'export default { Agent: globalThis.__readinessDeadlineUnit.Agent, request: (...a) => globalThis.__readinessDeadlineUnit.http(...a) };',
   net: 'export const connect = (...a) => globalThis.__readinessDeadlineUnit.occupancy(...a);',
@@ -140,12 +155,14 @@ const hooks = registerHooks({
       : next(url, context);
   },
 });
-const { awaitSecureAvailability } = await import('../src/broker/availability.js');
+const { awaitSecureAvailability, awaitAttachableBroker } = await import(
+  '../src/broker/availability.js'
+);
 beforeEach(() => {
   clock = reads = 0;
   timers = new Map();
   timerCalls = []; sockets = []; agents = []; requests = []; logs = [];
-  options = { readCosts: [], handshakeCost: 0, httpCost: 0 };
+  options = { readCosts: [], handshakeCost: 0, httpCost: 0, occupancy: 'occupied' };
   controller = new AbortController();
   Object.defineProperty(globalThis, 'performance', { configurable: true, value: { now: () => clock } });
   globalThis.setTimeout = (callback, ms) => {
@@ -257,3 +274,91 @@ for (const remaining of [150000, 500]) {
     assert.equal(requests.length, 0);
   });
 }
+
+// Attach-only discovery is the normal MCP client path: it never launches, and a
+// definite safe-stop absence is one actionable failure rather than a wait.
+const attach = () =>
+  awaitAttachableBroker({
+    lockFile: record.path,
+    port: record.port,
+    token,
+    signal: controller.signal,
+  });
+
+test('attach-only: a matching ready record is adopted only after authenticated readiness', async () => {
+  options.readCosts = [20];
+  assert.equal(await attach(), record);
+  assert.deepEqual(requests, ['/v1/ready']);
+  assert.equal(reads, 4, 'initial read plus all three stable-record guards');
+});
+
+test('attach-only: a definite safe-stop absence returns actionable start guidance without authority', async () => {
+  options.absent = true;
+  options.occupancy = 'refused';
+  await assert.rejects(attach(), (error) => {
+    assert.equal(error.code, 'BROKER_UNAVAILABLE');
+    assert.match(error.message, /proceed-mcp start/);
+    assert.equal(error.message.includes(token), false);
+    return true;
+  });
+  assert.equal(reads, 1);
+  assert.equal(requests.length, 0, 'no Authorization is sent');
+});
+
+test('attach-only: an occupied port without a matching record is a conflict', async () => {
+  options.absent = true;
+  options.occupancy = 'occupied';
+  await refuses('BROKER_INSTANCE_CONFLICT');
+  assert.equal(reads, 1);
+  assert.equal(requests.length, 0);
+});
+
+test('attach-only: a legacy record refuses before any channel or authority', async () => {
+  options.legacy = true;
+  await assert.rejects(attach(), (error) => {
+    assert.equal(error.code, 'BROKER_INSTANCE_CONFLICT');
+    assert.match(error.message, /proceed-mcp start/);
+    return true;
+  });
+  assert.equal(reads, 1);
+  assert.equal(sockets.length, 0, 'no occupancy or TLS connection is attempted');
+  assert.equal(requests.length, 0);
+});
+
+test('attach-only: an authenticated storage failure stays a storage failure', async () => {
+  options.httpStatus = 503;
+  options.httpBody = { error: { code: 'STORAGE_FAILURE' } };
+  await assert.rejects(attach(), (error) => {
+    assert.equal(error.code, 'STORAGE_FAILURE');
+    return true;
+  });
+  assert.deepEqual(requests, ['/v1/ready']);
+});
+
+test('attach-only: 503 BROKER_NOT_READY waits inside the budget for a later ready record', async () => {
+  options.httpResponses = [
+    { status: 503, body: { error: { code: 'BROKER_NOT_READY' } } },
+    { status: 200, body: envelope() },
+  ];
+  assert.equal(await attach(), record);
+  assert.deepEqual(requests, ['/v1/ready', '/v1/ready']);
+  assert.ok(clock < 150000, 'adoption happens inside the original startup budget');
+});
+
+test('attach-only: a 503 that never becomes ready ends at the startup deadline', async () => {
+  options.httpStatus = 503;
+  options.httpBody = { error: { code: 'BROKER_NOT_READY' } };
+  await assert.rejects(
+    awaitAttachableBroker({
+      lockFile: record.path,
+      port: record.port,
+      token,
+      budgetMs: 250,
+      signal: controller.signal,
+    }),
+    (error) => {
+      assert.equal(error.code, 'BROKER_STARTUP_TIMEOUT');
+      return true;
+    },
+  );
+});
