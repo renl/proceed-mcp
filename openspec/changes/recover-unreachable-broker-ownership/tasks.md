@@ -13,14 +13,19 @@ ordinary Windows-restart case, a real OpenCode client and the installed package 
 post-deploy owner obligations and are never counted as passed here. Delivery is one reviewed
 implementation PR containing the CLI archive, with no merge in this task.
 
-**Status: Step 17 of 27 - Current (`13.1` rebuild, reopened; not built yet). `16.3` is Done again at the
-local source and focused-unit boundary after the attempt-bound identity correction: the launching MCP
-attempt now observes the exact retained record object, conveys its native identity with the verified
-bytes through the existing private recovery context, and the child requires and binds that identity at
-the commit, so a same-byte swap between the attempt observation and the child observation refuses.
-The `16.3` native source still requires one ordered rebuild, re-admission (if the bytes change) and
-clean load under `13.1`-`15.1` before `16.4`; no build runs in this checkpoint. `16.2` remains blocked
-and unfinished. Total 27 executable rows; last row `21.1`.**
+**Status: Step 18 of 27 - Current (`14.1` re-admission after the completed `13.1` rebuild; not run).
+`13.1` is Done: one ordered rebuild of `prebuilds/win32-x64/proceed-ownership.node` ran once on the
+final `16.3` native source with the retained portable Node 24.22.2 input and MSVC 14.51.36231, exit 0,
+and the artifact changed from 78,336 bytes /
+`f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d` to 81,920 bytes /
+`35f76a1b6d1a8706f4ea4211d0943782c38e55ff1d0e89503f42e9d90b5f054d`. The changed bytes make `14.1`
+re-admission and `15.1` clean load the next required rows before `16.4`; neither ran here. `16.3`
+stays Done at the source and focused-unit boundary after the attempt-bound identity correction: the
+launching MCP attempt now observes the exact retained record object, conveys its native identity with
+the verified bytes through the existing private recovery context, and the child requires and binds
+that identity at the commit, so a same-byte swap between the attempt observation and the child
+observation refuses. `16.2` remains blocked and unfinished. Total 27 executable rows; last row
+`21.1`.**
 Revised governing revision: `9a6c182a0f57175be14b98d80a44dda42f6a2f36` (the three owner edits to
 `proposal.md`, `design.md` and `specs/opencode-session-continuation/spec.md`), on the accepted
 plan-only revision `f788e9a74e836eed32c3d9b832ab96d2a9b7d070` and target ancestor
@@ -32,9 +37,10 @@ Normal MCP startup and recovery steps 1 and 3 and the narrow source work require
 launched for the launching attempt's exact observation and to recheck that exact prior record object
 and bytes through the native commit. The correction is now Done at the local source and unit
 boundary; its commit-side observation and focused unit result are retained and extended. Rows `13.1`,
-`14.1` and `15.1` are reopened: their recorded prebuilt and clean-load evidence covers the superseded
-native source, so the artifact is stale until one ordered rebuild and (if the bytes change)
-re-admission and a clean load run for this source before `16.4`. The blocked step `16.2` remains
+`14.1` and `15.1` were reopened because their recorded prebuilt and clean-load evidence covers the
+superseded native source. The `13.1` rebuild is now Done for this source, and the artifact bytes
+changed, so `14.1` re-admission and `15.1` clean load stay reopened and unrun before `16.4`. The
+blocked step `16.2` remains
 unfinished and is not Current: the authorized crash run's successor
 started once and failed at its last JS-observed `enrollment-access` boundary with exit 3, before the
 JS ownership-record open, journal open, readiness publication or polling. That pre-readiness failure,
@@ -749,12 +755,13 @@ before the claim invariants exist.
 
 ## 13. Windows x64 prebuilt build
 
-- [ ] 13.1 [Current - reopened; not built in this checkpoint] Build the Windows x64 prebuilt artifact
-  from the pinned toolchain. **Reopened by `16.3`; re-run required before `16.4`.** The native source now also contains the exact-record observation
-  export (`observeOwnershipRecord`) and the `expectedTargetIdentity` commit comparison, so the
-  existing artifact is stale. Re-run this one ordered rebuild for the new source, keep the pinned
-  portable input, then row 14.1 re-admission (if the bytes change) and row 15.1 clean load. Previous
-  evidence below covers the superseded source and is retained as history only. Owner: SE.
+- [x] 13.1 Build the Windows x64 prebuilt artifact from the pinned toolchain. **Done - the ordered
+  rebuild for the final `16.3` native source ran once in this checkpoint.** The native source contains
+  the exact-record observation export (`observeOwnershipRecord`) and the `expectedTargetIdentity`
+  commit comparison, so the previously built artifact was stale. The rebuild below used the retained
+  pinned portable input. This row is complete; row `14.1` re-admission and row `15.1` clean load are
+  the next required rows because the artifact bytes changed. The earlier build evidence at the end of
+  this row covers the superseded source and is retained as history only. Owner: SE.
   Work given at pickup: build `prebuilds/win32-x64/proceed-ownership.node` with `NAPI_VERSION=8`
   before packing. Ship no `binding.gyp`, install hook, download or compiler fallback. Keep other
   platforms inert. Prerequisites: 3.1 and MSVC build tools (present: VS Build Tools 2026, MSVC
@@ -773,24 +780,57 @@ before the claim invariants exist.
   environment changed. Command run inside `vcvars64.bat` (VS Build Tools 2026, MSVC 14.51.36231) with
   that pinned `node.exe`:
   `cl /nologo /LD /MD /O2 /W3 /EHsc /std:c++17 /utf-8 /DNAPI_VERSION=8 /I<node include> /Fo<scratch obj dir>\ /Fd<scratch>\proceed-ownership.pdb native/ownership/proceed-ownership.cc /link /DLL /OUT:prebuilds/win32-x64/proceed-ownership.node /IMPLIB:<scratch>\proceed-ownership.lib <node.lib> ntdll.lib`
-  -> exit 0, no warnings and no source errors, so no source change was needed in the pinned
-  candidate. Artifact: `prebuilds/win32-x64/proceed-ownership.node`, 78,336 bytes, SHA-256
-  `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d`. `dumpbin` on that exact file:
-  File Type DLL, `8664 machine (x64)`, DLL characteristics `0x160` (NX compatible, dynamic base, high
-  entropy VA), exactly two exports, `napi_register_module_v1` and
-  `node_api_module_get_api_version_v1`; the code at that second export's RVA `0x9E90` is
-  `B8 08 00 00 00  mov eax,8`, so the module reports Node-API 8, the declared floor. Imports are
-  `node.exe`, `ntdll.dll` (`NtSetInformationFile`) and the dynamic CRT (`/MD`), with no static CRT.
-  Covers the build half of R4 and R5 only. Not claimed here: package admission (14.1), a clean
-  prebuilt load (15.1), real state, broker, bot, Telegram, an install, publish, PR, archive or merge.
-  The retained `.scratch` input is needed through rows 15-16; SE is the sole custodian and removes it
-  after the last native row or with the worktree. Blocker: none.
+  This is the flag set the maintained recipe prints and runs; no flag, source or input changed here.
+  **Rebuild receipt - Done (this checkpoint).** Source actually compiled:
+  `native/ownership/proceed-ownership.cc` at worktree HEAD `0eacf54`, content commit `a798d7f`,
+  92,868 bytes, SHA-256
+  `d1ecdc875feb11892d67cb2499c5da34b5f58f798261567f416958555062b473` (git blob `661ee389`). The
+  superseded build compiled the `ccb24fa` content, 86,732 bytes, git blob `3476ce83`, so the source
+  identity changed. Input identity rechecked, not assumed: `node-v24.22.2-win-x64.zip` SHA-256
+  `ca1bff5d8ead13c9f2ea404a176db46bd430704d5b5113734049fa365e7799e2` and
+  `node-v24.22.2-headers.tar.gz` SHA-256
+  `c5cc7d27906f5b22405a24726a05b9a20c728360225aebed284836c4ae315af5`, both equal to their official
+  `SHASUMS256.txt` entries. Toolchain actually used:
+  `C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat`,
+  where `cl` resolves first to
+  `...\VC\Tools\MSVC\14.51.36231\bin\Hostx64\x64\cl.exe` and reports
+  `19.51.36248 for x64`. One `cl.exe` with the identical arguments as printed above, one run, exit 0,
+  no warnings and no errors, so no source change was needed. The build ran process-local inside that
+  one developer shell with the portable `node.exe`; nothing was installed and no global environment
+  changed. Artifact: `prebuilds/win32-x64/proceed-ownership.node`, 81,920 bytes, SHA-256
+  `35f76a1b6d1a8706f4ea4211d0943782c38e55ff1d0e89503f42e9d90b5f054d`, written 2026-12-13 09:10 local.
+  The bytes changed from the superseded 78,336 bytes /
+  `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d`, which is the `14.1`
+  re-admission input. `dumpbin` on the exact new file: File Type DLL, `8664 machine (x64)`,
+  DLL characteristics `0x160` (NX compatible, dynamic base, high entropy VA), exactly two exports,
+  `napi_register_module_v1` and `node_api_module_get_api_version_v1`. Direct PE read of that file:
+  PE32+ (`0x20b`), and the code at the second export's RVA `0xAAD0` is `B8 08 00 00 00`
+  (`mov eax,8`), so the module reports Node-API 8, the declared floor. Imports are `node.exe`,
+  `ntdll.dll` (`NtSetInformationFile`, `NtCreateFile`), `KERNEL32.dll`, `MSVCP140.dll`,
+  `VCRUNTIME140.dll`/`VCRUNTIME140_1.dll` and the `api-ms-win-crt-*` DLLs, the same dynamic-CRT set
+  as the superseded artifact, with no static CRT. Source-bound static check: the ASCII strings
+  `observeOwnershipRecord`, `expectedTargetIdentity` and
+  `OWNERSHIP_REPLACE_TARGET_IDENTITY_MISMATCH` are present in this new artifact and absent from the
+  superseded 78,336-byte artifact, while `replaceOwnershipRecord` and `launchOwnershipChild` are in
+  both, so the `16.3` observation and identity refusal are compiled into this build. Binding them at
+  load stays row `15.1`. Covers the build half of R4 and R5 only. Not claimed
+  here: package admission (14.1), a clean prebuilt load (15.1), real state, broker, bot, Telegram, an
+  install, publish, PR, archive or merge. The retained `.scratch` input is needed through rows 15-16;
+  SE is the sole custodian and removes it after the last native row or with the worktree.
+  Blocker: none.
+  **First build (superseded source; retained as history).** -> exit 0, no warnings and no source
+  errors. Artifact then: 78,336 bytes, SHA-256
+  `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d`; `dumpbin` reported File Type
+  DLL, `8664 machine (x64)`, DLL characteristics `0x160`, exactly two exports, and the API-version
+  function at RVA `0x9E90` was `B8 08 00 00 00`, so that build also declared Node-API 8.
 
 ## 14. Package admission
 
-- [ ] 14.1 Admit the prebuilt in the package and digest. **Reopened by `16.3`; re-run after the 13.1
-  rebuild if the artifact bytes change.** The previous admission evidence below covers the superseded
-  artifact and is retained as history only. Owner: SE. Work: add
+- [ ] 14.1 [Current - next required row; not run] Admit the prebuilt in the package and digest.
+  **Reopened by `16.3`; re-run now required because the `13.1` rebuild changed the artifact bytes.**
+  The previous admission evidence below covers the superseded artifact and is retained as history
+  only. The input is the rebuilt `prebuilds/win32-x64/proceed-ownership.node`, 81,920 bytes, SHA-256
+  `35f76a1b6d1a8706f4ea4211d0943782c38e55ff1d0e89503f42e9d90b5f054d`. Owner: SE. Work: add
   `prebuilds/win32-x64/proceed-ownership.node` to the exact `package.json` `files` allowlist.
   Confirm the installed-byte package digest includes it. Keep the existing portable `bin`, exports
   and Node engine requirement. Do not set root `os` or `cpu` restrictions. `npm pack --dry-run`
@@ -823,8 +863,9 @@ before the claim invariants exist.
 
 ## 15. Verified prebuilt load
 
-- [ ] 15.1 Verify a clean prebuilt load under the qualified runtime. **Reopened by `16.3`; re-run
-  after the 13.1 rebuild and 14.1 re-admission.** The previous clean-load evidence below covers the
+- [ ] 15.1 Verify a clean prebuilt load under the qualified runtime. **Reopened by `16.3`; the `13.1`
+  rebuild is Done, and this row re-runs after the `14.1` re-admission of that rebuilt artifact.** The
+  previous clean-load evidence below covers the
   superseded artifact and is retained as history only. Owner: SE. Work: load
   the artifact only by the fixed installed-package path at guarded broker startup. Refuse enrolled
   startup before journal or poller work when the binary is missing, incompatible, unloadable, or the
@@ -1529,12 +1570,14 @@ unchanged baseline behavior; they are not the recovery acceptance interaction.
   defect was then corrected in `3104ffb`, and the one authorized crash run executed the actual loss
   but recovery failed (see the current blocker below). See row 16.1 for the exact commands, results
   and evidence paths. The staged Node 24.22.2 runtime and the exact prebuilt remain present.
-  Row 13.1 built the Windows x64 prebuilt from the
+  Row 13.1 first built the Windows x64 prebuilt from the
   verified portable Node 24.22.2 input with MSVC 14.51.36231, and row 14.1 admitted exactly that
   artifact in the package `files` allowlist and the installed-byte digest, with the dry-run listing
-  verified. Row 15.1 clean-loaded that same artifact. Those three rows are now reopened: the `16.3`
-  native source change makes that artifact stale, so one ordered rebuild, re-admission (if the bytes
-  change) and clean load must run for the new source before `16.4`. `16.3` is Done at the source and
+  verified. Row 15.1 clean-loaded that same artifact. Those three rows were reopened because the
+  `16.3` native source change made that artifact stale. The reopened `13.1` rebuild is now Done once
+  on the final `16.3` source and the artifact changed to 81,920 bytes / SHA-256
+  `35f76a1b6d1a8706f4ea4211d0943782c38e55ff1d0e89503f42e9d90b5f054d`, so the `14.1` re-admission and
+  the `15.1` clean load are the next required rows before `16.4`. `16.3` is Done at the source and
   focused-unit boundary; `16.2` (enrolled successor admission) stays blocked and unfinished; `16.1`
   is withdrawn and `16.0` is Done. Earlier evidence retained: row 12.1 on
   the final pre-archive candidate (`fe6c47b`) passed 473 grouped unit cases, build parse and strict
@@ -1577,25 +1620,28 @@ unchanged baseline behavior; they are not the recovery acceptance interaction.
   (`LIFETIME_LOCK_CONTENDED`/`LIFETIME_LOCK_MISSING`/`LIFETIME_LOCK_UNSUPPORTED`), and the retained
   evidence cannot preserve its exact handled code. No portable fix is supported; simplifying the
   duplicate JS identity/generation check would drop the only bound-identity check (the native open
-  ignores the expected directory/lock identity), so it is not applied. Source and binary are aligned:
-  prebuilt 78,336 bytes SHA-256 `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d`,
-  build commit `a15ed76` descends from the final native-source change `ccb24fa`. Row `16.2` stays
+  ignores the expected directory/lock identity), so it is not applied. Source and binary were aligned
+  at that checkpoint on the superseded native source: prebuilt 78,336 bytes SHA-256
+  `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d`, build commit `a15ed76`
+  descends from `ccb24fa`. That artifact is now superseded by the `13.1` rebuild on the `16.3`
+  source (81,920 bytes /
+  `35f76a1b6d1a8706f4ea4211d0943782c38e55ff1d0e89503f42e9d90b5f054d`). Row `16.2` stays
   blocked and unfinished and is not advanced; smallest real resolution is the 16.1 fixed-code-only
   native report under separate explicit authorization.
 - Resolved (16.3 independence and order): bounded source reading showed the native replacement
   identity safeguard does not need a successful successor recovery, so row `16.3` was independently
   actionable ahead of blocked `16.2`. It is now Done at the source and focused-unit boundary (see row
-  16.3). The native source change also makes the admitted prebuilt stale, so the next required action
-  is the ordered rebuild, re-admission (if the bytes change) and clean load under reopened rows
-  13.1-15.1; that path needs no runtime recovery. `16.4` keeps its dependency on both `16.2` and
-  `16.3`. No blocked-run evidence is upgraded.
+  16.3). The native source change also made the admitted prebuilt stale, so the ordered rebuild,
+  re-admission (if the bytes change) and clean load under reopened rows 13.1-15.1 followed: `13.1` is
+  Done once on that source and `14.1`/`15.1` remain required; that path needs no runtime recovery.
+  `16.4` keeps its dependency on both `16.2` and `16.3`. No blocked-run evidence is upgraded.
 - Recorded prerequisite correction (closed): row 8.3 was reopened after its first Done mark because
   `availability.js` called `launchOwnershipChild` synchronously and the addon ran `CreateProcessW`
   inline in the exported N-API call. The correction prepares the closeable claim first and runs the
   blocking launch as Node-API async work; `main.js` now passes the exact installed Node executable and
   entrypoint; the shared clock origin is `process.hrtime.bigint()` on both sides. The focused mocked
   slow-launch test and the updated close-before-completion case pass. The 8.1 and 8.2 evidence is
-  retained. The prebuilt artifact is now built by 13.1 from this source, so it contains the
+  retained. The prebuilt artifact is now rebuilt by 13.1 from this source, so it contains the
   asynchronous launch; a clean load under the pinned runtime stays row 15.1 and is not claimed here.
 - Recorded prerequisite correction (closed): row 7.1 was reopened after its Done mark because it
   used path-based rename and had no bound publication. Its correction is verified above: the commit
@@ -1604,15 +1650,16 @@ unchanged baseline behavior; they are not the recovery acceptance interaction.
   evidence is retained.
 - Row 16 runtime and load prerequisites: the verified portable Node 24.22.2 input is staged. The
   previous clean prebuilt load in 15.1 covered the superseded artifact and is retained as history
-  only; the `16.3` native source change reopens rows 13.1-15.1 for one ordered rebuild, re-admission
-  (if the bytes change) and clean load before `16.4`. The stale-adopted-availability source defect
+  only. The `16.3` native source change reopened rows 13.1-15.1; the `13.1` rebuild is Done once on
+  that source, and `14.1` re-admission plus `15.1` clean load remain required before `16.4`. The stale-adopted-availability source defect
   (`16.0`) is corrected and verified with portable units. The maintained native interruption path was
   corrected in `3104ffb` and executed once; the actual abrupt loss occurred and one successor
   started, but recovery failed before journal-open and the post-loss call returned
   `BROKER_UNAVAILABLE`. A later authorized phase-observation repetition on `5a0148b` recorded the
   last JS-observed boundary `enrollment-access` before the same exit 3 and changed no recovery
-  result. `16.1` is withdrawn; row `16.3` is Done at the source boundary, the prebuilt rebuild is the
-  next required action, and row `16.2` is blocked and unfinished. See rows 16.0-16.3. Locally present
+  result. `16.1` is withdrawn; row `16.3` is Done at the source boundary, the `13.1` prebuilt rebuild is
+  Done once on that source, the `14.1` re-admission is the next required action, and row `16.2` is
+  blocked and unfinished. See rows 16.0-16.3. Locally present
   toolchain:
   Visual Studio Build Tools 2026 / MSVC 14.51.36231. Unverified and never passed here: the revised
   isolated new-approval proof (16.4), a real broker and restart, and the native lock, launch and
