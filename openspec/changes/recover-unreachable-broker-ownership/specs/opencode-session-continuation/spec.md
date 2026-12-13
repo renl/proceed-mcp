@@ -2,7 +2,7 @@
 
 ### Requirement: Normal MCP use recovers enrolled ownership after interruption
 
-For eligible enrolled Windows state, the next normal broker-dependent call through configured OpenCode MUST start or reuse one broker after an abrupt broker exit or ordinary Windows restart. The call MUST verify authenticated matching readiness before proceeding. Recovery MUST allow the operator to complete one new approval on the same journal and private pairing under the existing request and human decision authority rules. Startup MUST reuse a matching healthy broker under existing rules. Authenticated matching reuse and fail-closed results MUST precede credential reports. A lookup or replay of a saved decision does not satisfy the recovery outcome.
+After abrupt broker exit or ordinary Windows restart, configured OpenCode's next normal broker-dependent call on eligible enrolled state MUST reuse a healthy matching broker as before or start one. It MUST verify authenticated matching readiness to proceed. Reuse and fail-closed results MUST outrank credential reports. The operator MUST be able to finish one new approval on the same journal and private pairing per current request and human decision authority, not saved-decision lookup or replay.
 
 #### Scenario: A new approval works after abrupt broker exit
 
