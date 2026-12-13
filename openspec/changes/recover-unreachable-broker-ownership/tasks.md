@@ -7,7 +7,7 @@ explicitly authorized approval on the original waiting call without re-pairing. 
 saved-decision lookup or a replay is not the outcome. Physical-reboot startup and the unresolved
 abrupt-loss native refusal remain separately unverified and are never claimed here.
 
-**Status: Step 8 of 12 - Current (`8`). Total 12 executable rows. Last row `12`. Rows 1-7 are Done.**
+**Status: Step 11 of 15 - Current (`11`). Total 15 executable rows. Last row `15`. Rows 1-10 are Done.**
 
 This branch is `implement/wt-12-cli-first`, based on target `30843c396c3db866c63e8c9ee5bc4e610738b91a`.
 It carries the committed governing corrected pin (owner `design.md` and
@@ -15,8 +15,10 @@ It carries the committed governing corrected pin (owner `design.md` and
 checklist. Row 2 adds the flag-free `start` command and the reused stop outcome. Row 3 adds the
 attach-only MCP client. Row 4 makes `pair` attach-only and removes the client launch seam. Row 5
 aligns the README setup and lifecycle text with that behavior. Row 6 aligns the installed `proceed`
-skill with the same lifecycle and truthful blocked-result guidance. No install, live host, broker,
-credential, Telegram, PR, merge, archive or publish work is in scope yet.
+skill with the same lifecycle and truthful blocked-result guidance. Row 8 independent review failed on
+two findings; row 9 corrects the state-mutation enrollment guard, row 10 corrects the stopped
+status/retry guidance, and row 11 is the affected-only independent recheck. No install, live host,
+broker, credential, Telegram, PR, merge, archive or publish work is in scope yet.
 
 ## Working rules
 
@@ -51,7 +53,7 @@ credential, Telegram, PR, merge, archive or publish work is in scope yet.
   - Evidence: governing corrected pin `31a36de873ae2e400476952db8ad97d269b3dfc8` (two files, 85
     insertions, 45 deletions). Pre-commit validation reported zero delta errors, with only this SE
     checklist's checkbox format outstanding. Post-checklist `openspec validate --strict` is recorded
-    at row 7 and row 10 rechecks it after archive.
+    at row 7 and row 13 rechecks it after archive.
 
 - [x] **2. Foreground flag-free start with reused graceful stop - Done**
   - Owner: SE. Prerequisite: 1.
@@ -288,24 +290,85 @@ credential, Telegram, PR, merge, archive or publish work is in scope yet.
     integration, renderer, preflight and managed checks, `npm pack`/install, and every CI job. This row
     proves portable unit and static results only and makes no runtime or installed claim.
 
-- [ ] **8. Independent review**
+- [x] **8. Independent review - Done (FAIL recorded)**
   - Owner: independent reviewer. Prerequisite: 7.
   - Action: review the integrated candidate against the governing delta. Trace each requirement group
     to its row and evidence. Confirm flag-free start, attach-only reuse, no spawn or takeover,
     fail-closed enrolled and uncertain ownership, and honest evidence limits. Route any code or test
     defect to its owner in the same change.
-  - Finish: independent review recorded on the exact candidate head.
+  - Finish: independent review recorded on the exact candidate head with its outcome.
+  - Evidence: FAIL on reviewed head `3c3a1ca578fe06e88ee78279298382ba23a7a08e`. Exact receipt:
+    - **F1 (binding gap).** Delta `Guarded enrollment and uncertain ownership fail closed` /
+      `Record absence does not bypass enrolled admission`: `src/state/store.js` `addOwner` via
+      `assertBrokerOwnershipAbsent` and `addOrigin` via `assertBrokerStopped` only inspect
+      `broker.lock`. Reuse the same guard before mutations; no credential or config write on
+      retained/unreadable enrollment evidence even without a record. Portable synthetic tests for
+      both; preserve ordinary never-enrolled POSIX/Windows behavior; only adjust other actual
+      mutation entry points if the exact accepted condition proves the same defect.
+    - **F2.** `src/cli/main.js` near L261: the shared status/retry error still instructs bare legacy
+      `serve` or automatic startup. Correct actionable safe-start wording to `proceed-mcp start`,
+      preserve the secure refusal, and add no duplicate unrelated prose.
 
-- [ ] **9. Declared spec author delta review**
-  - Owner: @product-manager (declared spec author) via CoS. SE records only. Prerequisite: 8 (order).
+- [x] **9. State mutation enrollment guard - Done**
+  - Owner: SE. Prerequisite: 8.
+  - Action: reuse the existing `assertNoEnrollmentEvidence` guard from `src/state/ownership.js` before
+    the `addOwner` and `addOrigin` mutations in `src/state/store.js`, so record absence never bypasses
+    retained or unobservable `enrollment.json`/`lifetime.lock`. No owner/origin credential or
+    configuration is written on that evidence. `init` stays unchanged because it already refuses
+    non-empty state before any write. Preserve ordinary never-enrolled POSIX and Windows behavior.
+  - Finish: both actual state-mutation entry points refuse before any credential or configuration
+    write on retained or unobservable enrollment evidence.
+  - Evidence: code commit `ace55189deb44d93520f494dbbbef7c390456df6` (3 files, +69/-1).
+    `src/state/ownership.js` exports the existing guard without changing its observation; `src/cli/
+    main.js` is untouched in this slice. `src/state/store.js` calls the guard in `assertBrokerStopped`
+    (origin) and `assertBrokerOwnershipAbsent` (owner). `tests/windows-storage-node-unit.test.mjs` adds
+    three synthetic portable cases: retained `lifetime.lock` and unobservable `enrollment.json`
+    (`EACCES`) block `addOwner`, and retained `enrollment.json` blocks `addOrigin`; each asserts
+    `STATE_ENROLLMENT_REFUSED` with no credential written and unchanged configuration. The existing
+    never-enrolled `WIN-ORDINARY` owner and `WIN-LEGACY` origin success cases still pass. `init`
+    behavior is unchanged.
+  - Unrun and unverified: live broker, real state directory beyond the maintained synthetic fixtures,
+    real Windows runtime.
+
+- [x] **10. Status and retry safe-start guidance - Done**
+  - Owner: SE. Prerequisite: 9.
+  - Action: correct the shared stopped-broker refusal in `src/cli/main.js` used by both `status` and
+    `retry` from bare legacy `serve` and automatic startup to the supported flag-free
+    `proceed-mcp start`. Keep the same `BROKER_UNAVAILABLE` secure refusal and one message.
+  - Finish: a stopped-state `status` or `retry` names only `proceed-mcp start`.
+  - Evidence: code commit `8c8bad13fb17d03903fdbc95d075875f6c8831cc` (2 files, +58/-1).
+    `src/cli/main.js` changes only the shared message. New `tests/status-retry-guidance-unit.test.mjs`
+    runs `status` and `retry` against real temporary stopped state and asserts exit 3, empty stdout,
+    the `proceed-mcp start` wording, and absence of `serve` or `automatically started startup` wording
+    for both commands. Affected units: `node --experimental-test-module-mocks --test
+    tests/windows-storage-node-unit.test.mjs tests/broker-enrollment-evidence-unit.test.mjs
+    tests/status-retry-guidance-unit.test.mjs` reported 92 pass, 0 fail;
+    `tests/foreground-start-unit.test.mjs` reported 9 pass, 0 fail. Static: `node scripts/build.mjs`
+    reported 59 production modules parsing and the bin target ready; `git diff --check` is clean;
+    `openspec validate recover-unreachable-broker-ownership --strict` reported the change valid, exit 0.
+    The pinned `prettier --check` remains unverified because this unit-only scope performs no install;
+    no Prettier binary is present, so `git diff --check` is an advisory proxy only.
+  - Unrun and unverified: live `status`/`retry` exchange against a real broker, installed package and
+    Windows runtime.
+
+- [ ] **11. Affected-only independent recheck - Current (`11`)**
+  - Owner: independent reviewer. Prerequisite: 10.
+  - Action: recheck the exact corrected candidate for F1 and F2 only. Confirm both mutations refuse on
+    retained and unobservable enrollment evidence without a record, and that stopped-state
+    `status`/`retry` name `proceed-mcp start` while keeping the secure refusal. Reuse the row-7
+    unaffected evidence for unchanged files. Record PASS or FAIL on the exact pushed head.
+  - Finish: independent recheck recorded on the exact corrected head.
+
+- [ ] **12. Declared spec author delta review**
+  - Owner: @product-manager (declared spec author) via CoS. SE records only. Prerequisite: 11.
   - Action: review, not repair, the committed governing delta against the approved CORE boundary. The
     delta repair is already complete in row 1, so confirm the archived delta preserves every baseline
     scenario and matches the fail-closed no-new-enrollment boundary. Record the review outcome.
   - Finish: the declared author's delta review is recorded on the exact candidate head.
   - Evidence: owner review note linked to the candidate head.
 
-- [ ] **10. Separately authorized archive and baseline reconciliation**
-  - Owner: SE, only under a separate explicit authorization. Prerequisite: 9.
+- [ ] **13. Separately authorized archive and baseline reconciliation**
+  - Owner: SE, only under a separate explicit authorization. Prerequisite: 12.
   - Action: run `openspec archive recover-unreachable-broker-ownership --yes` once, commit the merged
     baseline specs and the moved change folder with archived content unchanged, repair links only in
     live referring documents outside the archive, and update the final status and index in this PR. Do
@@ -314,15 +377,15 @@ credential, Telegram, PR, merge, archive or publish work is in scope yet.
   - Finish: archive applied and baseline reconciled, with `openspec validate --strict` clean.
   - Evidence: archive commit and validation output.
 
-- [ ] **11. One implementation PR**
-  - Owner: SE. Prerequisite: 7, 8, 9, 10.
+- [ ] **14. One implementation PR**
+  - Owner: SE. Prerequisite: 7, 11, 12, 13.
   - Action: open one implementation PR from `implement/wt-12-cli-first` to `main` carrying the verified
     implementation, the baseline reconciliation, the CLI archive and live link repairs. Keep it draft
     until ready and open no second PR.
   - Finish: one PR open with the exact reviewed head and evidence, and no merge.
 
-- [ ] **12. PR-triggered checks**
-  - Owner: SE and CI. Prerequisite: 11.
+- [ ] **15. PR-triggered checks**
+  - Owner: SE and CI. Prerequisite: 14.
   - Action: confirm the required PR checks on the exact pushed head and report their result. Do not
     merge without separate authorization and do not mark unrun checks passed.
   - Finish: required checks green on the exact head, or the exact blocker recorded.
@@ -339,9 +402,13 @@ unresolved and outside this change.
 
 ## Checks
 
-- Pre-merge for this change: row 7 maintained unit and static evidence on the integrated head. Row 8
-  independent review. Row 9 declared spec-author delta review. Row 10 `openspec validate --strict`
-  exits 0 after archive. Row 11 one PR. Row 12 PR checks green on the exact head.
+- Pre-merge for this change: row 7 maintained unit and static evidence on the integrated head for files
+  it covers, row 9 and row 10 affected portable unit and static evidence on the corrected candidate,
+  row 11 independent recheck, row 12 declared spec-author delta review, row 13
+  `openspec validate --strict` exits 0 after archive, row 14 one PR, row 15 PR checks green on the
+  exact head.
+- Reused evidence: the row-7 results remain valid for files rows 9-10 did not change. Rows 9-10 ran
+  only the affected portable units and static checks.
 - Required evidence is unit-only: Linux-runnable JavaScript/TypeScript units, source parse or build,
   and the declared format check. It does not prove installed first use, real Telegram delivery,
   real-client approval, physical reboot or Windows native runtime behavior.
@@ -357,9 +424,9 @@ unresolved and outside this change.
 ## Requirement traceability
 
 - `opencode-session-continuation`:
-  - `Explicit restart permits a fresh approval on the same configured state` -> rows 2, 7, 10.
-  - `Guarded enrollment and uncertain ownership fail closed` -> rows 2, 3. Refusal evidence only.
-  - `Automatic broker availability for normal MCP use` -> rows 2, 3, 4.
+  - `Explicit restart permits a fresh approval on the same configured state` -> rows 2, 7, 13.
+  - `Guarded enrollment and uncertain ownership fail closed` -> rows 2, 3, 9. Refusal evidence only.
+  - `Automatic broker availability for normal MCP use` -> rows 2, 3, 4, 10.
   - `Shared startup preserves exclusive ownership and client independence` -> rows 2, 3.
   - `Automatic startup preserves credential and readiness boundaries` -> rows 2, 3, 4, 5, 6.
   - `Provisioning and startup prevent token disclosure` -> rows 2, 3, 5.
@@ -376,8 +443,8 @@ unresolved and outside this change.
   `Complete first useful action from empty state` -> rows 2, 5.
 - `proceed-agent-guidance`: `First-use acceptance order` and
   `Actionable failures without unsupported promises` -> rows 5, 6.
-- Evidence for every group: row 7 unit and static on the candidate, row 8 independent review, and
-  row 10 validated archive.
+- Evidence for every group: rows 7, 9 and 10 unit and static on the candidate, row 11 independent
+  recheck, and row 13 validated archive.
 
 ## Actual and anticipated blockers
 
@@ -389,6 +456,9 @@ unresolved and outside this change.
   `main@30843c3`. The checklist source references do not assume it. The design owner should correct
   that reference before the code follows it. It blocks no checklist row and does not affect delta
   validation.
-- **Anticipated (later rows).** Archive (row 10) needs separate explicit authorization. Merge and npm
+- **Resolved at rows 9-10.** The row-8 F1 state-mutation enrollment guard and F2 status/retry
+  guidance findings are corrected on this branch, and the affected portable units and static checks
+  pass. Row 11 independently rechecks them.
+- **Anticipated (later rows).** Archive (row 13) needs separate explicit authorization. Merge and npm
   publication are out of scope.
 - No other blocker is known at preparation.
