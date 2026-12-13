@@ -7,13 +7,14 @@ explicitly authorized approval on the original waiting call without re-pairing. 
 saved-decision lookup or a replay is not the outcome. Physical-reboot startup and the unresolved
 abrupt-loss native refusal remain separately unverified and are never claimed here.
 
-**Status: Step 3 of 12 - Current (`3`). Total 12 executable rows. Last row `12`. Rows 1-2 are Done.**
+**Status: Step 4 of 12 - Current (`4`). Total 12 executable rows. Last row `12`. Rows 1-3 are Done.**
 
 This branch is `implement/wt-12-cli-first`, based on target `30843c396c3db866c63e8c9ee5bc4e610738b91a`.
 It carries the committed governing corrected pin (owner `design.md` and
 `specs/opencode-session-continuation/spec.md`, committed byte-exact at `31a36de8`) plus this
-checklist. Row 2 adds the flag-free `start` command and the reused stop outcome. No install, live
-host, broker, credential, Telegram, PR, merge, archive or publish work is in scope yet.
+checklist. Row 2 adds the flag-free `start` command and the reused stop outcome. Row 3 adds the
+attach-only MCP client. No install, live host, broker, credential, Telegram, PR, merge, archive or
+publish work is in scope yet.
 
 ## Working rules
 
@@ -95,7 +96,7 @@ host, broker, credential, Telegram, PR, merge, archive or publish work is in sco
     the installed package, Windows native runtime, physical reboot and the prior abrupt-loss defect.
     Spawn-based guard and lifecycle suites were not run under this unit-only scope.
 
-- [ ] **3. Attach-only MCP client - Current**
+- [x] **3. Attach-only MCP client - Done**
   - Owner: SE. Prerequisite: 2.
   - Action: make `mcp` in `src/mcp/server.js` attach-only. MCP initialization and tool listing do not
     wait for a broker. A broker-dependent call gets one original 150-second budget covering
@@ -111,9 +112,32 @@ host, broker, credential, Telegram, PR, merge, archive or publish work is in sco
     guidance on safe-stop absence. Never spawn, select a token source, or read a token.
   - Finish: MCP reuses a matching ready broker or returns bounded actionable failure without starting
     one.
-  - Evidence: existing unit tests.
+  - Evidence: code commit `5fd1fa3cad44abf3ec6efd377f088fe9ebf1215a` (10 files, +400/-156).
+    `src/cli/main.js` wires `mcp` to `awaitAttachableBroker`, removes its token-file option and launch
+    path, and leaves `pair` on its existing launch path for row 4. `src/mcp/execution.js` runs one
+    attach-only discovery per valid broker-dependent call before registration or business dispatch;
+    catalog, invalid arguments and cancelled calls never reach it. `src/broker/availability.js` adds
+    attach-only discovery: retained evidence, legacy, occupied, wrong-channel and uncertain results
+    refuse before local authority, a definite refusal returns `proceed-mcp start` guidance, and a
+    matching record is adopted only after the reused authenticated readiness envelope and final
+    record-stability check. `src/state/ownership.js` shares the read-only enrollment-evidence
+    observation, and `src/broker/startup-failure.js` maps the fixed start guidance. Units:
+    `node --experimental-test-module-mocks --test` over the 12 affected maintained files
+    (`authenticated-readiness-deadline`, `broker-enrollment-evidence-unit`,
+    `startup-token-environment`, `cold-start-credential-diagnostic`, `portable-wait-unit`,
+    `portable-execution-cancel`, `portable-registration-binding`, `harness-preparation-unit`,
+    `harness-channel-unit`, `concurrent-owner-adapters-unit`, `foreground-start-unit`,
+    `broker-stop-outcome-unit`) reported 248 pass, 0 fail. `node scripts/build.mjs` reported 59
+    production modules parsing and the bin target ready; `git diff --check` is clean. The pinned
+    `prettier --check` was not run because this unit-only scope performs no install; no Prettier
+    binary is present.
+  - Unrun and unverified: the real OpenCode adapter connection and TLS handshake, live broker
+    discovery and readiness, the installed package and Windows native behavior. A separate managed
+    `portable-mcp-catalog` run stopped at its Windows fixture ACL inspection before the adapter
+    started, so that check stays unverified on this host. `pair` still uses its existing launch path
+    until row 4.
 
-- [ ] **4. Attach-only pair client**
+- [ ] **4. Attach-only pair client - Current**
   - Owner: SE. Prerequisite: 2.
   - Action: `proceed-mcp pair` reuses the same attach-only discovery in `src/cli/main.js`, uses the
     control credential, and spends the remaining call budget on the existing `POST /v1/pairing`
