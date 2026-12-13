@@ -534,3 +534,44 @@ Windows state, journals, ownership records and local keys MUST use ordinary OS f
 - **AND** diagnostics do not claim that Proceed verified owner-only protection
 - **AND** Windows references to protected state, credentials or safe storage mean ordinary access and correctness, not owner-only admission
 - **AND** Windows file security remains the operator's responsibility. Proceed does not claim verified owner-only protection, encryption or resistance to local key theft or record tampering.
+
+### Requirement: Concurrent adapters share an owner without registration conflict
+
+The product MUST permit multiple authenticated adapters using the same configured owner to register and use the matching broker concurrently. Existing occupancy by that owner alone MUST NOT produce `OWNER_IN_USE` or require another owner. Each adapter MUST receive distinct registration authority limited to its own registration under that owner.
+
+#### Scenario: Registration preserves existing authority boundaries
+
+- **GIVEN** an authenticated adapter
+- **WHEN** it receives registration authority
+- **THEN** registration authority MUST NOT grant authority broader than the existing owner or substitute for private request capabilities, their bound transport principal or human decision authority.
+
+#### Scenario: Same-owner adapters complete independent approval interactions
+
+- **GIVEN** two authenticated adapters in different OpenCode directories using the same configured owner and broker
+- **WHEN** each registers, prepares its own request authority and makes a create-and-wait call
+- **THEN** both interactions can proceed concurrently without an owner-occupancy conflict or global queue
+- **AND** when the human resolves them in reverse order, each actual outcome returns only on its original invocation with its matching JSON-RPC request ID
+- **AND** each authorized caller can acknowledge its matching decision independently under the existing idempotent acknowledgement contract.
+
+#### Scenario: Registration authority does not grant sibling request access
+
+- **GIVEN** concurrent same-owner adapters with distinct registration authority
+- **WHEN** one presents only its registration authority or knows another request's identity or label
+- **THEN** it cannot retrieve, cancel or acknowledge that request without the matching request capability and bound transport principal
+- **AND** deliberate sharing of a valid request capability within its bound principal remains authorized under `Exact originating-session delivery`, without redirecting an existing waiting response.
+
+#### Scenario: Admission and owner isolation remain effective
+
+- **GIVEN** concurrent registration is available
+- **WHEN** a client lacks valid owner authentication or tries to use registration authority across owners
+- **THEN** access is denied without disclosing or changing another owner's registrations or requests
+- **AND** every connection, including reconnects, retains the existing authenticated confidential admission requirements.
+
+#### Scenario: Supported first use enables two adapters without extra owner setup
+
+- **GIVEN** an empty installation with no configuration, pairing, requests or decisions
+- **WHEN** the operator completes existing supported initialization, owner setup and credential supply, then runs `proceed-mcp start` in the foreground
+- **AND** the operator completes authorized private pairing against that ready broker and connects two normal MCP adapters for that owner to the same ready broker
+- **THEN** both can register and complete their first useful approval interaction through the existing prepare, wait and acknowledge path without an additional owner solely to avoid conflict
+- **AND** no manual stored-data editing is required
+- **AND** setup and registration alone create no request or approval, and registration does not establish pairing or human decision authority.
