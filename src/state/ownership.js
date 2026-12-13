@@ -85,7 +85,11 @@ async function assertRecordPath(lockFile, fail) {
 // adopted. This applies to every retained admission path, including legacy serving.
 const ENROLLMENT_EVIDENCE = ['enrollment.json', 'lifetime.lock'];
 
-async function assertNoEnrollmentEvidence(lockFile) {
+// Shared by startup admission and ordinary state-changing setup (`init` is
+// empty-state only; owner and origin mutation reuse this exact guard), so a
+// missing ownership record never bypasses retained or unobservable enrollment
+// evidence before a credential or configuration write.
+export async function assertNoEnrollmentEvidence(lockFile) {
   const directory = dirname(lockFile);
   for (const name of ENROLLMENT_EVIDENCE) {
     try {
