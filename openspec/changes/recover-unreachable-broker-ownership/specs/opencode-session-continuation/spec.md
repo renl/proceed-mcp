@@ -2,7 +2,7 @@
 
 ### Requirement: Explicit restart permits a fresh approval on the same configured state
 
-After a supported normal stop, the operator MUST be able to run `proceed-mcp start` again on supported Windows and Linux. The broker MUST use the same configured state, keys, credential selection and private pairing. No reinitialization, repair, credential change, rotation, re-pairing or stored-data migration is required. The same restart path applies after reboot only if the configured broker is safely stopped and existing admission checks permit startup. It does not recover ownership left uncertain by abrupt loss.
+On supported Windows and Linux, `proceed-mcp start` MUST work after a supported normal stop with the same state, keys, credential selection and private pairing. It MUST NOT require reinitialization, repair, credential change or rotation, re-pairing or migration. After reboot, this path applies only if the broker is safely stopped and existing admission checks permit startup. It does not recover ownership left uncertain by abrupt loss.
 
 #### Scenario: Complete a fresh approval after a normal stop
 
@@ -15,13 +15,14 @@ After a supported normal stop, the operator MUST be able to run `proceed-mcp sta
 
 ### Requirement: Guarded enrollment and uncertain ownership fail closed
 
-This change does not add Windows ownership enrollment, native lifetime-lock creation, retained-record replacement or a native prebuilt. Ordinary startup MUST NOT admit enrolled state, evidence of participating ownership or state whose enrollment or ownership cannot be verified. An enrolled broker MUST NOT run unless it verifies enrollment and holds the required OS lifetime lock for the exact state before journal access or polling and through complete drain or process termination. Existing enrollment MUST persist through clean stop and package replacement. Proceed MUST preserve uncertain ownership evidence. No unguarded fallback or same-state downgrade is permitted.
+Ordinary startup MUST refuse enrolled state, participating ownership or unverifiable enrollment or ownership. An enrolled broker MUST verify enrollment and hold the OS lifetime lock for that exact state before journal access or polling and through complete drain or process termination. Proceed MUST preserve enrollment through clean stop and package replacement. It MUST preserve uncertain ownership evidence and MUST NOT use an unguarded fallback or same-state downgrade.
 
 #### Scenario: Ordinary setup and startup do not enroll state
 
 - **GIVEN** fresh supported state or existing never-enrolled state that meets ordinary admission requirements
 - **WHEN** the operator runs `proceed-mcp start`
-- **THEN** Proceed applies ordinary non-enrolled admission and refusal rules without creating enrollment or requiring the native prebuilt
+- **THEN** Proceed applies ordinary non-enrolled admission and refusal rules without creating Windows ownership enrollment or adding or requiring a native prebuilt
+- **AND** this path neither creates a native lifetime lock nor replaces a retained ownership record to admit startup
 - **AND** installation, upgrade, clean stop and record absence do not prove fresh-state provenance or authorize enrollment of existing or adopted state.
 
 #### Scenario: Record absence does not bypass enrolled admission
@@ -44,13 +45,15 @@ This change does not add Windows ownership enrollment, native lifetime-lock crea
 
 ### Requirement: Automatic broker availability for normal MCP use
 
-On supported Windows and Linux, the exact flag-free command `proceed-mcp start` MUST run the configured secure broker in the foreground. Normal MCP clients and `proceed-mcp pair` MUST authenticate and reuse the matching ready broker within the original 150-second startup deadline or return actionable failure. They MUST NOT start a broker. A startup failure is not a human decision or confirmed delivery.
+On supported Windows and Linux, the exact flag-free command `proceed-mcp start` MUST run the configured secure broker in the foreground. Normal MCP clients and `proceed-mcp pair` MUST authenticate and reuse the matching ready broker within the original 150-second startup deadline or return actionable failure. They MUST NOT launch a broker, select a Telegram token source or read a Telegram token file. Startup failure MUST NOT count as a human decision or confirmed delivery.
 
-#### Scenario: Foreground start uses the configured broker
+#### Scenario: Start from a safely stopped configured broker
 
-- **GIVEN** supported setup has established state, a transport principal and credential selection
-- **WHEN** the operator runs `proceed-mcp start` on the supported Windows or Linux installation
-- **THEN** it runs the secure broker in the foreground on that configuration without creating substitute state, changing authority or selecting a fallback credential.
+- **GIVEN** protected initialized state, a configured transport principal, completed private pairing, an available supported credential source and no ownership record or conflicting listener
+- **WHEN** the operator runs `proceed-mcp start` on supported Windows or Linux and a configured adapter invokes the existing approval interaction
+- **THEN** `proceed-mcp start` runs the secure broker in the foreground on that configuration without creating substitute state, changing authority or selecting a fallback credential
+- **AND** broker-dependent calls proceed only after authenticated matching readiness within the original startup deadline
+- **AND** the paired human can resolve the request through the existing waiting-call interaction.
 
 #### Scenario: Clients require operator start when safely stopped
 
@@ -72,7 +75,27 @@ On supported Windows and Linux, the exact flag-free command `proceed-mcp start` 
 - **WHEN** the documented finite startup deadline is reached
 - **THEN** the operation ends with an actionable failure and no success, human approval or confirmed delivery
 - **AND** the original budget is not reset, is not used as the human decision deadline, and an ended wait cannot admit late work for that call
-- **AND** it neither launches a broker nor stops or changes an existing instance.
+- **AND** it neither launches a broker nor stops or changes an existing instance
+- **AND** any cleanup is limited to resources proven to belong to that attempt and not adopted by another client.
+
+#### Scenario: First broker-dependent MCP call reports a missing or malformed cold-start token file
+
+- **GIVEN** the configured broker is safely stopped, with no conflict or evidence requiring enrolled admission
+- **AND** the caller meets the other client prerequisites
+- **AND** the file that foreground start would select is missing, empty or malformed
+- **WHEN** the operator invokes `proceed_prepare_approval` as the first broker-dependent MCP call
+- **THEN** it returns `BROKER_UNAVAILABLE` with guidance to run `proceed-mcp start`, without diagnosing the token file or launching a broker
+- **AND** MCP initialization and tool listing remain available
+- **AND** the call does not prompt for a secret, disclose token values, local paths or raw output, send a Telegram question, create a request or return a human decision.
+
+#### Scenario: Pair reports a missing or malformed cold-start token file
+
+- **GIVEN** the configured broker is safely stopped, with no conflict or evidence requiring enrolled admission, including before initial pairing
+- **AND** the operator meets the other pairing-client prerequisites
+- **AND** the file that foreground start would select is missing, empty or malformed
+- **WHEN** the operator invokes `proceed-mcp pair`
+- **THEN** it fails with `BROKER_UNAVAILABLE` and guidance to run `proceed-mcp start`, without diagnosing the token file, launching a broker or issuing a pairing code
+- **AND** the command does not prompt for a secret, disclose token values, local paths or raw output, send a Telegram question, create an approval request or return a human decision.
 
 #### Scenario: Foreground start reports a missing or malformed selected token file
 
@@ -80,23 +103,36 @@ On supported Windows and Linux, the exact flag-free command `proceed-mcp start` 
 - **WHEN** the operator runs `proceed-mcp start`
 - **THEN** startup fails and directs the operator to use the private prompt in `proceed-mcp telegram provision` in a trusted, unrecorded terminal, with `--token-stdin` only for trusted nonterminal input
 - **AND** for a missing file it directs provisioning at the selected destination, with `--telegram-token-file` if the selection was explicit
-- **AND** for an existing empty or malformed file it directs the operator to leave it untouched, provision a new safe path with `--telegram-token-file`, and explicitly select that new path for the next start
-- **AND** it suggests privately supplying `PROCEED_TELEGRAM_BOT_TOKEN` for the next start only if no explicit file was selected
+- **AND** it explains that provisioning only creates new files. For an existing empty or malformed file it directs the operator to leave it untouched, provision a new safe path with `--telegram-token-file`, and explicitly select that path for the next start
+- **AND** it suggests privately supplying `PROCEED_TELEGRAM_BOT_TOKEN` through the trusted broker launch environment for the next start only if no explicit file was selected
 - **AND** it does not reveal token values, local paths or raw output
 - **AND** it does not prompt for a secret, switch sources, expose private data, issue a pairing code, send a Telegram question, create a request or return a human decision.
 
-#### Scenario: Credential guidance cannot override reuse or refusal
+#### Scenario: Authenticated matching reuse takes precedence over a credential report
 
-- **GIVEN** a credential issue is present
-- **WHEN** a normal client verifies matching authenticated readiness or must refuse for identity, configuration, conflict or cancellation
-- **THEN** it uses the verified broker or returns the applicable refusal, and does not replace that result with a credential diagnostic
-- **AND** foreground start reports state, configuration or ownership refusal without masking it with credential-repair guidance.
+- **GIVEN** a potential credential issue for a fresh foreground start
+- **WHEN** a normal client verifies matching authenticated readiness before the original deadline
+- **THEN** it reuses that broker without checking the token source or returning a credential-repair diagnostic.
+
+#### Scenario: A fail-closed result takes precedence over a credential report
+
+- **GIVEN** a potential credential issue for a fresh foreground start
+- **WHEN** a client must refuse because of identity, configuration or conflict, or cancellation wins before a result
+- **THEN** the client returns that result without masking it with a credential diagnostic
+- **AND** foreground start reports an applicable state, configuration or ownership refusal ahead of credential-repair guidance.
+
+#### Scenario: No valid credential report arrives in time
+
+- **GIVEN** attach-only discovery is waiting for matching authenticated readiness, with no more specific failure
+- **WHEN** matching readiness does not arrive before the original deadline
+- **THEN** the operation returns `BROKER_STARTUP_TIMEOUT` with the existing readiness-timeout guidance
+- **AND** no credential report, including a late or unrelated diagnostic, interrupts discovery, resets the deadline or admits work after the wait ends.
 
 ### Requirement: Shared startup preserves exclusive ownership and client independence
 
-Startup MUST preserve at most one broker and one Telegram update poller per configured state, including concurrent broker starts. Closing one adapter MUST NOT stop the broker. The product MUST document the foreground broker's lifetime and supported clean stop. It MUST NOT kill an unrelated process or replace, delete or take over uncertain ownership.
+Startup MUST allow at most one broker and one Telegram update poller per configured state, even during concurrent starts. Closing an adapter MUST NOT stop the broker. Proceed MUST document foreground lifetime and clean stop. It MUST NOT kill unrelated processes or replace, delete or take over uncertain ownership.
 
-Exclusivity does not limit adapter occupancy. Multiple authenticated adapters for the same configured owner MUST be able to share the matching ready broker with independent registration lifetimes.
+Multiple authenticated adapters for the same configured owner MUST be able to share the matching ready broker with independent registration lifetimes.
 
 #### Scenario: Normal stop releases only the broker's own ownership
 
@@ -111,12 +147,12 @@ Exclusivity does not limit adapter occupancy. Multiple authenticated adapters fo
 - **WHEN** drain or release cannot be confirmed
 - **THEN** Proceed reports an incomplete stop and does not remove or replace uncertain ownership.
 
-#### Scenario: Explicit starts contend while clients connect
+#### Scenario: Concurrent clients start against stopped state
 
 - **GIVEN** safely stopped configured state and multiple authorized MCP adapters
-- **WHEN** explicit broker starts contend for the same state, including through equivalent supported paths or different ports, and the adapters attempt to connect
+- **WHEN** adapters attempt to connect concurrently, including while explicit starts contend for the same state through equivalent supported paths or different ports
 - **THEN** at most one broker acquires ownership and opens the journal, and at most one Telegram update poller runs
-- **AND** successful clients authenticate the same matching ready broker, and unsuccessful clients return bounded failure without launching or displacing it.
+- **AND** successful clients authenticate the same matching ready broker, and clients that cannot establish readiness within the startup deadline fail without launching a broker, bypassing ownership, displacing the broker or corrupting state.
 
 #### Scenario: One client closes while another remains
 
@@ -136,7 +172,7 @@ Exclusivity does not limit adapter occupancy. Multiple authenticated adapters fo
 - **GIVEN** an unrelated listener, mismatched broker or ownership record whose safe reuse cannot be established
 - **WHEN** the operator starts the broker or an adapter attempts reuse
 - **THEN** Proceed reports the conflict or uncertain ownership with a safe next action
-- **AND** it does not equate an open port with authenticated readiness, kill the listener, change the ownership record, or modify the journal to bypass the conflict.
+- **AND** it does not equate an open port with authenticated readiness, kill the listener, remove or replace the ownership record, recover stale ownership or modify the journal to bypass the conflict.
 
 #### Scenario: A live holder is not displaced
 
@@ -147,11 +183,11 @@ Exclusivity does not limit adapter occupancy. Multiple authenticated adapters fo
 
 ### Requirement: Automatic startup preserves credential and readiness boundaries
 
-Foreground startup MUST support either a privately supplied environment token or an ordinary, separately provisioned plaintext file on Windows and POSIX. Validate only the selected source and do not fall back after failure. Only broker startup may load persisted contents. Reusing a matching healthy secure broker MUST NOT require a token source or credential-file read.
+Foreground startup MUST support a privately supplied environment token or a separate ordinary plaintext file on Windows and POSIX. It MUST validate only the selected source, without fallback. The operator MUST provision the file explicitly through installed Proceed. Only broker startup may load the persisted token. Reusing a matching healthy secure broker MUST NOT require a token source or credential-file read.
 
-#### Scenario: Explicitly provision the persisted startup token
+#### Scenario: Explicitly provision the automatic-startup token
 
-- **GIVEN** a clean installation and an operator choosing file mode
+- **GIVEN** a clean installation and an operator choosing file mode for foreground startup
 - **WHEN** the operator explicitly invokes installed Proceed and supplies the token through the private prompt or the explicitly selected nonterminal stdin route
 - **THEN** it is saved only in a separate plaintext file outside repositories, product state, package installation or prefix directories and harness configuration
 - **AND** provisioning does not echo it or expose it through arguments, outputs or logs
@@ -176,7 +212,7 @@ Foreground startup MUST support either a privately supplied environment token or
 
 #### Scenario: Cold startup uses a private environment token without a token file
 
-- **GIVEN** otherwise complete supported setup and no selected token file
+- **GIVEN** otherwise complete supported setup, safely stopped state and no token file or explicit file selection
 - **WHEN** the operator privately supplies a valid token to the trusted broker launch environment and runs `proceed-mcp start`
 - **THEN** the broker uses that token without requiring file provisioning
 - **AND** the product does not persist the token.
@@ -189,13 +225,13 @@ Foreground startup MUST support either a privately supplied environment token or
 - **AND** otherwise a nonempty value in the configured Telegram token environment variable (`PROCEED_TELEGRAM_BOT_TOKEN` by default) wins over the default file, and an absent or exactly empty value leaves the default-file route available
 - **AND** an unavailable, invalid or storage-separation-violating selected source fails without trying a lower-priority source.
 
-#### Scenario: A fresh harness reuses a broker using the configured credential
+#### Scenario: Fresh harness launch uses the configured credential
 
 - **GIVEN** completed setup and an unchanged usable plaintext credential on Windows or POSIX, with the broker safely stopped
 - **WHEN** the operator runs `proceed-mcp start` using the default credential or the same configured explicit path, and connects a fresh supported harness without a token in its environment or configuration
 - **THEN** the broker uses that credential without token re-entry or harness-specific secret handling
 - **AND** the adapter, TUI, readiness probes and metadata helpers do not load persisted token contents
-- **AND** another supported harness can reuse the same broker without provisioning the token again.
+- **AND** another supported harness can reuse the broker with the same configured state and credential selection without provisioning the token again.
 
 #### Scenario: Healthy reuse needs no credential access
 
@@ -233,9 +269,9 @@ Provisioning and startup MUST NOT disclose or persist the token outside its sele
 
 ### Requirement: Credential provisioning and loading fail closed
 
-Use ordinary OS file access for token provisioning and loading without token-specific protection admission, checks or repair. Enforce storage separation, exclusive create-only provisioning and valid selected-source loading. Fail with an actionable secret-free diagnostic. Do not bypass access denials, prompt during startup, obtain a secret from agent arguments, switch sources or mutate preexisting or uncertain objects. Clean up only objects proven to belong to the attempt.
+Provisioning and loading MUST use ordinary OS file access without token-specific protection admission, checks or repair. Proceed MUST enforce storage separation, exclusive creation and valid selected-source loading. Failures MUST give actionable, secret-free guidance without bypassing OS denial, prompting at startup, taking secrets from agent arguments or switching sources. Failures MUST preserve preexisting or uncertain objects. Cleanup MUST affect only objects proven to belong to the attempt.
 
-#### Scenario: Credential file is missing or unsafe
+#### Scenario: Automatic-startup credential is missing or unsafe
 
 - **GIVEN** the selected credential file is missing, empty, invalid, unreadable or violates required storage separation
 - **WHEN** provisioning or foreground credential loading is attempted
@@ -255,6 +291,7 @@ Use ordinary OS file access for token provisioning and loading without token-spe
 - **GIVEN** the documented Windows runtime, an absent separated token destination and sufficient ordinary OS access
 - **WHEN** the operator provisions a credential and a later cold broker start selects it
 - **THEN** both operations can succeed without token-specific ACL, owner, inheritance, exact-mode or local-fixed-NTFS protection admission, permission queries or repairs
+- **AND** refusing every Windows persisted-credential operation does not satisfy this requirement
 - **AND** no token-specific chmod repair or specially protected parent is required, and ordinary OS permissions, I/O errors and native permission prompts still apply
 - **AND** POSIX state, journal and local-key protection and both platforms' authentication and request-authority checks remain effective.
 
@@ -268,7 +305,7 @@ Use ordinary OS file access for token provisioning and loading without token-spe
 
 #### Scenario: Windows parent inheritance is unsafe
 
-- **GIVEN** an otherwise usable separated destination whose parent permits access by additional OS principals, including ordinary inherited Windows permissions or POSIX modes other than 0700/0600
+- **GIVEN** an otherwise usable separated default or explicit token destination whose parent permits access by additional OS principals, including ordinary inherited Windows permissions or POSIX modes other than 0700/0600
 - **WHEN** provisioning validates the destination or cold startup loads the selected file
 - **THEN** those permissions and differing ownership do not cause refusal or permission repair
 - **AND** no account-only inheritance or exact-mode prerequisite is imposed.
@@ -304,7 +341,9 @@ Use ordinary OS file access for token provisioning and loading without token-spe
 - **THEN** provisioning checks prerequisites, destination separation and absence, and usable private input before consuming token input
 - **AND** separation covers the eventual destination even if its parent is missing, and path resolution or redirection cannot bypass separation
 - **AND** file type, identity and write-completion checks prevent success for the wrong destination or an incomplete write
-- **AND** loading checks separation and selected-file validity without permission-protection snapshots, native handle pinning or a new hostile-local-mutation protection framework.
+- **AND** loading checks separation and selected-file validity without permission-protection snapshots, native handle pinning or a new hostile-local-mutation protection framework
+- **AND** the token-file policy does not weaken POSIX protection for approval state, journals, control and owner credentials, confidential-channel keys, operator keys or private request authority
+- **AND** Windows state and local keys still follow `Windows state and credential admission verifies required protection`. Both platforms retain authentication and request-authority checks.
 
 ### Requirement: Credential limitations and foreground compatibility remain explicit
 
@@ -425,12 +464,13 @@ An empty installation MUST be unpaired with no requests or decisions. Document i
 
 Explicit restart MUST preserve the same journal and pairing, ordinary journal validation and replay, expiry, polling cursor rules, durable identities, accepted decisions and delivery status. Restart MUST NOT resend calls that may have reached the earlier broker, replay an old outcome as a new approval, or grant authority. Existing principal and capability checks still govern explicit retrieval and acknowledgement.
 
-#### Scenario: Authorized retrieval remains available after explicit restart
+#### Scenario: Automatic startup recovers existing durable work
 
 - **GIVEN** safely stopped configured state containing pending requests and accepted decisions with retained request authority
 - **WHEN** the operator runs `proceed-mcp start` and an authorized caller explicitly retrieves or acknowledges existing work
 - **THEN** request identities, accepted outcomes, response text and delivery status remain available under the existing expiry and single-resolution rules
-- **AND** retrieval causes no new request, receipt, decision, automatic resumption or confirmed delivery, and acknowledgement keeps its existing effect only.
+- **AND** restart and retrieval cause no replacement request, duplicate decision, automatic resumption or confirmed delivery
+- **AND** retrieval creates no new receipt, and acknowledgement keeps its existing effect only.
 
 ### Requirement: First dual-channel action through supported setup
 
@@ -439,7 +479,7 @@ A clean installation MUST have no requests, decisions, pairing or configured har
 #### Scenario: Resolve the first request from an empty installation
 
 - **GIVEN** a clean installation and operator access to the documented prerequisites
-- **WHEN** the operator follows supported setup, explicitly starts the broker before pairing, connects a configured adapter to the ready broker and uses the existing waiting-call interaction
+- **WHEN** the operator follows supported setup, explicitly starts the broker before pairing, connects a configured adapter to the ready broker, prepares private request authority and uses that authority in the existing waiting-call interaction
 - **THEN** the first Proceed request is actionable in Telegram and the qualified trusted harness
 - **AND** an explicit valid harness Approve returns the matching approval on the active originating call without native permission bypass.
 
@@ -461,6 +501,7 @@ With documented prerequisites and ordinary OS file access, Windows setup MUST es
 - **AND** the operator runs `proceed-mcp start` with a valid token privately supplied to the broker environment and no explicit token-file selection or token file, then authorizes private pairing on that broker
 - **AND** a configured adapter uses `prepare_approval` and `request_approval` with the returned authority, and the paired human explicitly approves while the call remains active
 - **THEN** the waiting call returns the matching explicit approval
+- **AND** refusing every Windows operation does not satisfy this requirement
 - **AND** the product neither persists the token nor requires `doctor`, delivery retry, a proprietary host API or manual stored-data editing
 - **AND** setup and startup alone create no request or approval.
 
@@ -473,12 +514,12 @@ With documented prerequisites and ordinary OS file access, Windows setup MUST es
 
 ### Requirement: Windows state and credential admission verifies required protection
 
-Windows state, journal, ownership, control and owner credentials, confidential-channel keys and operator keys MUST use ordinary OS file access. Keep file correctness, existing broker locking, exclusion, liveness and supported recovery rules, authentication, TLS, network scope, principal and capability checks, and pairing authority. No new recovery path, automatic lock deletion or uncertain ownership takeover is permitted. POSIX state and key protections and the separate ordinary Telegram-token file policy remain unchanged.
+Windows state, journals, ownership records and local keys MUST use ordinary OS file access. Keep file correctness, broker locking, exclusion, liveness, supported recovery, authentication, TLS, network scope, principal and capability checks, and pairing authority. Proceed MUST NOT add a recovery path, delete locks automatically or take over uncertain ownership. POSIX state and key protections and the separate ordinary Telegram-token file policy remain unchanged.
 
 #### Scenario: Safe Windows storage is admitted
 
 - **GIVEN** ordinary OS access and the existing correctness and authority prerequisites are sufficient
-- **WHEN** supported initialization, startup or normal state, journal, ownership-record or local-key operations use that storage
+- **WHEN** supported initialization, startup or normal operations on state, journals, ownership records, control or owner credentials, confidential-channel keys or operator keys use that storage
 - **THEN** Proceed MUST NOT query, verify, require or repair ACLs, ownership, modes, inheritance, owner-only ancestry or local-fixed-NTFS protection as an admission prerequisite
 - **AND** no permission gate under another name, bypass flag, native helper, service, compiler or new protection framework is required or authorized for ordinary storage admission or private setup
 - **AND** authenticated local access remains required and local readiness alone does not prove Telegram availability, pairing, receipt or confirmed delivery.
@@ -490,5 +531,6 @@ Windows state, journal, ownership, control and owner credentials, confidential-c
 - **THEN** permissions or unavailable protection queries alone do not cause refusal, inspection or permission repair
 - **AND** file type, path identity, separation, no-overwrite, exclusive creation, atomicity, flush and journal integrity remain correctness checks, not permission gates
 - **AND** OS denial, I/O errors and other correctness or authority failures refuse without bypass or false success and with actionable secret-free diagnostics
+- **AND** diagnostics do not claim that Proceed verified owner-only protection
 - **AND** Windows references to protected state, credentials or safe storage mean ordinary access and correctness, not owner-only admission
 - **AND** Windows file security remains the operator's responsibility. Proceed does not claim verified owner-only protection, encryption or resistance to local key theft or record tampering.
