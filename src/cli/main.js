@@ -14,6 +14,7 @@ import {
   storageFailure,
 } from '../errors.js';
 import {
+  awaitAttachableBroker,
   awaitSecureAvailability,
   probeOccupancy,
   spawnDetachedBroker,
@@ -28,13 +29,11 @@ import { lifecycleEnvelopeProblem } from '../broker/lifecycle-envelope.js';
 import {
   credentialRepairGuidance,
   environmentCredentialGuidance,
-  startupToolFailure,
   ENVIRONMENT_CREDENTIAL_PROVENANCE,
 } from '../broker/startup-failure.js';
 import {
   createSecureLocalClient,
   secureExchange,
-  LocalRequestError,
   SecureChannelError,
 } from '../http/local-client.js';
 import { createToolExecutor } from '../mcp/execution.js';
@@ -81,7 +80,7 @@ const USAGE = [
   '  proceed-mcp serve [--state-dir <directory>] [--secure-local] [--telegram-token-file <absolute-file>]',
   '  proceed-mcp start',
   '  proceed-mcp pair [--state-dir <directory>] [--telegram-token-file <absolute-file>]',
-  '  proceed-mcp mcp --owner <owner_id> [--harness-id <harness_id>] [--state-dir <directory>] [--telegram-token-file <absolute-file>]',
+  '  proceed-mcp mcp --owner <owner_id> [--harness-id <harness_id>] [--state-dir <directory>]',
   '  proceed-mcp stop [--state-dir <directory>]',
   '  proceed-mcp status [--request <request_id>] [--json] [--state-dir <directory>]',
   '  proceed-mcp retry <request_id> [--state-dir <directory>]',
@@ -123,8 +122,9 @@ const USAGE = [
   'Client and transport timeouts limit how long a waiting call can wait, and a timeout does not cancel the durable request.',
   'A lost waiting call does not cancel the durable request.',
   'MCP Events are unsupported in this build, and automatic resumption after a timeout is unavailable.',
-  '`mcp` starts or reuses one shared local broker when the state is safely unowned; closing the',
-  'adapter never stops that broker. `stop` authenticates and matches the instance before a graceful stop.',
+  '`mcp` attaches to a secure broker; run `proceed-mcp start` first. MCP initialization and tool',
+  'listing remain available while no broker is running. Closing the adapter never stops the broker.',
+  '`stop` authenticates and matches the instance before a graceful stop.',
   '`doctor` is a documented target that this build does not implement.',
   '',
   'Exit codes: 0 completed, 2 invalid arguments or configuration, 3 unavailable prerequisite,',
@@ -253,7 +253,7 @@ function channelCliFailure(error) {
 
 function legacyUpgrade() {
   return blockedPrerequisite(
-    'the running broker uses the legacy local channel; stop it through its own Ctrl+C or operator interface, then restart with "serve --secure-local" or supply the token privately on the next automatic launch, or provision the token file for automatic startup (BROKER_INSTANCE_CONFLICT)',
+    'the running broker uses the legacy local channel; stop it through its own Ctrl+C or operator interface, then run "proceed-mcp start" with the configured private credential route (BROKER_INSTANCE_CONFLICT)',
     'BROKER_INSTANCE_CONFLICT',
   );
 }
@@ -270,30 +270,7 @@ async function secureRecordOrThrow(lockFile) {
   return record;
 }
 
-// Broker-dependent work waits for the one shared availability attempt; a failed
-// attempt becomes the documented tool-level prerequisite rather than an approval
-// or a fabricated outcome. The CLI classification is kept on the local error so
-// the adapter's fixed mapping still publishes the safe command template; the
-// underlying exception, child or TLS text is never forwarded. The parent's own
-// explicit-file selection travels on the error, so the fixed credential guidance
-// is conditional without the adapter inspecting the file.
-function gateClient(client, availability, { explicitFile = false } = {}) {
-  return {
-    async request(...args) {
-      try {
-        await availability;
-      } catch (error) {
-        throw new LocalRequestError(
-          error?.code ?? 'BROKER_UNAVAILABLE',
-          startupToolFailure(error, { explicitFile }).message,
-          { explicitFile, credentialProvenance: error?.credentialProvenance ?? null },
-        );
-      }
-      return client.request(...args);
-    },
-  };
-}
-
+// The installed broker entry point for the pair command's existing launch path.
 function packageEntryPoint() {
   const entry = process.argv[1];
   if (typeof entry === 'string' && entry !== '') return resolve(entry);
@@ -894,16 +871,14 @@ async function runPair(argv, { stdout, env }) {
 // Design section 3: one stdio MCP server for the operator-selected transport
 // principal. Only schema-2 owner state is read, and only that owner's protected
 // credential; no harness URL, password, host admission or proprietary metadata is
-// needed to serve the catalog, and stdout is left to protocol messages alone. Tool
-// execution uses that credential against the configured loopback broker port, so
-// preparation reserves real authority and the waiting call is bounded by its caller
-// rather than by a product-internal exchange deadline. One availability attempt
-// starts at adapter launch: it never blocks initialization or catalog traffic, and
-// broker-dependent calls await its shared result. The adapter passes only the
-// nonsecret credential path to a detached broker child; it never opens that file.
+// needed to serve the catalog, and stdout is left to protocol messages alone. The
+// adapter is attach-only: it never spawns a broker, selects a token source or reads
+// a token file. Initialization and tool listing wait for nothing, and each valid
+// broker-dependent call gets one original startup budget for attach-only discovery,
+// secure readiness and the final record check before it dispatches.
 async function runMcp(argv, { env }) {
   const { positionals, options } = parseArguments(argv, {
-    valueOptions: ['state-dir', 'owner', 'harness-id', TOKEN_FILE_OPTION],
+    valueOptions: ['state-dir', 'owner', 'harness-id'],
   });
   noPositionals(positionals, 'mcp');
   requireOptions(options, ['owner']);
@@ -917,11 +892,9 @@ async function runMcp(argv, { env }) {
     if (problem !== null) throw invalidArgument(problem);
   }
 
-  // The one availability attempt starts at adapter launch: prerequisites, launch
-  // and adoption all share this original budget.
-  const attemptStart = performance.now();
-  const { file, paths, config, credential } = await withinStartupBudget(attemptStart, async () => {
-    const { file } = tokenFileFrom(options, env);
+  // Broker-independent prerequisites are read once and stay bounded. They never
+  // start, select or read a Telegram credential.
+  const { paths, config, credential } = await withinStartupBudget(performance.now(), async () => {
     const paths = commandStatePaths(options, env);
     const config = await loadPortableConfiguration(paths);
     const ownerId = options.get('owner');
@@ -938,47 +911,31 @@ async function runMcp(argv, { env }) {
       paths.ownerCredentialFile(owner.owner_id),
       owner.owner_id,
     );
-    return { file, paths, config, credential };
+    return { paths, config, credential };
   });
-  const controller = new AbortController();
-  const availability = awaitSecureAvailability({
-    lockFile: paths.brokerLockFile,
-    port: config.broker.port,
-    token: credential,
-    budgetMs: remainingStartupBudget(attemptStart),
-    signal: controller.signal,
-    launch: ({ deadlineAt }) => launchAutomaticBroker({ paths, file, env, deadlineAt }),
-  });
-  // A failed attempt is reported through broker-dependent calls, never as a
-  // process crash during initialization.
-  availability.catch(() => {});
 
-  const client = gateClient(
-    createSecureLocalClient({
-      port: config.broker.port,
-      lockFile: paths.brokerLockFile,
-      token: credential,
-      // One construction-time snapshot of the remaining original startup budget:
-      // this long-lived adapter holds no per-command deadline, so recomputing a
-      // remainder per request would shrink toward zero and refuse a healthy exchange.
-      timeoutMs: remainingStartupBudget(attemptStart),
-    }),
-    availability,
-    { explicitFile: file !== undefined },
-  );
+  const client = createSecureLocalClient({
+    port: config.broker.port,
+    lockFile: paths.brokerLockFile,
+    token: credential,
+  });
   // The waiting call is caller-bounded: it installs no product-internal exchange
   // deadline, because one broker poll turnover is slower than an ordinary management
   // exchange and only the caller's own limits end the wait.
-  const waitClient = gateClient(
-    createSecureLocalClient({
-      port: config.broker.port,
+  const waitClient = createSecureLocalClient({
+    port: config.broker.port,
+    lockFile: paths.brokerLockFile,
+    token: credential,
+    mode: 'caller',
+  });
+  const ensureReady = (signal) =>
+    awaitAttachableBroker({
       lockFile: paths.brokerLockFile,
+      port: config.broker.port,
       token: credential,
-      mode: 'caller',
-    }),
-    availability,
-    { explicitFile: file !== undefined },
-  );
+      budgetMs: STARTUP_BUDGET_MS,
+      signal,
+    });
 
   // The executor owns this adapter's private registration: it is created lazily by
   // the first implemented call, renewed while the adapter lives, and released here.
@@ -989,6 +946,7 @@ async function runMcp(argv, { env }) {
     waitClient,
     registration: createRegistrationBinding({ client }),
     harnessId: harnessId ?? null,
+    ensureReady,
   });
   try {
     await runMcpServer({
@@ -997,14 +955,12 @@ async function runMcp(argv, { env }) {
       // executor selects eligibility, and the report never delays or repeats this result.
       onResultWritten: (message, response) => executor.reportWritten(response.result),
       onInputClosed: () => {
-        // EOF abandons discovery immediately; a launched detached candidate keeps
-        // its own finite startup responsibility.
-        controller.abort();
+        // EOF fences new work; an in-flight attach attempt is cancelled by its own
+        // invocation signal.
         void executor.close();
       },
     });
   } finally {
-    controller.abort();
     await executor.close();
   }
   return EXIT_CODE.OK;

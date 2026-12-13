@@ -35,6 +35,11 @@ mock.module('../src/broker/availability.js', {
       if (!scenario.reuse) await launch({ deadlineAt });
       return { instance: 'synthetic-instance' };
     },
+    async awaitAttachableBroker() {
+      scenario.attachCalls++;
+      if (scenario.attachError) throw scenario.attachError;
+      return { instance: 'synthetic-instance' };
+    },
   },
 });
 const store = await import('../src/state/store.js');
@@ -91,8 +96,11 @@ mock.module('../src/http/local-client.js', {
 // The server/executor are memory sinks. The real CLI gate still observes launch failures.
 mock.module('../src/mcp/execution.js', {
   namedExports: {
-    createToolExecutor: ({ client }) => ({
-      execute: () => client.request({}),
+    createToolExecutor: ({ client, ensureReady }) => ({
+      async execute() {
+        if (typeof ensureReady === 'function') await ensureReady(null);
+        return client.request({});
+      },
       close: async () => {},
     }),
   },
@@ -119,6 +127,8 @@ async function invoke(command, env = {}, options = [], settings = {}) {
     spawns: [],
     unrefs: 0,
     availability: 0,
+    attachCalls: 0,
+    attachError: null,
     defaultSelections: 0,
     fileReads: 0,
     ...settings,
@@ -199,7 +209,7 @@ function assertSpawn(result, mode, envToken) {
   return options.env;
 }
 
-for (const command of ['mcp', 'pair']) {
+for (const command of ['pair']) {
   test(`${command}: explicit file takes precedence even over invalid environment`, async () => {
     const result = await invoke(command, { [TOKEN]: `${CANARY}\n` }, [
       '--telegram-token-file',
@@ -288,6 +298,35 @@ for (const command of ['mcp', 'pair']) {
     }
   });
 }
+
+test('mcp: attaches without spawning, selecting a token source or reading a token file', async () => {
+  const result = await invoke('mcp', { [TOKEN]: CANARY }, []);
+  assert.equal(result.code, 0);
+  assert.equal(result.spawns.length, 0, 'the adapter never launches a broker');
+  assert.equal(result.availability, 0, 'the launch-capable discovery is not used');
+  assert.equal(result.attachCalls, 1, 'the broker-dependent call uses attach-only discovery');
+  assert.equal(result.defaultSelections, 0);
+  assert.equal(result.fileReads, 0, 'the adapter never loads token contents');
+});
+
+test('mcp: an environment token is neither selected nor validated', async () => {
+  for (const value of [CANARY, `${CANARY}\n`, ' '.repeat(4097)]) {
+    const result = await invoke('mcp', { [TOKEN]: value });
+    assert.equal(result.code, 0);
+    assert.equal(result.spawns.length, 0);
+    assert.equal(result.defaultSelections, 0);
+    assert.equal(result.fileReads, 0);
+    assert.equal(result.attachCalls, 1);
+  }
+});
+
+test('mcp: a token-file option is not part of the attach-only contract', async () => {
+  const result = await invoke('mcp', {}, ['--telegram-token-file', selectedFile]);
+  assert.equal(result.code, 2);
+  assert.equal(result.spawns.length, 0);
+  assert.equal(result.attachCalls, 0);
+  assert.equal(result.fileReads, 0);
+});
 
 test('file-mode spawn strips Windows token casing without changing caller environment', () => {
   scenario = { spawns: [], unrefs: 0 };

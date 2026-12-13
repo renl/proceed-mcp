@@ -1192,7 +1192,7 @@ try {
               assert.equal(refusal.code, 3);
               assert.ok(
                 refusal.output.includes('BROKER_INSTANCE_CONFLICT') &&
-                  refusal.output.includes('--secure-local'),
+                  refusal.output.includes('proceed-mcp start'),
               );
             }
             const adapter = c.start(['mcp', '--owner', 'alice'], { state: synthetic.path });
@@ -1210,7 +1210,7 @@ try {
             await c.progress('AUTO-LEGACY-MCP-UPGRADE-GUIDANCE');
             results.push({
               id: 'AUTO-LEGACY-MCP-UPGRADE-GUIDANCE',
-              status: JSON.stringify(outcome).includes('--secure-local') ? 'PASS' : 'FAIL',
+              status: JSON.stringify(outcome).includes('proceed-mcp start') ? 'PASS' : 'FAIL',
             });
             adapter.child.stdin.end();
             await c.finish(adapter, 10000);
@@ -1222,7 +1222,7 @@ try {
               'schema 1 receives no application or TLS authority',
             );
             assert.ok(
-              result.output.includes('--secure-local'),
+              result.output.includes('proceed-mcp start'),
               'upgrade offers operator stop/restart guidance',
             );
           }

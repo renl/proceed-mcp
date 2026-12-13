@@ -104,13 +104,18 @@ async function assertNoEnrollmentEvidence(lockFile) {
   }
 }
 
-// Read-only admission observation for the exact flag-free foreground start: it
-// sends no credential, creates nothing and grants nothing. Evidence and an existing
-// or uncertain record are classified before any credential advice, and the later
-// exclusive acquisition still races on the same record.
-export async function inspectOrdinaryStartAdmission(lockFile) {
+// Read-only admission observation shared by ordinary start and attach-only clients.
+// It sends no credential, creates nothing and grants nothing. Retained enrollment
+// evidence and an existing or uncertain record are classified before any record is
+// reused, and a later exclusive acquisition still races on the same record.
+export async function inspectReadOnlyAdmission(lockFile) {
   await assertNoEnrollmentEvidence(lockFile);
   return readSecureOwnership(lockFile);
+}
+
+// Ordinary start keeps its named entry point over the same read-only observation.
+export async function inspectOrdinaryStartAdmission(lockFile) {
+  return inspectReadOnlyAdmission(lockFile);
 }
 
 // Creates the ownership record with an exclusive create, so concurrent starts

@@ -13,7 +13,15 @@ const FAILURES = new Map([
     {
       code: 'BROKER_UNAVAILABLE',
       message:
-        'the local broker uses an unsupported local channel; stop it through its own Ctrl+C or operator interface, then restart it with "proceed-mcp serve --secure-local" or supply the token privately on the next automatic launch, or provision the automatic-startup token file',
+        'the configured local broker is not a matching secure instance; if a legacy broker is running, stop it through its own Ctrl+C or operator interface, then run "proceed-mcp start" with the configured private credential route. Otherwise leave the state and ownership record untouched (BROKER_INSTANCE_CONFLICT)',
+    },
+  ],
+  [
+    'BROKER_UNAVAILABLE',
+    {
+      code: 'BROKER_UNAVAILABLE',
+      message:
+        'no matching secure broker is available for this state directory; run "proceed-mcp start" in a foreground terminal, then retry. If a broker is already starting or stopping, wait for it to report readiness (BROKER_UNAVAILABLE)',
     },
   ],
   [

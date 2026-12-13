@@ -9,6 +9,7 @@
 // on the broker's bounded poll, claiming neither human presentation nor a returned write.
 import { LocalRequestError } from '../http/local-client.js';
 import { sessionProblem } from '../harness/identifiers.js';
+import { startupToolFailure } from '../broker/startup-failure.js';
 import { REGISTRATION_HEADER, RegistrationError } from './registration.js';
 import {
   CLIENT_REQUEST_ID_PATTERN,
@@ -66,6 +67,18 @@ function complete(value, isError) {
 }
 
 const invalid = (message) => complete(envelope('INVALID_ARGUMENT', message, false), true);
+
+// Attach-only discovery is a prerequisite, never an approval: its fixed
+// classification becomes the tool envelope, and no registration or business route
+// is dispatched when it refuses. The peer's raw text, paths and values are never
+// forwarded.
+function availabilityFailure(error) {
+  const failure = startupToolFailure(error);
+  return complete(
+    envelope(failure.code, failure.message, failure.code === 'BROKER_UNAVAILABLE'),
+    true,
+  );
+}
 
 // The one private fact that makes a result eligible for successful-write reporting:
 // it is this invocation's own terminal wait outcome, and it names the registration
@@ -464,7 +477,13 @@ function hold(ms, signals) {
   });
 }
 
-export function createToolExecutor({ client, waitClient, registration, harnessId = null }) {
+export function createToolExecutor({
+  client,
+  waitClient,
+  registration,
+  harnessId = null,
+  ensureReady = null,
+}) {
   // Ordinary broker exchanges are cancelled as one unit when the adapter closes;
   // the registration binding cancels its own lifecycle traffic, and both stay
   // inside the single shutdown budget.
@@ -695,6 +714,19 @@ export function createToolExecutor({ client, waitClient, registration, harnessId
 
     const signal = context?.signal ?? null;
     if (signal?.aborted === true) return abandoned();
+
+    // One attach-only discovery per valid broker-dependent call, before any
+    // registration or business dispatch. Catalog, invalid arguments and a cancelled
+    // call never reach the broker.
+    if (typeof ensureReady === 'function') {
+      try {
+        await ensureReady(signal);
+      } catch (error) {
+        if (signal?.aborted === true) return abandoned();
+        return availabilityFailure(error);
+      }
+      if (signal?.aborted === true) return abandoned();
+    }
 
     if (name === 'request_approval') return requestApproval(args, signal, context);
 

@@ -11,6 +11,7 @@ import { after, test } from 'node:test';
 
 const { inspectOrdinaryStartAdmission, acquireStateOwnership } =
   await import('../src/state/ownership.js');
+const { awaitAttachableBroker } = await import('../src/broker/availability.js');
 
 const scratch = resolve('.scratch/broker-enrollment-evidence');
 await mkdir(scratch, { recursive: true });
@@ -59,5 +60,21 @@ test('ENROLLMENT-EVIDENCE: an absent state directory is not treated as evidence'
   assert.deepEqual(
     await inspectOrdinaryStartAdmission(join(directory, 'absent-state', 'broker.lock')),
     { absent: true },
+  );
+});
+
+test('ENROLLMENT-EVIDENCE: attach-only discovery refuses without start guidance', async () => {
+  const directory = await mkdtemp(join(scratch, 'run-'));
+  directories.push(directory);
+  await writeFile(join(directory, 'enrollment.json'), '{}');
+  const lockFile = join(directory, 'broker.lock');
+
+  await assert.rejects(
+    awaitAttachableBroker({ lockFile, port: 1, token: 'synthetic-owner' }),
+    (error) => {
+      assert.equal(error.code, 'STATE_ENROLLMENT_REFUSED');
+      assert.equal(error.message.includes('proceed-mcp start'), false);
+      return true;
+    },
   );
 });

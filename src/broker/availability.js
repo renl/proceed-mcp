@@ -11,7 +11,7 @@ import { connect } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { blockedPrerequisite, storageFailure } from '../errors.js';
 import { SecureChannelError, secureExchange } from '../http/local-client.js';
-import { readSecureOwnership } from '../state/ownership.js';
+import { inspectReadOnlyAdmission, readSecureOwnership } from '../state/ownership.js';
 import { TELEGRAM_TOKEN_ENV } from '../config/portable-config.js';
 import { lifecycleEnvelopeProblem } from './lifecycle-envelope.js';
 
@@ -41,8 +41,18 @@ export function startupTimeout() {
 
 export function upgradeGuidance(message) {
   return blockedPrerequisite(
-    `${message}; stop that broker through its own Ctrl+C or operator interface, then restart it with "serve --secure-local" using its environment token, or provision the token file for automatic startup (BROKER_INSTANCE_CONFLICT)`,
+    `${message}; stop that broker through its own Ctrl+C or operator interface, then run "proceed-mcp start" with the configured private credential route (BROKER_INSTANCE_CONFLICT)`,
     'BROKER_INSTANCE_CONFLICT',
+  );
+}
+
+// A definite safe-stop absence is actionable, not a reason for a client to wait or
+// launch: the operator owns broker startup. The fixed wording names no path, value
+// or peer text.
+export function brokerStoppedGuidance() {
+  return blockedPrerequisite(
+    'no matching secure broker is running for this state directory; run "proceed-mcp start" in a foreground terminal, then retry (BROKER_UNAVAILABLE)',
+    'BROKER_UNAVAILABLE',
   );
 }
 
@@ -314,5 +324,66 @@ export async function awaitSecureAvailability({
     // Settlement, cancellation and expiry all release the receiver and channel; a
     // child that is still starting keeps its own finite startup responsibility.
     receiver?.release();
+  }
+}
+
+// Attach-only discovery for normal MCP clients and the pairing command. It never
+// launches a process, selects a token source or reads a token file. A safe-stop
+// absence becomes one actionable failure instead of a wait for a broker the client
+// may not start. Retained enrollment evidence, a legacy record, a wrong or
+// uncertain listener, and an unauthenticated channel are all refusals before any
+// local authority is sent. A record that proves secure readiness is adopted only
+// after the lifecycle envelope and the final stable-record check.
+export async function awaitAttachableBroker({
+  lockFile,
+  port,
+  token,
+  budgetMs = STARTUP_BUDGET_MS,
+  signal,
+} = {}) {
+  const deadline = performance.now() + budgetMs;
+  const remaining = () => deadline - performance.now();
+  // Cancellation and expiry are admission gates, not observations: neither may
+  // admit another read, probe or exchange after any awaited boundary.
+  const ensureActive = () => {
+    if (signal?.aborted === true) {
+      throw blockedPrerequisite('the startup attempt was cancelled', 'BROKER_UNAVAILABLE');
+    }
+    if (remaining() <= 0) throw startupTimeout();
+  };
+  for (;;) {
+    ensureActive();
+    // Retained enrollment or lifetime evidence is refusal evidence, observed by
+    // name only, before a safe-stop guidance could ever point at ordinary start.
+    const record = await inspectReadOnlyAdmission(lockFile);
+    ensureActive();
+    if (record.absent === true) {
+      const probe = await probeOccupancy(port, {
+        timeoutMs: Math.min(PROBE_TIMEOUT_MS, Math.max(1, remaining())),
+      });
+      ensureActive();
+      // Only a definite refusal is a safe-stop absence. An open port without a
+      // matching record is an unrelated listener, never a broker to adopt.
+      if (probe === 'refused') throw brokerStoppedGuidance();
+      if (probe === 'occupied') {
+        throw startupConflict(
+          'the configured port is occupied by a listener without a matching ownership record',
+        );
+      }
+    } else if (record.schemaVersion === 1) {
+      throw upgradeGuidance('the running broker uses the legacy local channel');
+    } else {
+      const result = await attemptReadiness(record, token, Math.max(1, remaining()), signal);
+      // Adoption is authority, not an observation: cancellation or expiry while
+      // readiness was pending is refused before the record is reused.
+      ensureActive();
+      if (result.state === 'ready') return result.record;
+    }
+    ensureActive();
+    try {
+      await delay(Math.min(PROBE_SPACING_MS, remaining()), { signal });
+    } catch {
+      throw blockedPrerequisite('the startup attempt was cancelled', 'BROKER_UNAVAILABLE');
+    }
   }
 }
