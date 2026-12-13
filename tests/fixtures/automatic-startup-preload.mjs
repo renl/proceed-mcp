@@ -128,6 +128,35 @@ let startupPhase = 'initial';
 const observedStartupPhase = (phase) => {
   if (process.argv[2] === 'serve' && FIXED_STARTUP_PHASES.has(phase)) startupPhase = phase;
 };
+// Existing handled CLI diagnostic boundary. The product reports a handled
+// CliError as one fixed `proceed-mcp: ...` diagnostic line, so the write passage
+// is the only test-local point that sees the class. Extract only an allowlisted
+// fixed code token already present in that line plus the observed startup phase;
+// never retain, publish or redirect the message, and let the write proceed
+// unchanged. A handled class without such a token is UNKNOWN.
+const stderrWrite = process.stderr.write.bind(process.stderr);
+let handledObserved = false;
+process.stderr.write = (chunk, ...args) => {
+  const text = String(chunk);
+  if (
+    process.argv[2] === 'serve' &&
+    !handledObserved &&
+    text.startsWith('proceed-mcp: ') &&
+    !text.includes('unexpected failure:')
+  ) {
+    handledObserved = true;
+    const candidate = [...text.matchAll(/\(([A-Z][A-Z0-9_]{2,})\)/g)]
+      .map((match) => match[1])
+      .find((value) => FIXED_ERROR_CODES.has(value));
+    record({
+      event: 'handled',
+      pid: process.pid,
+      code: fixedErrorCode(candidate),
+      phase: startupPhase,
+    });
+  }
+  return stderrWrite(chunk, ...args);
+};
 // Observe the process outcome only. The exit code is a fixed numeric CLI contract
 // value; a signal termination has no numeric code and is reported as UNKNOWN.
 process.once('exit', (code) =>

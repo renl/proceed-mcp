@@ -331,7 +331,7 @@ async function killObservedProcesses(directory) {
 }
 
 async function windowsInterruption() {
-  const pinnedPrebuilt = 'f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d';
+  const pinnedPrebuilt = '35f76a1b6d1a8706f4ea4211d0943782c38e55ff1d0e89503f42e9d90b5f054d';
   const prebuiltPath = 'prebuilds/win32-x64/proceed-ownership.node';
   const startedAt = performance.now();
   assert.equal(process.platform, 'win32', 'native Windows proof required');

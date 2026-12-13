@@ -111,6 +111,35 @@ const FIXED_STARTUP_PHASES = new Set([
   'journal-access',
   'ready-publication',
 ]);
+// The same closed handled-class set the test preload extracts at the existing
+// handled CLI diagnostic boundary. Only these tokens reach the sanitized
+// summary; any other value, or no token, is UNKNOWN.
+const FIXED_STARTUP_ERROR_CODES = new Set([
+  'BROKER_INSTANCE_CONFLICT',
+  'BROKER_RECOVERY_UNCERTAIN',
+  'BROKER_STARTUP_TIMEOUT',
+  'BROKER_UNAVAILABLE',
+  'INVALID_ARGUMENT',
+  'INVALID_NATIVE_LAUNCH_REQUEST',
+  'INVALID_PARTICIPATION_EVIDENCE',
+  'LIFETIME_LOCK_UNAVAILABLE',
+  'PREREQUISITE_UNAVAILABLE',
+  'PROTECTION_UNVERIFIED',
+  'STATE_NOT_OWNED',
+  'STORAGE_FAILURE',
+  'TELEGRAM_CREDENTIAL_UNAVAILABLE',
+  'EACCES',
+  'EBUSY',
+  'EEXIST',
+  'EIO',
+  'EISDIR',
+  'EMFILE',
+  'ENFILE',
+  'ENOENT',
+  'ENOSPC',
+  'ENOTDIR',
+  'EPERM',
+]);
 const outerTimer = setTimeout(() => {
   if (windowsInterruption) {
     // No enclosing container removes a namespace here. Kill only processes this
@@ -604,6 +633,21 @@ async function windowsInterruptionProof() {
         ? event.phase
         : 'UNKNOWN',
     );
+  // Existing handled class only: an allowlisted fixed code plus the observed
+  // startup phase for the exact owned successor, or UNKNOWN. No message, trace,
+  // stderr text, path or identifier is retained or published.
+  detail.successorHandledRefusals = afterCall
+    .filter((event) => event.event === 'handled' && successorPids.has(event.pid))
+    .map((event) => ({
+      code:
+        typeof event.code === 'string' && FIXED_STARTUP_ERROR_CODES.has(event.code)
+          ? event.code
+          : 'UNKNOWN',
+      phase:
+        typeof event.phase === 'string' && FIXED_STARTUP_PHASES.has(event.phase)
+          ? event.phase
+          : 'UNKNOWN',
+    }));
   detail.liveOwnedProcesses = new Set(
     afterCall
       .filter((event) => event.event === 'start')
