@@ -210,6 +210,7 @@ test('REPLACE-EXACT: one bound replacement keeps a record visible at the commit 
     expected: { ...expected, bytes: prior.bytes },
     exclusion: heldExclusion(paths),
     successor: successor(),
+    observedTargetIdentity: OBSERVED_IDENTITY,
     replacement,
   });
 
@@ -244,6 +245,7 @@ test('REPLACE-PRIOR: a commit-boundary refusal leaves the prior record and publi
       expected: { ...expected, bytes: prior.bytes },
       exclusion: heldExclusion(paths),
       successor: successor(),
+      observedTargetIdentity: OBSERVED_IDENTITY,
       assertAdmitted: () => {
         seen += 1;
         if (seen === 2) throw refusal;
@@ -272,6 +274,7 @@ test('REPLACE-DENY: a withdrawn call-bound grant submits nothing and preserves t
       expected: { ...expected, bytes: prior.bytes },
       exclusion: heldExclusion(paths),
       successor: successor(),
+      observedTargetIdentity: OBSERVED_IDENTITY,
       assertAdmitted: () => {
         order.push('sync');
       },
@@ -306,6 +309,7 @@ test('REPLACE-GRANT: the call-bound grant is the last await before the sync comm
     expected: { ...expected, bytes: prior.bytes },
     exclusion: heldExclusion(paths),
     successor: successor(),
+    observedTargetIdentity: OBSERVED_IDENTITY,
     assertAdmitted: () => {
       order.push('sync');
     },
@@ -335,6 +339,7 @@ test('REPLACE-LATE: a non-synchronous commit admission cannot submit the replace
       expected: { ...expected, bytes: prior.bytes },
       exclusion: heldExclusion(paths),
       successor: successor(),
+      observedTargetIdentity: OBSERVED_IDENTITY,
       assertAdmitted: () => {
         seen += 1;
         // The staging decision may be awaited, but a commit decision that returns a
@@ -367,6 +372,7 @@ test('REPLACE-CHANGE: a record changed after admission is refused and never reta
       expected: { ...expected, bytes: prior.bytes },
       exclusion: heldExclusion(paths),
       successor: successor(),
+      observedTargetIdentity: OBSERVED_IDENTITY,
       assertAdmitted: async () => {
         seen += 1;
         // The staging gate is asynchronous and precedes the commit: a record it
@@ -401,6 +407,7 @@ test('REPLACE-ABSENT: a record removed after admission is refused and never recr
       expected: { ...expected, bytes: prior.bytes },
       exclusion: heldExclusion(paths),
       successor: successor(),
+      observedTargetIdentity: OBSERVED_IDENTITY,
       assertAdmitted: async () => {
         seen += 1;
         if (seen === 1) await unlink(paths.brokerLockFile);
@@ -430,6 +437,7 @@ test('REPLACE-REFUSE: unheld exclusion and non-participating records refuse with
         expected: { ...expected, bytes: prior.bytes },
         exclusion: heldExclusion(paths, { closed: true }),
         successor: successor(),
+        observedTargetIdentity: OBSERVED_IDENTITY,
         replacement,
       }),
       { code: 'PROTECTION_UNVERIFIED' },
@@ -448,6 +456,7 @@ test('REPLACE-REFUSE: unheld exclusion and non-participating records refuse with
         expected: { ...expected, bytes: prior.bytes },
         exclusion: heldExclusion(paths, { generation: 'b2'.repeat(16) }),
         successor: successor(),
+        observedTargetIdentity: OBSERVED_IDENTITY,
         replacement,
       }),
       { code: 'PROTECTION_UNVERIFIED' },
@@ -466,6 +475,7 @@ test('REPLACE-REFUSE: unheld exclusion and non-participating records refuse with
         expected: { ...expected, bytes: legacy.bytes },
         exclusion: heldExclusion(paths),
         successor: successor(),
+        observedTargetIdentity: OBSERVED_IDENTITY,
         replacement,
       }),
       { code: 'BROKER_INSTANCE_CONFLICT' },
@@ -486,6 +496,7 @@ test('REPLACE-BOUND: a missing, failing or unpublished binding refuses without a
         expected: { ...expected, bytes: prior.bytes },
         exclusion: heldExclusion(paths),
         successor: successor(),
+        observedTargetIdentity: OBSERVED_IDENTITY,
       }),
       { code: 'LIFETIME_LOCK_UNAVAILABLE', exitCode: 3 },
     );
@@ -510,6 +521,7 @@ test('REPLACE-BOUND: a missing, failing or unpublished binding refuses without a
         expected: { ...expected, bytes: prior.bytes },
         exclusion: heldExclusion(paths),
         successor: successor(),
+        observedTargetIdentity: OBSERVED_IDENTITY,
         replacement,
       }),
       { code: 'BROKER_INSTANCE_CONFLICT' },
@@ -533,6 +545,7 @@ test('REPLACE-BOUND: a missing, failing or unpublished binding refuses without a
         expected: { ...expected, bytes: prior.bytes },
         exclusion: heldExclusion(paths),
         successor: successor(),
+        observedTargetIdentity: OBSERVED_IDENTITY,
         replacement,
       }),
       { code: 'STORAGE_FAILURE' },
@@ -558,6 +571,7 @@ test('REPLACE-IDENTITY: a same-byte swap of the observed record object is refuse
       expected: { ...expected, bytes: prior.bytes },
       exclusion: heldExclusion(paths),
       successor: successor(),
+      observedTargetIdentity: OBSERVED_IDENTITY,
       replacement,
     }),
     { code: 'BROKER_INSTANCE_CONFLICT' },
@@ -577,14 +591,52 @@ test('REPLACE-IDENTITY: a same-byte swap of the observed record object is refuse
   assert.equal(current.instance, prior.instance, 'no staging sibling is read as ownership');
 });
 
+test('REPLACE-IDENTITY-ATTEMPT: a same-byte swap before the child observation is refused as a conflict', async (t) => {
+  const paths = await freshState(t);
+  const prior = await retainedRecord(paths);
+  // The launching attempt observed OBSERVED_IDENTITY. Before the child's own
+  // post-admission observation, the record object is swapped for a different object
+  // with the same bytes, so the child reports the other identity.
+  const replacement = boundReplacement(paths, {
+    observedIdentity: { volumeSerial: OBSERVED_IDENTITY.volumeSerial, fileId: '5'.repeat(32) },
+  });
+
+  await assert.rejects(
+    replaceExactOwnershipRecord({
+      lockFile: paths.brokerLockFile,
+      expected: { ...expected, bytes: prior.bytes },
+      exclusion: heldExclusion(paths),
+      successor: successor(),
+      observedTargetIdentity: OBSERVED_IDENTITY,
+      replacement,
+    }),
+    { code: 'BROKER_INSTANCE_CONFLICT' },
+  );
+
+  assert.equal(replacement.observations.length, 1, 'the child rechecked the record object once');
+  assert.equal(replacement.calls.length, 0, 'the swapped object is refused before staging');
+  assert.ok(
+    (await readFile(paths.brokerLockFile)).equals(prior.bytes),
+    'the prior record is untouched',
+  );
+  assert.deepEqual(await stagingSiblings(paths), [], 'no successor is staged');
+  const current = await readParticipatingOwnership(paths.brokerLockFile, { expected });
+  assert.equal(current.instance, prior.instance, 'no staging sibling is read as ownership');
+});
+
 test('REPLACE-SOURCE: the ownership module commits only through the observed binding', async () => {
   const source = await readFile(new URL('../src/state/ownership.js', import.meta.url), 'utf8');
   assert.match(source, /replacement\.observe\(/, 'the attempt observes the exact record object');
   assert.match(source, /replacement\.replace\(/, 'the commit calls the bound replacement');
   assert.match(
     source,
-    /expectedTargetIdentity:\s*observed\.identity/,
-    'the observed record identity is bound into the commit request',
+    /observed\.identity\.volumeSerial !== observedTargetIdentity\.volumeSerial/,
+    'the child observation must match the launching attempt record identity',
+  );
+  assert.match(
+    source,
+    /expectedTargetIdentity:\s*observedTargetIdentity/,
+    'the attempt-observed record identity is bound into the commit request',
   );
   assert.doesNotMatch(source, /\brename\s*\(/, 'no pathname rename call is available');
   assert.doesNotMatch(

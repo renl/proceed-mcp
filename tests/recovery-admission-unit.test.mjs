@@ -25,6 +25,10 @@ const availabilitySource = readFileSync(
 );
 const RELEASE = '@meshimize/proceed-mcp@9.9.9';
 const token = 'SYNTHETIC_PRIVATE_CONTROL';
+const RECORD_IDENTITY = Object.freeze({
+  volumeSerial: '0'.repeat(16),
+  fileId: '4'.repeat(32),
+});
 const record = {
   schemaVersion: 3,
   path: '/synthetic/ownership',
@@ -64,11 +68,26 @@ const fake = {
   participating: [],
   participatingCosts: [],
   afterParticipating: null,
+  observeRetained: [],
+  retainedObservation: null,
   launches: [],
   recoveryLaunches: [],
   reads: [],
   delays: [],
   logs: [],
+  identityProblem(identity) {
+    if (identity === null || typeof identity !== 'object') {
+      return 'the identity must be an object';
+    }
+    if (typeof identity.volumeSerial !== 'string' || typeof identity.fileId !== 'string') {
+      return 'the identity must carry volumeSerial and fileId';
+    }
+    return null;
+  },
+  observeRetainedRecord({ lockFile, expected }) {
+    this.observeRetained.push({ lockFile, expected });
+    return { identity: this.retainedObservation ?? RECORD_IDENTITY, bytes: this.records[0].bytes };
+  },
   read(path) {
     this.reads.push(path);
     return this.records.length > 1 ? this.records.shift() : this.records[0];
@@ -138,6 +157,7 @@ const wrappers = {
     'export const PARTICIPATING_RELEASE = globalThis.__recoveryAdmission.RELEASE;',
     'export const readSecureOwnership = (...a) => globalThis.__recoveryAdmission.read(...a);',
     'export const readParticipatingOwnership = (...a) => globalThis.__recoveryAdmission.readParticipating(...a);',
+    'export const ownershipIdentityProblem = (...a) => globalThis.__recoveryAdmission.identityProblem(...a);',
   ].join('\n'),
   client: [
     'export class SecureChannelError extends Error {',
@@ -195,6 +215,8 @@ beforeEach(() => {
   fake.participatingCosts = [];
   fake.afterParticipating = null;
   fake.participatingReads = 0;
+  fake.observeRetained = [];
+  fake.retainedObservation = null;
   fake.launches = [];
   fake.recoveryLaunches = [];
   fake.reads = [];
@@ -546,7 +568,11 @@ test('a live holder reporting not-ready is waited on, never displaced', async ()
 test('a definite refusal launches exactly one effect-bound recovery candidate', async () => {
   fake.exchanges = ['unreachable', 'ready'];
   fake.probes = ['refused'];
-  const adopted = await call({ admitRetainedRecovery: true, launchRecovery: recoveryRecorder() });
+  const adopted = await call({
+    admitRetainedRecovery: true,
+    launchRecovery: recoveryRecorder(),
+    observeRetainedRecord: (args) => fake.observeRetainedRecord(args),
+  });
   assert.equal(adopted, record);
   assert.equal(fake.recoveryLaunches.length, 1, 'exactly one recovery candidate');
   const launched = fake.recoveryLaunches[0];
@@ -556,6 +582,24 @@ test('a definite refusal launches exactly one effect-bound recovery candidate', 
     launched.recovery.observation,
     createHash('sha256').update(record.bytes).digest('hex'),
     'the candidate is bound to the exact observed record digest',
+  );
+  assert.deepEqual(
+    launched.recovery.identity,
+    RECORD_IDENTITY,
+    'the candidate is bound to the attempt-observed native record identity',
+  );
+  assert.deepEqual(
+    fake.observeRetained,
+    [
+      {
+        lockFile: record.path,
+        expected: {
+          bytes: record.bytes,
+          state_identity: record.participation.state_identity,
+        },
+      },
+    ],
+    'the launch is bound to the attempt observation of the exact record object',
   );
   assert.equal(launched.claim.closed, true, 'settlement closes the shared cell');
   assert.equal(launched.claim.released, true, 'settlement releases the per-attempt mapping');
@@ -570,6 +614,7 @@ test('a parent cancellation closes the shared cell before any effect', async () 
       admitRetainedRecovery: true,
       signal: controller.signal,
       launchRecovery: recoveryRecorder(() => controller.abort()),
+      observeRetainedRecord: (args) => fake.observeRetainedRecord(args),
     }),
     (error) => error.code === 'BROKER_UNAVAILABLE',
   );
@@ -593,6 +638,7 @@ test('a submitted replacement with unknown outcome reports uncertainty and never
         // its outcome is now unknown to the parent.
         claim.claimed.replacement = true;
       }),
+      observeRetainedRecord: (args) => fake.observeRetainedRecord(args),
     }),
     (error) => {
       assert.equal(error.code, 'BROKER_UNAVAILABLE');
@@ -620,7 +666,12 @@ test('a slow exact-child launch cannot delay settlement and a late completion ca
   // The attempt settles at its original deadline while the launch is still
   // pending: the slow launch never holds the parent's settlement boundary.
   await assert.rejects(
-    call({ admitRetainedRecovery: true, budgetMs: 150, launchRecovery }),
+    call({
+      admitRetainedRecovery: true,
+      budgetMs: 150,
+      launchRecovery,
+      observeRetainedRecord: (args) => fake.observeRetainedRecord(args),
+    }),
     (error) => error.code === 'BROKER_STARTUP_TIMEOUT',
   );
   const launched = fake.recoveryLaunches[0];

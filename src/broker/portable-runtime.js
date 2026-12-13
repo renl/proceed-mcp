@@ -15,11 +15,12 @@ import { admitBrokerEnrollment } from '../state/enrollment.js';
 import { readOwnerCredential } from '../state/owner-credentials.js';
 import {
   acquireStateOwnership,
+  ownershipIdentityProblem,
   readParticipatingOwnership,
   replaceExactOwnershipRecord,
 } from '../state/ownership.js';
 import { verifyOwnerOnly } from '../state/protection.js';
-import { startupTimeout, RECOVERY_OBSERVATION_PATTERN } from './availability.js';
+import { startupTimeout, RECOVERY_DIGEST_PATTERN } from './availability.js';
 import { startExpirySchedule } from './expiry-schedule.js';
 import { createPortableBroker } from './portable.js';
 import { createPortableServer } from './portable-server.js';
@@ -197,16 +198,19 @@ export async function startPortableRuntime({
       }
       if (
         typeof recovery.observation !== 'string' ||
-        !RECOVERY_OBSERVATION_PATTERN.test(recovery.observation)
+        !RECOVERY_DIGEST_PATTERN.test(recovery.observation) ||
+        ownershipIdentityProblem(recovery.identity, 'recovery observation') !== null
       ) {
         throw blockedPrerequisite(
-          'the retained-record recovery observation bound to this attempt is missing or malformed; enrolled recovery is refused (BROKER_INSTANCE_CONFLICT)',
+          'the retained-record recovery observation and record identity bound to this attempt are missing or malformed; enrolled recovery is refused (BROKER_INSTANCE_CONFLICT)',
           'BROKER_INSTANCE_CONFLICT',
         );
       }
       // Bind the exact retained observation to this child. The launching attempt
-      // sent only the digest of the record it verified; the child must observe the
-      // same bytes again and never retarget to a changed or newer record.
+      // sent the digest of the record it verified and that record object's native
+      // identity; the child must observe the same bytes and identity again and never
+      // retarget to a changed or newer record. A same-byte swap between the attempt's
+      // observation and this one refuses, and the commit binds the conveyed identity.
       const retained = await readParticipatingOwnership(paths.brokerLockFile, {
         expected: {
           generation: enrollment.session.generation,
@@ -244,6 +248,10 @@ export async function startPortableRuntime({
           channel,
           participation,
         },
+        // The identity the launching attempt observed is bound through the commit.
+        // The child's own observation must match it; the commit binds it, so a
+        // same-byte swap after the attempt's observation refuses.
+        observedTargetIdentity: recovery.identity,
         // The original startup deadline remains the local synchronous gate before
         // staging. The synchronous shared-cell claim is taken after the final prior
         // record verification and immediately before the effect, so a cancelled or

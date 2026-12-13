@@ -132,7 +132,8 @@ globalThis.__ordinaryExchange = fake;
 
 const wrappers = {
   ownership:
-    'export const readSecureOwnership = (...a) => globalThis.__ordinaryExchange.read(...a);',
+    'export const readSecureOwnership = (...a) => globalThis.__ordinaryExchange.read(...a);' +
+    'export const observeExactOwnershipRecord = async () => { throw new Error("unexpected recovery observation"); };',
   credentials:
     'export const readLocalCredential = async () => globalThis.__ordinaryExchange.credential();',
   store: [

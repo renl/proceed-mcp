@@ -14,6 +14,7 @@ import { blockedPrerequisite, storageFailure } from '../errors.js';
 import { SecureChannelError, secureExchange } from '../http/local-client.js';
 import {
   PARTICIPATING_RELEASE,
+  ownershipIdentityProblem,
   readParticipatingOwnership,
   readSecureOwnership,
 } from '../state/ownership.js';
@@ -35,11 +36,33 @@ export const STARTUP_DEADLINE_ENV = 'PROCEED_STARTUP_DEADLINE_AT';
 // carries no handle, path or value, and nothing else is ever accepted on it.
 export const STARTUP_CREDENTIAL_REPORT = 'TELEGRAM_CREDENTIAL_UNAVAILABLE';
 // Private recovery propagation only: the lowercase SHA-256 digest of the exact
-// retained participating record this attempt observed. The child re-reads the
-// record and refuses unless its bytes match, so a changed record is never
-// retargeted and no record bytes, channel key or path travel in the environment.
+// retained participating record this attempt observed, followed by that record
+// object's native identity (volume serial and file id) from the same admitted
+// observation. The child re-reads the record, requires these exact bytes and this
+// identity, and binds the conveyed identity through the commit, so a changed record
+// or a same-byte swap of the object is never retargeted. No record bytes, channel
+// key or path travel in the environment.
 export const STARTUP_RECOVERY_OBSERVATION_ENV = 'PROCEED_RECOVERY_OBSERVATION';
-export const RECOVERY_OBSERVATION_PATTERN = /^[a-f0-9]{64}$/;
+export const RECOVERY_DIGEST_PATTERN = /^[a-f0-9]{64}$/;
+export const RECOVERY_OBSERVATION_PATTERN = /^[a-f0-9]{64}:[0-9a-f]{16}:[a-f0-9]{32}$/;
+
+// The private child value carries the digest and the attempt-observed native
+// record identity. A malformed context refuses recovery before any launch.
+export function formatRecoveryObservation(recovery) {
+  const observation = recovery?.observation;
+  const identityProblem = ownershipIdentityProblem(recovery?.identity, 'recovery record');
+  if (
+    typeof observation !== 'string' ||
+    !RECOVERY_DIGEST_PATTERN.test(observation) ||
+    identityProblem !== null
+  ) {
+    throw blockedPrerequisite(
+      'the retained-record recovery context is malformed; enrolled recovery is refused (BROKER_INSTANCE_CONFLICT)',
+      'BROKER_INSTANCE_CONFLICT',
+    );
+  }
+  return `${observation}:${recovery.identity.volumeSerial}:${recovery.identity.fileId}`;
+}
 
 export function startupConflict(message) {
   return blockedPrerequisite(`${message} (BROKER_INSTANCE_CONFLICT)`, 'BROKER_INSTANCE_CONFLICT');
@@ -187,7 +210,7 @@ export function automaticChildEnvironment({
     child[LAUNCH_ATTEMPT_ENV] = attempt;
   }
   if (recovery !== null && recovery !== undefined) {
-    child[STARTUP_RECOVERY_OBSERVATION_ENV] = recovery.observation;
+    child[STARTUP_RECOVERY_OBSERVATION_ENV] = formatRecoveryObservation(recovery);
   }
   return child;
 }
@@ -292,6 +315,7 @@ export async function awaitSecureAvailability({
   token,
   launch = null,
   launchRecovery = null,
+  observeRetainedRecord = null,
   budgetMs = STARTUP_BUDGET_MS,
   signal,
   logger = () => {},
@@ -469,7 +493,8 @@ export async function awaitSecureAvailability({
           record.schemaVersion === 3 &&
           !recoveryLaunched
         ) {
-          // Validate the retained participation exactly as before. A changed,
+          // Validate the retained participation exactly as before, then bind the
+          // launch to this attempt's exact record-object observation. A changed,
           // absent, mixed-release or downgraded record refuses with ownership
           // untouched.
           const retained = await readParticipatingOwnership(lockFile, {
@@ -491,8 +516,45 @@ export async function awaitSecureAvailability({
           });
           ensureActive();
           if (probe === 'refused') {
+            // Bind the launch to the exact record object this attempt observes. The
+            // native observation returns the same bytes and the record's object
+            // identity; the child must re-observe that identity, and the commit binds
+            // the identity conveyed here, so a same-byte swap after this observation
+            // refuses. The observer is required before the launch hook so the attempt
+            // binds the record object it actually observed.
+            if (typeof launchRecovery !== 'function') {
+              throw startupConflict(
+                'retained-record recovery requires an effect-bound exact-child launch; the retained ownership record is left untouched and recovery is refused',
+              );
+            }
+            if (typeof observeRetainedRecord !== 'function') {
+              throw startupConflict(
+                'retained-record recovery requires the attempt-bound native record observation; the retained ownership record is left untouched and recovery is refused',
+              );
+            }
+            const observed = await observeRetainedRecord({
+              lockFile,
+              expected: {
+                bytes: retained.bytes,
+                state_identity: retained.participation?.state_identity,
+              },
+            });
+            ensureActive();
+            if (
+              !Buffer.isBuffer(observed?.bytes) ||
+              !observed.bytes.equals(retained.bytes) ||
+              ownershipIdentityProblem(observed?.identity, 'observed recovery record') !== null
+            ) {
+              throw startupConflict(
+                'the retained ownership record changed during recovery admission; ownership is left untouched',
+              );
+            }
             startRecoveryCandidate('starting one recovery candidate for the retained record', {
-              observation: createHash('sha256').update(retained.bytes).digest('hex'),
+              observation: createHash('sha256').update(observed.bytes).digest('hex'),
+              identity: {
+                volumeSerial: observed.identity.volumeSerial,
+                fileId: observed.identity.fileId,
+              },
             });
           }
         }

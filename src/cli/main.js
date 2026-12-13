@@ -64,7 +64,7 @@ import { PROVISION_PROMPT, readTokenFromTerminal } from './terminal-input.js';
 import { readLocalCredential } from '../state/credentials.js';
 import { loadNativeOwnershipAdapter } from '../state/native-ownership.js';
 import { readOwnerCredential } from '../state/owner-credentials.js';
-import { readSecureOwnership } from '../state/ownership.js';
+import { observeExactOwnershipRecord, readSecureOwnership } from '../state/ownership.js';
 import { resolveStateDir, statePaths } from '../state/paths.js';
 import { addOrigin, addOwner, initializeState, loadPortableConfiguration } from '../state/store.js';
 import { createTelegramClient } from '../telegram/client.js';
@@ -152,9 +152,12 @@ function startupDeadlineFrom(env) {
 }
 
 // The automatic launcher binds one recovery attempt to the exact retained record
-// it observed. Only that record's lowercase SHA-256 digest travels: no record
-// bytes, channel key, pid or path. A missing or malformed value is a malformed
-// private input and refuses instead of falling back to ordinary startup.
+// it observed. The private value carries that record's lowercase SHA-256 digest and
+// the native volume-serial/file-ID identity from the same observation: no record
+// bytes, channel key or path. The child re-reads the record, requires those bytes
+// and that object identity, and binds the identity through the commit. A missing or
+// malformed value is a malformed private input and refuses instead of falling back
+// to ordinary startup.
 function recoveryObservationFrom(env) {
   const raw = env[STARTUP_RECOVERY_OBSERVATION_ENV];
   if (raw === undefined || raw === '') return null;
@@ -164,7 +167,8 @@ function recoveryObservationFrom(env) {
       'BROKER_INSTANCE_CONFLICT',
     );
   }
-  return raw;
+  const [observation, volumeSerial, fileId] = raw.split(':');
+  return { observation, identity: { volumeSerial, fileId } };
 }
 
 // The child reports at most one fixed classification over its private IPC
@@ -574,7 +578,11 @@ async function runServe(argv, { stdout, stderr, env }) {
       frame,
       now: () => process.hrtime.bigint(),
     });
-    recovery = { observation: recoveryObservation, replacement: nativeAdapter };
+    recovery = {
+      observation: recoveryObservation.observation,
+      identity: recoveryObservation.identity,
+      replacement: nativeAdapter,
+    };
   }
   let admission = null;
   if (launchAttempt !== null) {
@@ -1022,6 +1030,16 @@ async function runMcp(argv, { env }) {
           attempt,
           recovery,
           deadlineTicks,
+        }),
+      // The launching attempt observes the exact retained record object through the
+      // admitted native binding before it admits a recovery candidate. The observed
+      // identity and bytes travel with the private attempt and are bound at the
+      // commit, so a same-byte swap after this observation refuses.
+      observeRetainedRecord: ({ lockFile, expected }) =>
+        observeExactOwnershipRecord({
+          lockFile,
+          expected,
+          replacement: loadNativeOwnershipAdapter(),
         }),
     });
   const { availability, gateClient } = createAdoptionGate({

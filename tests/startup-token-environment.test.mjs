@@ -325,9 +325,10 @@ test('file-mode spawn strips Windows token casing without changing caller enviro
   }
 });
 
-test('a recovery launch binds the observed digest and one private attempt, replacing stale inputs', () => {
+test('a recovery launch binds the observed digest and native identity with one private attempt', () => {
   scenario = { spawns: [], unrefs: 0 };
   const observation = 'c'.repeat(64);
+  const identity = { volumeSerial: '0'.repeat(16), fileId: '9'.repeat(32) };
   const attempt = 'b'.repeat(32);
   const environment = {
     PROCEED_RECOVERY_OBSERVATION: 'd'.repeat(64),
@@ -343,11 +344,14 @@ test('a recovery launch binds the observed digest and one private attempt, repla
     environment,
     deadlineAt,
     attempt,
-    recovery: { observation },
+    recovery: { observation, identity },
   });
   assert.deepEqual(environment, before, 'the caller environment is never mutated');
   const child = scenario.spawns[0][2].env;
-  assert.equal(child.PROCEED_RECOVERY_OBSERVATION, observation);
+  assert.equal(
+    child.PROCEED_RECOVERY_OBSERVATION,
+    `${observation}:${identity.volumeSerial}:${identity.fileId}`,
+  );
   assert.equal(child.PROCEED_STARTUP_ATTEMPT, attempt);
   assert.equal(child.PROCEED_STARTUP_DEADLINE_AT, String(deadlineAt));
   assert.equal(child.UNIT_UNRELATED, 'retained');

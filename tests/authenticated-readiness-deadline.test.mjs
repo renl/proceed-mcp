@@ -132,6 +132,7 @@ const wrappers = {
   ownership:
     'export const readSecureOwnership = (...a) => globalThis.__readinessDeadlineUnit.read(...a);' +
     'export const readParticipatingOwnership = (...a) => globalThis.__readinessDeadlineUnit.readParticipating(...a);' +
+    'export const ownershipIdentityProblem = () => null;' +
     "export const PARTICIPATING_RELEASE = '@meshimize/proceed-mcp@0.0.0';",
   tls: 'export default { connect: (...a) => globalThis.__readinessDeadlineUnit.tls(...a) };',
   http: 'export default { Agent: globalThis.__readinessDeadlineUnit.Agent, request: (...a) => globalThis.__readinessDeadlineUnit.http(...a) };',

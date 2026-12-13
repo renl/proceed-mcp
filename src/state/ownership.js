@@ -19,7 +19,8 @@
 // through the bound native replacement boundary. That boundary re-opens the
 // verified state directory, requires its identity to equal the retained
 // enrollment identity, opens the target and staging names relative to that
-// directory handle, compares the exact prior bytes, renames by name within that
+// directory handle, compares the exact prior bytes and the launching attempt's
+// observed record-object identity, renames by name within that
 // handle and flushes the directory before reporting publication. No pathname
 // rename is used or available as a fallback: without the binding the replacement
 // refuses. The target is never unlinked first, staging siblings are never read as
@@ -130,6 +131,13 @@ function identityProblem(identity, label) {
     return `the participation ${label} object identity is invalid`;
   }
   return null;
+}
+
+// One identity shape rule for the launching attempt's observation, the recovery
+// child's recheck and the native commit. Callers pass a short label so a refusal
+// names the boundary without exposing any identity value.
+export function ownershipIdentityProblem(identity, label = 'ownership record') {
+  return identityProblem(identity, label);
 }
 
 // Schema 3 always carries the secure channel, so participation evidence without
@@ -350,20 +358,72 @@ function createOwnershipRelease(lockFile, contents, created) {
   };
 }
 
+// The launching attempt's exact observation of the retained record. The child
+// re-checks this identity and these bytes under the held exclusion, and the commit
+// binds the identity the attempt observed rather than a fresh post-admission
+// observation, so a same-byte swap of the record object between the two
+// observations is refused. This uses the admitted native observation only: no
+// path-stat approximation and no fallback when the binding is absent.
+export async function observeExactOwnershipRecord({ lockFile, expected, replacement } = {}) {
+  if (typeof lockFile !== 'string' || lockFile.trim() === '') {
+    throw invalidArgument('the ownership record path must be a non-empty path');
+  }
+  if (expected === null || typeof expected !== 'object' || !Buffer.isBuffer(expected.bytes)) {
+    throw invalidArgument(
+      'the exact retained ownership record bytes are required',
+      'INVALID_PARTICIPATION_EVIDENCE',
+    );
+  }
+  const stateProblem = identityProblem(expected.state_identity, 'state directory');
+  if (stateProblem !== null) {
+    throw invalidArgument(stateProblem, 'INVALID_PARTICIPATION_EVIDENCE');
+  }
+  if (
+    replacement === null ||
+    typeof replacement !== 'object' ||
+    typeof replacement.observe !== 'function'
+  ) {
+    throw blockedPrerequisite(
+      'the bound native ownership observation is required; enrolled recovery is refused without a pathname observation fallback (LIFETIME_LOCK_UNAVAILABLE)',
+      'LIFETIME_LOCK_UNAVAILABLE',
+    );
+  }
+  let observed;
+  try {
+    observed = observedTargetRecord(
+      await replacement.observe({
+        stateDir: dirname(lockFile),
+        targetName: basename(lockFile),
+        expectedDirectory: expected.state_identity,
+      }),
+    );
+  } catch (cause) {
+    if (cause?.name === 'CliError') throw cause;
+    throw replacementFailure(cause);
+  }
+  if (!observed.bytes.equals(expected.bytes)) {
+    throw conflictRecord(
+      'the retained ownership record changed before admission; recovery is refused and ownership is left untouched',
+    );
+  }
+  return observed;
+}
+
 // Row 7.1: stage a complete successor in a unique sibling and commit it only
 // through the caller-supplied bound replacement boundary. The boundary is the
 // admitted native operation that re-opens the verified state directory, requires
 // the retained directory identity, opens the target and staging names relative to
-// that directory handle, compares the exact prior bytes and the observed object
-// identity at the commit boundary, renames by name within the verified directory
-// and flushes that directory before reporting publication. This module never
-// renames by pathname and has no fallback: a missing binding refuses before
+// that directory handle, compares the exact prior bytes and the attempt-observed
+// object identity at the commit boundary, renames by name within the verified
+// directory and flushes that directory before reporting publication. This module
+// never renames by pathname and has no fallback: a missing binding refuses before
 // staging.
 export async function replaceExactOwnershipRecord({
   lockFile,
   expected,
   exclusion,
   successor,
+  observedTargetIdentity = null,
   assertAdmitted = null,
   submissionAdmission = null,
   claimCommit = null,
@@ -394,6 +454,13 @@ export async function replaceExactOwnershipRecord({
   const lockProblem = identityProblem(expected.lock_identity, 'stable lock');
   if (lockProblem !== null) {
     throw invalidArgument(lockProblem, 'INVALID_PARTICIPATION_EVIDENCE');
+  }
+  // The commit binds the identity the launching attempt observed, not a fresh
+  // post-admission observation. The exact-child recheck must equal it, so a
+  // same-byte swap between the two observations refuses before staging.
+  const observedProblem = identityProblem(observedTargetIdentity, 'observed ownership record');
+  if (observedProblem !== null) {
+    throw invalidArgument(observedProblem, 'INVALID_PARTICIPATION_EVIDENCE');
   }
   if (successor === null || typeof successor !== 'object' || Array.isArray(successor)) {
     throw invalidArgument('the successor ownership evidence is required');
@@ -455,12 +522,12 @@ export async function replaceExactOwnershipRecord({
     }
   }
 
-  // Row 16.3: observe the exact record object through the same admitted native
-  // boundary and bind its identity into the commit. The identity is captured before
-  // staging, so a same-byte swap of the observed object between this observation and
-  // the commit is refused even when the bytes still compare equal. The observation
-  // reads its own bytes; they must equal the retained bytes so the identity belongs
-  // to the verified record and not a different object.
+  // Row 16.3: recheck the exact record object the launching attempt observed. The
+  // child observation must report the same native identity and the retained bytes,
+  // so a same-byte swap of the record object between the attempt's admission
+  // observation and this post-admission observation is refused before staging. The
+  // commit below binds the attempt-observed identity, not this re-observation, so a
+  // swap between this observation and the commit is also refused.
   let observed;
   try {
     observed = observedTargetRecord(
@@ -477,6 +544,14 @@ export async function replaceExactOwnershipRecord({
   if (!observed.bytes.equals(expected.bytes)) {
     throw conflictRecord(
       'the retained ownership record changed before staging; replacement is refused and ownership is left untouched',
+    );
+  }
+  if (
+    observed.identity.volumeSerial !== observedTargetIdentity.volumeSerial ||
+    observed.identity.fileId !== observedTargetIdentity.fileId
+  ) {
+    throw conflictRecord(
+      'the retained ownership record object changed after this attempt observed it; replacement is refused and ownership is left untouched',
     );
   }
 
@@ -534,7 +609,7 @@ export async function replaceExactOwnershipRecord({
         stagedName: basename(staged),
         expectedDirectory: expected.state_identity,
         expectedTarget: expected.bytes,
-        expectedTargetIdentity: observed.identity,
+        expectedTargetIdentity: observedTargetIdentity,
       });
     } catch (cause) {
       throw replacementFailure(cause);

@@ -1132,6 +1132,7 @@ test('WIN-RECOVERY-REPLACE: a verified retained participating record is replaced
       claim,
       recovery: {
         observation: createHash('sha256').update(priorBytes).digest('hex'),
+        identity: OBSERVED_RECORD_IDENTITY,
         replacement,
       },
     });
@@ -1340,6 +1341,7 @@ test('WIN-ADMISSION: a delayed retained observation past the deadline cannot sub
         claim: syntheticClaim(),
         recovery: {
           observation: createHash('sha256').update(priorBytes).digest('hex'),
+          identity: OBSERVED_RECORD_IDENTITY,
           replacement,
         },
       }),
@@ -1386,6 +1388,7 @@ test('WIN-ADMISSION: a denied replacement grant leaves the prior record and star
         claim,
         recovery: {
           observation: createHash('sha256').update(priorBytes).digest('hex'),
+          identity: OBSERVED_RECORD_IDENTITY,
           replacement,
         },
       }),
@@ -1519,6 +1522,7 @@ test('WIN-ADMISSION: recovery without a call-bound admission refuses before read
         loadEnrollmentAdapter: () => syntheticLifetimeAdapter(),
         recovery: {
           observation: createHash('sha256').update(priorBytes).digest('hex'),
+          identity: OBSERVED_RECORD_IDENTITY,
           replacement,
         },
       }),
@@ -2234,6 +2238,7 @@ test('WIN-CLAIM-ORDER: a close before a claim and a close that wins the CAS both
             claim: child,
             recovery: {
               observation: createHash('sha256').update(priorBytes).digest('hex'),
+              identity: OBSERVED_RECORD_IDENTITY,
               replacement,
             },
           }),
