@@ -13,8 +13,7 @@ ordinary Windows-restart case, a real OpenCode client and the installed package 
 post-deploy owner obligations and are never counted as passed here. Delivery is one reviewed
 implementation PR containing the CLI archive, with no merge in this task.
 
-**Status: Step 20 of 28 - Current (`16.5` declared-author delta length correction; sole actionable row,
-ordered immediately ahead of blocked `16.2`).
+**Status: Step 21 of 28 - Current (`16.2`, blocked; remaining technical hold now that `16.5` is Done).
 `15.1` is now Done: the re-admitted artifact `prebuilds/win32-x64/proceed-ownership.node` at 81,920
 bytes and SHA-256 `35f76a1b6d1a8706f4ea4211d0943782c38e55ff1d0e89503f42e9d90b5f054d` loaded clean
 from its fixed installed-package path through the maintained loader under the staged official Node
@@ -30,19 +29,21 @@ stays Done at the source and focused-unit boundary after the attempt-bound ident
 launching MCP attempt now observes the exact retained record object, conveys its native identity with
 the verified bytes through the existing private recovery context, and the child requires and binds
 that identity at the commit, so a same-byte swap between the attempt observation and the child
-observation refuses. `16.2` remains the remaining blocked technical hold (step 21 of 28): the exact
-handled refusal class is still unverified and needs the separately authorized fixed-code-only native
-report, so no diagnostic run or product change was made here. `16.5` is the sole Current row and
-stands immediately ahead of `16.2`: the revised delta's requirement `Normal MCP use recovers enrolled
-ownership after interruption` is 659 characters, and `openspec validate
-recover-unreachable-broker-ownership --strict` exits 1 on the >500-character warning; repairing the
-length with no semantic change is authorized, only the declared Product author may edit the delta,
-and the correction does not wait for `16.2` runtime evidence. Total 28 executable rows; last row
-`21.1`.**
+observation refuses. `16.2` is again the sole Current row (step 21 of 28) and remains the remaining
+blocked technical hold: the exact handled refusal class is still unverified and needs the separately
+authorized fixed-code-only native report, so no diagnostic run or product change was made here. `16.5`
+is Done: the declared Product author shortened only the `Normal MCP use recovers enrolled ownership
+after interruption` requirement body to 500 ASCII characters with no semantic change, every scenario
+and all other requirements are unchanged, and `openspec validate
+recover-unreachable-broker-ownership --strict` now exits 0 with no >500-character warning (receipt in
+row 16.5). Total 28 executable rows; last row `21.1`.**
 Revised governing revision: `9a6c182a0f57175be14b98d80a44dda42f6a2f36` (the three owner edits to
 `proposal.md`, `design.md` and `specs/opencode-session-continuation/spec.md`), on the accepted
 plan-only revision `f788e9a74e836eed32c3d9b832ab96d2a9b7d070` and target ancestor
-`main@30843c396c3db866c63e8c9ee5bc4e610738b91a`. Rows 1.1-12.1 and 16.0 Done. Row `16.1` is
+`main@30843c396c3db866c63e8c9ee5bc4e610738b91a`. Current governing delta revision:
+`9e768edc4be32c1b0f1d1086550d31eaada1f95a` (row `16.5`, the nonmaterial authorized length-only
+correction to `specs/opencode-session-continuation/spec.md`; `proposal.md` and `design.md` remain as
+at `9a6c182`). Rows 1.1-12.1 and 16.0 Done. Row `16.1` is
 superseded and withdrawn: its retained-result acceptance is replaced by the new-approval outcome,
 and its crash and diagnostic evidence is retained as history only. Row `16.3` was reopened because
 its first-pass binding observed the record object only after admission, and the pinned `design.md`
@@ -52,13 +53,12 @@ and bytes through the native commit. The correction is now Done at the local sou
 boundary; its commit-side observation and focused unit result are retained and extended. Rows `13.1`,
 `14.1` and `15.1` were reopened because their recorded prebuilt and clean-load evidence covers the
 superseded native source. The `13.1` rebuild, the `14.1` re-admission and the `15.1` clean load are now
-Done for this source. The blocked step `16.2` remains unfinished and is the remaining technical hold:
-the authorized crash run's successor started once and failed at its last JS-observed
-`enrollment-access` boundary with exit 3, before the
-JS ownership-record open, journal open, readiness publication or polling. The new `16.5` row is
-independent of `16.2` and is the sole Current row because it is the only actionable required step and
-it blocks strict validation, `18.1` and the `19.1` archive gate; `16.2` returns as Current after
-`16.5` is Done. That pre-readiness failure,
+Done for this source. The blocked step `16.2` remains unfinished and is the remaining technical hold;
+with `16.5` Done it is again the sole Current row: the authorized crash run's successor started once
+and failed at its last JS-observed `enrollment-access` boundary with exit 3, before the
+JS ownership-record open, journal open, readiness publication or polling. Row `16.5` was independent
+of `16.2` and is now Done; it had blocked strict validation, `18.1` and the `19.1` archive gate, and
+that structural blocker is cleared. That pre-readiness failure,
 the `lifetime.lock` observer correction `3104ffb`, and the two diagnostic repetitions on `0816e03`
 and `5a0148b` remain valid evidence of the failure and are not rerun; no refusal class is claimed.
 Rows 16.4 (revised isolated new-approval proof), 17.1 (independent review), 18.1 (spec-author delta
@@ -1464,16 +1464,17 @@ before the claim invariants exist.
   `bfc40d8169e98ad94aa494368a1ab33f1357e82e`; this row does not prove native compile, load, a
   same-byte swap at runtime, recovery or restart. Blocker: none for this source row.
 
-- [ ] 16.5 [Current - sole actionable row, ordered immediately ahead of blocked 16.2] Correct the
-  revised delta requirement length without changing accepted semantics. Owner: the declared Product
-  author (`@product-manager`) via CoS; SE records only this checklist row and does not edit the
-  delta. Prerequisite: none material; this row is independent of the blocked `16.2` successor
+- [x] 16.5 [Done at `9e768edc4be32c1b0f1d1086550d31eaada1f95a`; was the sole actionable row ahead of
+  blocked 16.2] Correct the revised delta requirement length without changing accepted semantics.
+  Owner: the declared Product author (`@product-manager`) via CoS; SE records only this checklist row
+  and did not edit the delta. Prerequisite: none material; this row is independent of the blocked
+  `16.2` successor
   diagnosis and does not wait for `16.2` runtime evidence. It binds the exact governing revision
-  `9a6c182a0f57175be14b98d80a44dda42f6a2f36` and is the sole Current row because it is the only
-  actionable required step now and it is a real blocker for `18.1` and the `19.1` archive gate. Why
-  this order: `16.2` cannot advance without the separate fixed-code-only native authorization, while
-  this length correction is already authorized; the checklist keeps one actionable Current row and
-  returns to `16.2` as the remaining technical hold after this row is Done.
+  `9a6c182a0f57175be14b98d80a44dda42f6a2f36` and was the sole Current row because it was then the
+  only actionable required step and a real blocker for `18.1` and the `19.1` archive gate. Why this
+  order: `16.2` cannot advance without the separate fixed-code-only native authorization, while this
+  length correction was already authorized; the checklist kept one actionable Current row and returns
+  to `16.2` as the remaining technical hold now that this row is Done.
   Work: in `openspec/changes/recover-unreachable-broker-ownership/specs/opencode-session-continuation/spec.md`,
   shorten or split the ADDED requirement `Normal MCP use recovers enrolled ownership after
   interruption` body so it is at or under 500 characters. Preserve accepted semantics exactly: keep
@@ -1494,9 +1495,20 @@ before the claim invariants exist.
   obligations and scenario outcomes). Record the delta commit SHA and the validation result. This is
   the complete finish line; no separate review, approval or design-readiness gate is added. On Done,
   `16.2` returns as the sole Current row (blocked) and the remaining technical hold.
+  **Receipt (Done).** CoS relayed the declared Product author's no-semantic-change confirmation and
+  delivered the exact owner edit; SE committed it byte-for-byte unchanged as
+  `9e768edc4be32c1b0f1d1086550d31eaada1f95a` (one file, one changed line: the requirement body at
+  line 5, now 500 ASCII characters with none above U+007F, blob
+  `e474e673be0ab3a7d5e245b6b940611d292f4552`; every scenario and all other requirements are
+  byte-identical). Checks on that committed state: `openspec validate
+  recover-unreachable-broker-ownership --strict` (OpenSpec CLI 1.15.0) exits 0 with no
+  >500-character warning, and `git diff --check` exits 0. The structural delivery blocker for `18.1`
+  and the `19.1` archive gate is cleared with no semantic change. No source, test, native, runtime,
+  launch, install, broker, Telegram, credential, PR, archive, merge or publish action was taken.
 
-- [ ] 16.2 [blocked, not current; remaining technical hold] Trace and correct the enrolled successor admission
-  before readiness. Owner: SE. Prerequisite: 16.0. Sequence: `15.1` is Done on the re-admitted
+- [ ] 16.2 [Current - blocked; sole Current row, step 21 of 28; remaining technical hold] Trace and
+  correct the enrolled successor admission before readiness. Owner: SE. Prerequisite: 16.0. Sequence:
+  `15.1` is Done on the re-admitted
   rebuilt artifact, and row `16.3` completed the independent source
   safeguard and is Done. This blocked row is the remaining technical hold and stays unfinished because its
   source trace found no supported portable fix and the exact handled class needs separate
@@ -1723,8 +1735,8 @@ unchanged baseline behavior; they are not the recovery acceptance interaction.
   `35f76a1b6d1a8706f4ea4211d0943782c38e55ff1d0e89503f42e9d90b5f054d`. The `14.1` re-admission of
   those exact bytes is Done with no manifest change, and the `15.1` clean load is Done on them, so
   the artifact path to `16.4` is complete. `16.3` is Done at the source and
-  focused-unit boundary; `16.2` (enrolled successor admission) is the remaining blocked technical
-  hold; `16.5` is the sole Current delta-length correction; `16.1`
+  focused-unit boundary; `16.2` (enrolled successor admission) is again the sole Current row and the
+  remaining blocked technical hold; `16.5` is Done as the delta-length correction; `16.1`
   is withdrawn and `16.0` is Done. Earlier evidence retained: row 12.1 on
   the final pre-archive candidate (`fe6c47b`) passed 473 grouped unit cases, build parse and strict
   validation, all exit 0. The full-repo formatter check is unrun because no dev dependencies are
@@ -1809,21 +1821,23 @@ unchanged baseline behavior; they are not the recovery acceptance interaction.
   result. `16.1` is withdrawn; row `16.3` is Done at the source boundary, the `13.1` prebuilt rebuild is
   Done once on that source, `14.1` is Done on those exact bytes with no manifest change, and the `15.1`
   clean load is Done, while row `16.2` is
-  the remaining blocked technical hold and `16.5` is the sole Current delta-length correction. See rows 16.0-16.5. Locally present
+  again the sole Current row and the remaining blocked technical hold, and `16.5` is Done. See rows
+  16.0-16.5. Locally present
   toolchain:
   Visual Studio Build Tools 2026 / MSVC 14.51.36231. Unverified and never passed here: the revised
   isolated new-approval proof (16.4), a real broker and restart, and the native lock, launch and
   restart behavior of the artifact. The retained `.scratch` input and
   `.scratch/native-ownership-build/` outputs are ignored and are disposed by SE, the sole custodian,
   after the last native row or with the worktree.
-- Current delivery blocker for rows 18.1 and 19.1, tracked as row `16.5` ahead of blocked `16.2`:
-  `openspec validate recover-unreachable-broker-ownership --strict` reports one warning (exit 1 under
-  `--strict`): the revised `Normal MCP use recovers enrolled ownership after interruption`
-  requirement text in `specs/opencode-session-continuation/spec.md` exceeds 500 characters (659
-  characters, blob `405f67bdecc10618230d247ec33ee38881c311a2`, identical to governing revision
-  `9a6c182`). The owner edit was committed verbatim and was not rewritten here. The declared spec
-  author owns the length repair with no semantic change. Resolution owner: `@product-manager` via
-  CoS. Resume trigger: row `16.5` Done (strict validation exits 0 and accepted semantics unchanged).
+- Resolved structural delivery blocker for rows 18.1 and 19.1 (row `16.5`, Done at
+  `9e768edc4be32c1b0f1d1086550d31eaada1f95a`): `openspec validate
+  recover-unreachable-broker-ownership --strict` previously exited 1 because the revised `Normal MCP
+  use recovers enrolled ownership after interruption` requirement text exceeded 500 characters (659
+  characters, blob `405f67bdecc10618230d247ec33ee38881c311a2`). The declared spec author supplied the
+  length-only body text with no semantic change, and SE committed it verbatim (500 ASCII characters,
+  blob `e474e673be0ab3a7d5e245b6b940611d292f4552`). Strict validation now exits 0 and that structural
+  gate is cleared. The remaining open item for `18.1`/`19.1` is the blocked `16.2` technical hold,
+  which gates `16.4` and the runtime evidence, not the archive structure.
 - Anticipated blocker for rows 19.2-20: a workflow-file push may be denied, as a prior one was. This
   branch does not change `.github/workflows/ci.yml`, so the row 19.2 push carries no workflow-file
   change and the recorded workflow-push denial should not trigger. If any push or PR creation is
