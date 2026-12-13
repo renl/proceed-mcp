@@ -96,17 +96,16 @@ const fake = {
     const request = new EventEmitter();
     request.end = () => queueMicrotask(() => {
       advance(options.httpCost);
+      const spec = options.httpResponses?.length
+        ? options.httpResponses.shift()
+        : {
+            status: options.httpStatus ?? 200,
+            body: options.httpBody ?? { ...envelope(), ...options.envelope },
+          };
       const response = new EventEmitter();
-      response.statusCode = options.httpStatus ?? 200;
+      response.statusCode = spec.status;
       respond(response);
-      response.emit(
-        'data',
-        Buffer.from(
-          JSON.stringify(
-            options.httpBody ?? { ...envelope(), ...options.envelope },
-          ),
-        ),
-      );
+      response.emit('data', Buffer.from(JSON.stringify(spec.body)));
       response.emit('end');
     });
     return request;
@@ -334,4 +333,32 @@ test('attach-only: an authenticated storage failure stays a storage failure', as
     return true;
   });
   assert.deepEqual(requests, ['/v1/ready']);
+});
+
+test('attach-only: 503 BROKER_NOT_READY waits inside the budget for a later ready record', async () => {
+  options.httpResponses = [
+    { status: 503, body: { error: { code: 'BROKER_NOT_READY' } } },
+    { status: 200, body: envelope() },
+  ];
+  assert.equal(await attach(), record);
+  assert.deepEqual(requests, ['/v1/ready', '/v1/ready']);
+  assert.ok(clock < 150000, 'adoption happens inside the original startup budget');
+});
+
+test('attach-only: a 503 that never becomes ready ends at the startup deadline', async () => {
+  options.httpStatus = 503;
+  options.httpBody = { error: { code: 'BROKER_NOT_READY' } };
+  await assert.rejects(
+    awaitAttachableBroker({
+      lockFile: record.path,
+      port: record.port,
+      token,
+      budgetMs: 250,
+      signal: controller.signal,
+    }),
+    (error) => {
+      assert.equal(error.code, 'BROKER_STARTUP_TIMEOUT');
+      return true;
+    },
+  );
 });
