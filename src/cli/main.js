@@ -258,7 +258,7 @@ async function secureRecordOrThrow(lockFile) {
   const record = await readSecureOwnership(lockFile);
   if (record.absent === true) {
     throw blockedPrerequisite(
-      'no broker is running for this state directory; start "proceed-mcp serve" or use automatically started startup',
+      'no broker is running for this state directory; run "proceed-mcp start"',
       'BROKER_UNAVAILABLE',
     );
   }
