@@ -7,13 +7,13 @@ explicitly authorized approval on the original waiting call without re-pairing. 
 saved-decision lookup or a replay is not the outcome. Physical-reboot startup and the unresolved
 abrupt-loss native refusal remain separately unverified and are never claimed here.
 
-**Status: Step 2 of 12 - Current (`2`). Total 12 executable rows. Last row `12`. Row 1 is Done.**
+**Status: Step 3 of 12 - Current (`3`). Total 12 executable rows. Last row `12`. Rows 1-2 are Done.**
 
 This branch is `implement/wt-12-cli-first`, based on target `30843c396c3db866c63e8c9ee5bc4e610738b91a`.
 It carries the committed governing corrected pin (owner `design.md` and
 `specs/opencode-session-continuation/spec.md`, committed byte-exact at `31a36de8`) plus this
-checklist. No source, test, install, live host, broker, credential, Telegram, PR, merge, archive or
-publish work is in scope yet.
+checklist. Row 2 adds the flag-free `start` command and the reused stop outcome. No install, live
+host, broker, credential, Telegram, PR, merge, archive or publish work is in scope yet.
 
 ## Working rules
 
@@ -50,7 +50,7 @@ publish work is in scope yet.
     checklist's checkbox format outstanding. Post-checklist `openspec validate --strict` is recorded
     at row 7 and row 10 rechecks it after archive.
 
-- [ ] **2. Foreground flag-free start with reused graceful stop - Current**
+- [x] **2. Foreground flag-free start with reused graceful stop - Done**
   - Owner: SE. Prerequisite: 1.
   - Action: add the exact flag-free `proceed-mcp start` that runs the secure foreground broker in the
     same process on configured Windows and Linux. Share the secure `serve` branch in
@@ -68,9 +68,34 @@ publish work is in scope yet.
     settled.
   - Finish: flag-free start boots the configured broker, and the reused stop path drains and releases
     only its own ownership without a separate drain change.
-  - Evidence: existing unit and static tests for the changed start boundaries.
+  - Evidence: code commit `30620f4940040ef8272f065f9a092e06f008bfff` (6 source files, +236/-38, plus
+    3 focused test files). Code: `src/cli/main.js` adds the argument-free `start`, shares one secure
+    foreground assembly with `serve --secure-local` and removes its signal listeners on exit;
+    `src/broker/portable-runtime.js` keeps the same drain sequence and resolves the stop with
+    `{ complete, uncertainty }` after the exact-record release; `src/state/ownership.js` observes
+    enrollment evidence and the existing record read-only before credential advice, refuses retained
+    `enrollment.json` or `lifetime.lock` before creating a record, and acquisition re-checks it;
+    `src/broker/startup-failure.js`, `src/state/credential-file.js` and
+    `src/config/portable-config.js` carry the start wording, the labeled path setting and the new
+    `PROCEED_TELEGRAM_TOKEN_FILE` launch setting. Units: new
+    `tests/foreground-start-unit.test.mjs` (9), `tests/broker-stop-outcome-unit.test.mjs` (5) and
+    `tests/broker-enrollment-evidence-unit.test.mjs` (3) all pass with
+    `node --experimental-test-module-mocks --test`; affected maintained units also pass:
+    `startup-token-environment` 44, `cold-start-credential-diagnostic` 25,
+    `automatic-startup-cli` 7, `windows-storage-node-unit` 83,
+    `proceed-setup-cli-unit` plus the credential POSIX/Windows units 191,
+    `proceed-setup-package-unit` 1 and a runtime/ownership-adjacent CI unit group 106. Static:
+    `node scripts/build.mjs` reports 59 production modules parsing and the bin target ready; a
+    `prettier --check` run over the six changed sources passed as an advisory proxy because the
+    pinned `npm run format:check` needs an install this unit-only scope does not perform. Structural
+    results: a clean stop prints only when every drain step and the release are confirmed, an
+    uncertain drain or release exits 4 and preserves ownership, an explicit invalid or failed
+    selection never falls back, and `start` starts nothing outside its own process.
+  - Unrun and unverified: real foreground start, restart, drain under live pollers, Telegram delivery,
+    the installed package, Windows native runtime, physical reboot and the prior abrupt-loss defect.
+    Spawn-based guard and lifecycle suites were not run under this unit-only scope.
 
-- [ ] **3. Attach-only MCP client**
+- [ ] **3. Attach-only MCP client - Current**
   - Owner: SE. Prerequisite: 2.
   - Action: make `mcp` in `src/mcp/server.js` attach-only. MCP initialization and tool listing do not
     wait for a broker. A broker-dependent call gets one original 150-second budget covering
