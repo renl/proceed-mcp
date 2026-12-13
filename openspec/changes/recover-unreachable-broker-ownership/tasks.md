@@ -13,22 +13,25 @@ ordinary Windows-restart case, a real OpenCode client and the installed package 
 post-deploy owner obligations and are never counted as passed here. Delivery is one reviewed
 implementation PR containing the CLI archive, with no merge in this task.
 
-**Status: Step 19 of 27 - Current (`15.1` clean prebuilt load of the re-admitted artifact; not run).
-`13.1` is Done: one ordered rebuild of `prebuilds/win32-x64/proceed-ownership.node` ran once on the
-final `16.3` native source with the retained portable Node 24.22.2 input and MSVC 14.51.36231, exit 0,
-and the artifact changed from 78,336 bytes /
-`f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d` to 81,920 bytes /
-`35f76a1b6d1a8706f4ea4211d0943782c38e55ff1d0e89503f42e9d90b5f054d`. `14.1` is now Done on those
-exact bytes with no manifest change: the `files` allowlist is unchanged, the installed-byte digest
-binds exactly one `prebuilds/` entry at that path, hash and length, and the offline isolated
-`npm pack --dry-run` listed it with no tarball written. So `15.1` clean load is the next required row
-before `16.4`; it did not run here, and there was no native load, actual installed broker, real state
-or credentials, Telegram, crash run, reboot or tooling install. `16.3`
+**Status: Step 20 of 27 - Current (`16.2` enrolled successor admission; blocked, not advanced).
+`15.1` is now Done: the re-admitted artifact `prebuilds/win32-x64/proceed-ownership.node` at 81,920
+bytes and SHA-256 `35f76a1b6d1a8706f4ea4211d0943782c38e55ff1d0e89503f42e9d90b5f054d` loaded clean
+from its fixed installed-package path through the maintained loader under the staged official Node
+`v24.22.2` win32 x64 runtime, exit 0, and its frozen adapter exposed all five required operations
+including the new `observe` (row 15.1 receipt). `13.1` had rebuilt that artifact once on the final
+`16.3` native source with the retained portable Node 24.22.2 input and MSVC 14.51.36231, exit 0,
+changing it from 78,336 bytes /
+`f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d`. `14.1` is Done on those exact
+bytes with no manifest change: the `files` allowlist is unchanged, the installed-byte digest binds
+exactly one `prebuilds/` entry at that path, hash and length, and the offline isolated
+`npm pack --dry-run` listed it with no tarball written. `16.3`
 stays Done at the source and focused-unit boundary after the attempt-bound identity correction: the
 launching MCP attempt now observes the exact retained record object, conveys its native identity with
 the verified bytes through the existing private recovery context, and the child requires and binds
 that identity at the commit, so a same-byte swap between the attempt observation and the child
-observation refuses. `16.2` remains blocked and unfinished. Total 27 executable rows; last row
+observation refuses. `16.2` is the next canonical row and stays blocked: the exact handled refusal
+class is still unverified and needs the separately authorized fixed-code-only native report, so no
+diagnostic run or product change was made here. Total 27 executable rows; last row
 `21.1`.**
 Revised governing revision: `9a6c182a0f57175be14b98d80a44dda42f6a2f36` (the three owner edits to
 `proposal.md`, `design.md` and `specs/opencode-session-continuation/spec.md`), on the accepted
@@ -42,10 +45,10 @@ launched for the launching attempt's exact observation and to recheck that exact
 and bytes through the native commit. The correction is now Done at the local source and unit
 boundary; its commit-side observation and focused unit result are retained and extended. Rows `13.1`,
 `14.1` and `15.1` were reopened because their recorded prebuilt and clean-load evidence covers the
-superseded native source. The `13.1` rebuild and the `14.1` re-admission are now Done for this source,
-so `15.1` clean load stays reopened and unrun before `16.4`. The
+superseded native source. The `13.1` rebuild, the `14.1` re-admission and the `15.1` clean load are now
+Done for this source. The
 blocked step `16.2` remains
-unfinished and is not Current: the authorized crash run's successor
+unfinished and is now the Current row: the authorized crash run's successor
 started once and failed at its last JS-observed `enrollment-access` boundary with exit 3, before the
 JS ownership-record open, journal open, readiness publication or polling. That pre-readiness failure,
 the `lifetime.lock` observer correction `3104ffb`, and the two diagnostic repetitions on `0816e03`
@@ -764,8 +767,8 @@ before the claim invariants exist.
   the exact-record observation export (`observeOwnershipRecord`) and the `expectedTargetIdentity`
   commit comparison, so the previously built artifact was stale. The rebuild below used the retained
   pinned portable input. This row is complete; the artifact bytes changed, so row `14.1` re-admission
-  and row `15.1` clean load became necessary, and `14.1` was then completed on these exact bytes while
-  `15.1` stays next. The earlier build evidence at the end of
+  and row `15.1` clean load became necessary, and `14.1` was then completed on these exact bytes and
+  `15.1` is now Done on them. The earlier build evidence at the end of
   this row covers the superseded source and is retained as history only. Owner: SE.
   Work given at pickup: build `prebuilds/win32-x64/proceed-ownership.node` with `NAPI_VERSION=8`
   before packing. Ship no `binding.gyp`, install hook, download or compiler fallback. Keep other
@@ -905,9 +908,10 @@ before the claim invariants exist.
 
 ## 15. Verified prebuilt load
 
-- [ ] 15.1 [Current - next required row; not run] Verify a clean prebuilt load under the qualified
-  runtime. **Reopened by `16.3`; `13.1` and the `14.1` re-admission of the rebuilt artifact are now
-  Done, so this row runs next.** The previous clean-load evidence below covers the
+- [x] 15.1 Verify a clean prebuilt load under the qualified runtime. **Done on the re-admitted
+  rebuilt artifact under the pinned runtime; receipt below.** Reopened by `16.3`. `13.1` and the
+  `14.1` re-admission of the rebuilt artifact are Done, and this row ran after them. The previous
+  clean-load evidence below covers the
   superseded artifact and is retained as history only. Owner: SE. Work: load
   the artifact only by the fixed installed-package path at guarded broker startup. Refuse enrolled
   startup before journal or poller work when the binary is missing, incompatible, unloadable, or the
@@ -916,7 +920,48 @@ before the claim invariants exist.
   unloadable artifacts. Record the result. Covers R5 and the load half of R4. Prerequisites: 13.1
   and 14.1, and the Node 24.22.2 runtime installed under separate scoped authorization. Anticipated
   actual blocker was the missing Node 24.22.2 runtime. Record an unrun check as unverified, never
-  passed. **Previous clean-load evidence (superseded artifact; retained as history).** The exact
+  passed.
+
+  **Re-admission clean-load receipt - Done (this checkpoint, rebuilt artifact).** Load only, with no
+  second harness and no runtime recovery. The tracked artifact
+  `prebuilds/win32-x64/proceed-ownership.node` is 81,920 bytes, SHA-256
+  `35f76a1b6d1a8706f4ea4211d0943782c38e55ff1d0e89503f42e9d90b5f054d` (git blob `0642ea6688`). The
+  hash was rechecked before the load with `certutil -hashfile <artifact> SHA256` and recomputed inside
+  the load from the same fixed-path bytes. Environment: Windows 11 Pro x64 build `10.0.26300`,
+  staged official portable Node `v24.22.2 win32 x64`
+  (`.scratch/node-v24.22.2-win-x64-inputs/node-v24.22.2-win-x64/node.exe`, `node --version` ->
+  `v24.22.2`, `platform win32`, `arch x64`, `napi 10`, `modules 137`). It is a staged input, not an
+  install. The load used only the maintained fixed-path loader `loadNativeOwnershipAdapter()` from
+  `src/state/native-ownership.js` with its default injections. That path is the fixed
+  installed-package artifact `prebuilds/win32-x64/proceed-ownership.node`, with no path search, user
+  binary, download or compiler fallback. The child process ran under an explicitly constructed
+  process-local environment that held exactly `SystemRoot`, `WINDIR`, `SystemDrive`, a
+  `System32`-only `PATH`, `TEMP`/`TMP` under ignored `.scratch/load-15.1/tmp/`, and
+  `NUMBER_OF_PROCESSORS`. The child reported exactly those seven keys and no credential or user
+  state. Exact command from the clean worktree root:
+  `.scratch\node-v24.22.2-win-x64-inputs\node-v24.22.2-win-x64\node.exe .scratch\load-15.1\load-check.mjs`.
+  The only script was the bounded under-scratch load check. It imports the maintained loader, asserts
+  every required export and prints one JSON line. Output: exit 0, empty stderr,
+  `{"node":"v24.22.2","platform":"win32","arch":"x64","napi":"10","modules":"137",
+  "binaryPathTail":"prebuilds/win32-x64/proceed-ownership.node","bytes":81920,
+  "sha256":"35f76a1b6d1a8706f4ea4211d0943782c38e55ff1d0e89503f42e9d90b5f054d","open":"function",
+  "close":"function","replace":"function","observe":"function","launch":"function",
+  "openChild":"function","frozen":true,"envKeys":["NUMBER_OF_PROCESSORS","PATH","SystemDrive",
+  "SystemRoot","TEMP","TMP","WINDIR"]}`. Result: the re-admitted 81,920-byte prebuilt loads from the
+  fixed installed-package path, its Node-API module resolves under the pinned `napi 10` /
+  `modules 137` runtime, and the frozen adapter exposes all five required operations, including the
+  new `observe` (`observeOwnershipRecord`) that the `16.3` identity binding needs, plus the optional
+  `openChild`. The loader code is unchanged. It still refuses a binary that lacks any required export
+  with `LIFETIME_LOCK_UNAVAILABLE`, so this positive load is the matching half of that same contract.
+  The refusal cases were not re-executed for the rebuilt bytes in this checkpoint. They are out of
+  the authorized load-only scope, and their loader-level unit evidence from `16.3` remains the
+  retained record. Not claimed here: native lock open/contend/replace/launch behavior, a same-byte
+  swap at runtime, real shared memory or `CreateProcessW` execution, recovery, restart persistence,
+  a real broker, state, an API call, a bot or Telegram, the installed package, a package rehearsal,
+  a tarball, publish, install, PR, archive or merge. The scratch load check and its temp directory
+  were removed after the run. The staged portable runtime is retained for row `16.4`. Blocker: none.
+
+  **Previous clean-load evidence (superseded artifact; retained as history).** The exact
   tracked artifact `prebuilds/win32-x64/proceed-ownership.node` was 78,336 bytes, SHA-256
   `f9af71a53be4223edaa95628d9f8728765fff9b85b112148ed694584e90f2a8d`. The clean load used only the
   staged official portable runtime
@@ -1366,7 +1411,8 @@ before the claim invariants exist.
   source and no longer exports the required observation. One ordered rebuild (13.1), re-admission if
   the bytes change (14.1) and a clean load (15.1) had to run with the retained pinned portable input
   before row `16.4` could use the artifact; that path needs no runtime recovery. Rows 13.1-15.1 were
-  reopened for that reason, `13.1` and `14.1` are now Done on the rebuilt bytes, and `15.1` remains.
+  reopened for that reason, `13.1` and `14.1` are now Done on the rebuilt bytes, and `15.1` is now
+  Done on them as well.
   This row proves the exact source boundary and focused unit behavior; it
   does not prove native compile, load, a same-byte swap at runtime, recovery or restart. Blocker: none
   for this source row.
@@ -1410,11 +1456,12 @@ before the claim invariants exist.
   `bfc40d8169e98ad94aa494368a1ab33f1357e82e`; this row does not prove native compile, load, a
   same-byte swap at runtime, recovery or restart. Blocker: none for this source row.
 
-- [ ] 16.2 [Blocked - not advanced] Trace and correct the enrolled successor admission before
-  readiness. Owner: SE. Prerequisite: 16.0. Sequence: row `16.3` completed the independent source
-  safeguard and is Done; this blocked row remains unfinished and is not Current, because its source
-  trace found no supported portable fix and the exact handled class needs separate authorization. The
-  single authorized crash run showed the successor started once and
+- [ ] 16.2 [Current - blocked, not advanced] Trace and correct the enrolled successor admission
+  before readiness. Owner: SE. Prerequisite: 16.0. Sequence: `15.1` is Done on the re-admitted
+  rebuilt artifact, and row `16.3` completed the independent source
+  safeguard and is Done. This blocked row is the next canonical row and stays unfinished because its
+  source trace found no supported portable fix and the exact handled class needs separate
+  authorization. The single authorized crash run showed the successor started once and
   its last JS-observed boundary was `enrollment-access` with exit 3, before the JS ownership-record
   open, journal open, readiness publication or polling. Do not rerun the diagnostic. Trace normal
   `pair` and retained-record MCP startup to the same broker enrollment path. Compare fresh and resumed
@@ -1455,6 +1502,15 @@ before the claim invariants exist.
   matching decision identifiers, after-state equality or a later successful start is not proof that
   the native acquisition passed at run time for the failed attempt, and no blocked-run evidence is
   upgraded by such an observation. Row `16.2` stays blocked and is not advanced.
+  **Current status at the 15.1 load checkpoint - blocked.** `15.1` is Done for the re-admitted
+  81,920-byte artifact at SHA-256
+  `35f76a1b6d1a8706f4ea4211d0943782c38e55ff1d0e89503f42e9d90b5f054d`, so the artifact path that the
+  downstream proof `16.4` needs is complete. This row still does not advance. The successor's exact
+  handled refusal code remains unverified, and the only named resolution is the fixed-code-only native
+  recovery-child report that needs separate explicit authorization. No diagnostic run, product
+  change, test change or rerun was made here. `16.4` stays Not started and depends on this row.
+  Resume trigger: the separately authorized fixed-code-only report. Blocker: exact refusal code
+  unverified, separate authorization required.
 
 - [ ] 16.4 [Not started] Run the revised single authorized isolated new-approval proof. Owner: SE on
   the disposable host, under a separate explicit authorization. Prerequisite: 16.2, 16.3 and the
@@ -1599,7 +1655,7 @@ unchanged baseline behavior; they are not the recovery acceptance interaction.
 | Visual Studio Build Tools 2026, MSVC 14.51.36231 | Present, used by 13.1 |
 | OpenSpec CLI 1.15.0 | Present |
 | Ignored disposable scratch (`.scratch/`) | Present in the worktree |
-| Node.js 24.22.2 x64 (runtime, headers, import library) | **Present as a portable scratch input only.** The official `node-v24.22.2-win-x64.zip` and `node-v24.22.2-headers.tar.gz` are unpacked under the ignored `.scratch/node-v24.22.2-win-x64-inputs/`, and the runtime reports `v24.22.2 x64`. Both archives match the official `SHASUMS256.txt`. Nothing is installed, nvm is unchanged, and no global environment changed. Retained through rows 15-16; SE is the sole custodian and disposes it after the last native row or with the worktree. |
+| Node.js 24.22.2 x64 (runtime, headers, import library) | **Present as a portable scratch input only.** The official `node-v24.22.2-win-x64.zip` and `node-v24.22.2-headers.tar.gz` are unpacked under the ignored `.scratch/node-v24.22.2-win-x64-inputs/`, and the runtime reports `v24.22.2 x64`. Both archives match the official `SHASUMS256.txt`. Nothing is installed, nvm is unchanged, and no global environment changed. Retained for row 16.4; SE is the sole custodian and disposes it after the last native row or with the worktree. |
 | Real installation, bot, Telegram, credentials | Out of scope and not accessed |
 
 ## Actual and anticipated blockers
@@ -1625,10 +1681,10 @@ unchanged baseline behavior; they are not the recovery acceptance interaction.
   verified. Row 15.1 clean-loaded that artifact. Those three rows were reopened because the
   `16.3` native source change made that artifact stale. The reopened `13.1` rebuild is now Done once
   on the final `16.3` source and the artifact changed to 81,920 bytes / SHA-256
-  `35f76a1b6d1a8706f4ea4211d0943782c38e55ff1d0e89503f42e9d90b5f054d`, and the `14.1` re-admission of
-  those exact bytes is Done with no manifest change, so the `15.1` clean load is the next required row
-  before `16.4`. `16.3` is Done at the source and
-  focused-unit boundary; `16.2` (enrolled successor admission) stays blocked and unfinished; `16.1`
+  `35f76a1b6d1a8706f4ea4211d0943782c38e55ff1d0e89503f42e9d90b5f054d`. The `14.1` re-admission of
+  those exact bytes is Done with no manifest change, and the `15.1` clean load is Done on them, so
+  the artifact path to `16.4` is complete. `16.3` is Done at the source and
+  focused-unit boundary; `16.2` (enrolled successor admission) is the blocked Current row; `16.1`
   is withdrawn and `16.0` is Done. Earlier evidence retained: row 12.1 on
   the final pre-archive candidate (`fe6c47b`) passed 473 grouped unit cases, build parse and strict
   validation, all exit 0. The full-repo formatter check is unrun because no dev dependencies are
@@ -1646,9 +1702,10 @@ unchanged baseline behavior; they are not the recovery acceptance interaction.
   authorized repetition on `5a0148b` recorded the fixed last startup phase `enrollment-access` before
   the same exit 3, which narrows the block to after the enrollment open attempt and before the JS
   ownership-record open. The exact blocked prerequisite is still not proven. Row `16.2` traces and
-  corrects this enrolled-successor admission, but it stays blocked and unfinished and is not Current;
-  it is a source trace and runtime diagnosis, not a diagnostic rerun. The obsolete retained-result row
-  `16.1` is withdrawn, not passed. Resolution owner: SE for the blocked 16.2 diagnosis, CoS for
+  corrects this enrolled-successor admission, but it stays blocked and unfinished and is the Current
+  row. It is a source trace and runtime diagnosis, not a diagnostic rerun. The obsolete
+  retained-result row `16.1` is withdrawn, not passed. Resolution owner: SE for the blocked 16.2
+  diagnosis, CoS for
   disposition. Resume trigger: a separately authorized fixed-code-only native recovery-child report.
   Evidence:
   `.scratch/restart-proof/evidence-run-6naevz/summary.json` (first diagnostic repetition),
@@ -1676,15 +1733,15 @@ unchanged baseline behavior; they are not the recovery acceptance interaction.
   descends from `ccb24fa`. That artifact is now superseded by the `13.1` rebuild on the `16.3`
   source (81,920 bytes /
   `35f76a1b6d1a8706f4ea4211d0943782c38e55ff1d0e89503f42e9d90b5f054d`). Row `16.2` stays
-  blocked and unfinished and is not advanced; smallest real resolution is the 16.1 fixed-code-only
-  native report under separate explicit authorization.
+  blocked and unfinished and is now the Current row. The smallest real resolution is still the 16.1
+  fixed-code-only native report under separate explicit authorization.
 - Resolved (16.3 independence and order): bounded source reading showed the native replacement
   identity safeguard does not need a successful successor recovery, so row `16.3` was independently
   actionable ahead of blocked `16.2`. It is now Done at the source and focused-unit boundary (see row
   16.3). The native source change also made the admitted prebuilt stale, so the ordered rebuild,
   re-admission (if the bytes change) and clean load under reopened rows 13.1-15.1 followed: `13.1` is
-  Done once on that source, `14.1` admits those exact bytes, and `15.1` remains required before
-  `16.4`; that path needs no runtime recovery.
+  Done once on that source, `14.1` admits those exact bytes, and `15.1` is Done on them. That path
+  needed no runtime recovery.
   `16.4` keeps its dependency on both `16.2` and `16.3`. No blocked-run evidence is upgraded.
 - Recorded prerequisite correction (closed): row 8.3 was reopened after its first Done mark because
   `availability.js` called `launchOwnershipChild` synchronously and the addon ran `CreateProcessW`
@@ -1693,7 +1750,7 @@ unchanged baseline behavior; they are not the recovery acceptance interaction.
   entrypoint; the shared clock origin is `process.hrtime.bigint()` on both sides. The focused mocked
   slow-launch test and the updated close-before-completion case pass. The 8.1 and 8.2 evidence is
   retained. The prebuilt artifact is now rebuilt by 13.1 from this source, so it contains the
-  asynchronous launch; a clean load under the pinned runtime stays row 15.1 and is not claimed here.
+  asynchronous launch; a clean load under the pinned runtime was row 15.1 and is now Done.
 - Recorded prerequisite correction (closed): row 7.1 was reopened after its Done mark because it
   used path-based rename and had no bound publication. Its correction is verified above: the commit
   now runs only through the bound native replacement, and a missing binding refuses. Rows 2-6
@@ -1702,8 +1759,8 @@ unchanged baseline behavior; they are not the recovery acceptance interaction.
 - Row 16 runtime and load prerequisites: the verified portable Node 24.22.2 input is staged. The
   previous clean prebuilt load in 15.1 covered the superseded artifact and is retained as history
   only. The `16.3` native source change reopened rows 13.1-15.1; the `13.1` rebuild is Done once on
-  that source, `14.1` is Done on those exact bytes, and `15.1` clean load remains required before
-  `16.4`. The stale-adopted-availability source defect
+  that source, `14.1` is Done on those exact bytes, and `15.1` clean load is Done on them. The
+  stale-adopted-availability source defect
   (`16.0`) is corrected and verified with portable units. The maintained native interruption path was
   corrected in `3104ffb` and executed once; the actual abrupt loss occurred and one successor
   started, but recovery failed before journal-open and the post-loss call returned
@@ -1711,8 +1768,8 @@ unchanged baseline behavior; they are not the recovery acceptance interaction.
   last JS-observed boundary `enrollment-access` before the same exit 3 and changed no recovery
   result. `16.1` is withdrawn; row `16.3` is Done at the source boundary, the `13.1` prebuilt rebuild is
   Done once on that source, `14.1` is Done on those exact bytes with no manifest change, and the `15.1`
-  clean load is the next required action, while row `16.2` is
-  blocked and unfinished. See rows 16.0-16.3. Locally present
+  clean load is Done, while row `16.2` is
+  the blocked Current row. See rows 16.0-16.3. Locally present
   toolchain:
   Visual Studio Build Tools 2026 / MSVC 14.51.36231. Unverified and never passed here: the revised
   isolated new-approval proof (16.4), a real broker and restart, and the native lock, launch and
