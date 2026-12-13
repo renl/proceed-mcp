@@ -1308,7 +1308,8 @@ before the claim invariants exist.
   upgraded by such an observation. Row `16.2` stays blocked and is not advanced.
 
 - [ ] 16.4 [Not started] Run the revised single authorized isolated new-approval proof. Owner: SE on
-  the disposable host, under a separate explicit authorization. Prerequisite: 16.2 and 16.3. Use
+  the disposable host, under a separate explicit authorization. Prerequisite: 16.2, 16.3 and the
+  rebuilt/re-admitted/clean-loaded artifact from reopened 13.1-15.1 for the 16.3 native source. Use
   disposable enrolled Windows state and synthetic authority only. Establish the journal and private
   pairing, then abruptly terminate the exact broker without a clean stop. Through normal configured
   OpenCode use, prepare and submit one new approval request and have the authorized human explicitly
