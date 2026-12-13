@@ -780,13 +780,15 @@ before the claim invariants exist.
   environment changed. Command run inside `vcvars64.bat` (VS Build Tools 2026, MSVC 14.51.36231) with
   that pinned `node.exe`:
   `cl /nologo /LD /MD /O2 /W3 /EHsc /std:c++17 /utf-8 /DNAPI_VERSION=8 /I<node include> /Fo<scratch obj dir>\ /Fd<scratch>\proceed-ownership.pdb native/ownership/proceed-ownership.cc /link /DLL /OUT:prebuilds/win32-x64/proceed-ownership.node /IMPLIB:<scratch>\proceed-ownership.lib <node.lib> ntdll.lib`
-  This is the flag set the maintained recipe prints and runs; no flag, source or input changed here.
+  This is the flag set the maintained recipe prints and runs, unchanged from the earlier build; only
+  the source content differs. No flag or input changed in this checkpoint.
   **Rebuild receipt - Done (this checkpoint).** Source actually compiled:
-  `native/ownership/proceed-ownership.cc` at worktree HEAD `0eacf54`, content commit `a798d7f`,
-  92,868 bytes, SHA-256
-  `d1ecdc875feb11892d67cb2499c5da34b5f58f798261567f416958555062b473` (git blob `661ee389`). The
-  superseded build compiled the `ccb24fa` content, 86,732 bytes, git blob `3476ce83`, so the source
-  identity changed. Input identity rechecked, not assumed: `node-v24.22.2-win-x64.zip` SHA-256
+  `native/ownership/proceed-ownership.cc` as checked out at checkpoint HEAD `0eacf54` (last source
+  change `a798d7f`), 92,868 bytes, SHA-256
+  `d1ecdc875feb11892d67cb2499c5da34b5f58f798261567f416958555062b473` (git blob
+  `661ee389f7b5483cbd4d9d195290a2f30d7c9ca9`). The
+  superseded build compiled the `ccb24fa` content, 86,732 bytes, git blob
+  `3476ce834ea36c02e2a55857d4a395dc191927ac`, so the source identity changed. Input identity rechecked, not assumed: `node-v24.22.2-win-x64.zip` SHA-256
   `ca1bff5d8ead13c9f2ea404a176db46bd430704d5b5113734049fa365e7799e2` and
   `node-v24.22.2-headers.tar.gz` SHA-256
   `c5cc7d27906f5b22405a24726a05b9a20c728360225aebed284836c4ae315af5`, both equal to their official
