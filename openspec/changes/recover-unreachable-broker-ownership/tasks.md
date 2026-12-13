@@ -7,7 +7,7 @@ explicitly authorized approval on the original waiting call without re-pairing. 
 saved-decision lookup or a replay is not the outcome. Physical-reboot startup and the unresolved
 abrupt-loss native refusal remain separately unverified and are never claimed here.
 
-**Status: Step 11 of 15 - Current (`11`). Total 15 executable rows. Last row `15`. Rows 1-10 are Done.**
+**Status: Step 12 of 15 - Current (`12`). Total 15 executable rows. Last row `15`. Rows 1-11 are Done.**
 
 This branch is `implement/wt-12-cli-first`, based on target `30843c396c3db866c63e8c9ee5bc4e610738b91a`.
 It carries the committed governing corrected pin (owner `design.md` and
@@ -17,8 +17,9 @@ attach-only MCP client. Row 4 makes `pair` attach-only and removes the client la
 aligns the README setup and lifecycle text with that behavior. Row 6 aligns the installed `proceed`
 skill with the same lifecycle and truthful blocked-result guidance. Row 8 independent review failed on
 two findings; row 9 corrects the state-mutation enrollment guard, row 10 corrects the stopped
-status/retry guidance, and row 11 is the affected-only independent recheck. No install, live host,
-broker, credential, Telegram, PR, merge, archive or publish work is in scope yet.
+status/retry guidance, and row 11 records the affected-only independent recheck as PASS. Row 12 is the
+declared spec-author delta review. No install, live host, broker, credential, Telegram, PR, merge,
+archive or publish work is in scope yet.
 
 ## Working rules
 
@@ -351,15 +352,33 @@ broker, credential, Telegram, PR, merge, archive or publish work is in scope yet
   - Unrun and unverified: live `status`/`retry` exchange against a real broker, installed package and
     Windows runtime.
 
-- [ ] **11. Affected-only independent recheck - Current (`11`)**
+- [x] **11. Affected-only independent recheck - Done (PASS recorded)**
   - Owner: independent reviewer. Prerequisite: 10.
   - Action: recheck the exact corrected candidate for F1 and F2 only. Confirm both mutations refuse on
     retained and unobservable enrollment evidence without a record, and that stopped-state
     `status`/`retry` name `proceed-mcp start` while keeping the secure refusal. Reuse the row-7
     unaffected evidence for unchanged files. Record PASS or FAIL on the exact pushed head.
   - Finish: independent recheck recorded on the exact corrected head.
+  - Evidence: PASS on the exact pushed head `13b704cd89b5080d026c67af2928dc7f311e8b52`. The original
+    row-8 FAIL remains preserved unchanged at `3c3a1ca578fe06e88ee78279298382ba23a7a08e`.
+    - **F1 (both writes guarded, absence included).** `src/state/store.js` calls the reused
+      `assertNoEnrollmentEvidence` guard in both mutation paths: `addOwner` via
+      `assertBrokerOwnershipAbsent` and `addOrigin` via `assertBrokerStopped`. A retained
+      `lifetime.lock` or `enrollment.json`, and an unobservable `enrollment.json` (`EACCES`), refuse
+      with `STATE_ENROLLMENT_REFUSED` before any credential or configuration write even with no
+      broker record; the ordinary never-enrolled POSIX and Windows success cases still pass.
+    - **F2 (status and retry start wording).** The shared stopped-broker refusal in `src/cli/main.js`
+      used by both `status` and `retry` names only the flag-free `proceed-mcp start`, keeps the same
+      `BROKER_UNAVAILABLE` secure refusal and one message, and contains no legacy `serve` or
+      automatic-startup wording.
+  - Reused authorized evidence, not re-run: the row-9/row-10 corrected-candidate affected units
+    reported 92 pass and 0 fail, `tests/foreground-start-unit.test.mjs` reported 9 pass and 0 fail,
+    `node scripts/build.mjs` reported 59 production modules parsing and the bin target ready, and
+    `openspec validate recover-unreachable-broker-ownership --strict` exited 0. Row-7 unchanged-file
+    evidence still applies. No test execution was performed while recording this row; the row makes no
+    runtime or installed claim.
 
-- [ ] **12. Declared spec author delta review**
+- [ ] **12. Declared spec author delta review - Current (`12`)**
   - Owner: @product-manager (declared spec author) via CoS. SE records only. Prerequisite: 11.
   - Action: review, not repair, the committed governing delta against the approved CORE boundary. The
     delta repair is already complete in row 1, so confirm the archived delta preserves every baseline
@@ -404,7 +423,7 @@ unresolved and outside this change.
 
 - Pre-merge for this change: row 7 maintained unit and static evidence on the integrated head for files
   it covers, row 9 and row 10 affected portable unit and static evidence on the corrected candidate,
-  row 11 independent recheck, row 12 declared spec-author delta review, row 13
+  row 11 independent recheck (PASS at `13b704cd`), row 12 declared spec-author delta review, row 13
   `openspec validate --strict` exits 0 after archive, row 14 one PR, row 15 PR checks green on the
   exact head.
 - Reused evidence: the row-7 results remain valid for files rows 9-10 did not change. Rows 9-10 ran
@@ -451,11 +470,12 @@ unresolved and outside this change.
 - **Resolved at row 1.** The earlier strict-validation delta errors (five MODIFIED requirement blocks
   that omitted baseline scenarios) are repaired by the governing corrected pin `31a36de8`. No delta
   repair remains for the spec-author review.
-- **Anticipated (design reference, owner).** `design.md` attach-only text still names
-  `src/broker/adoption-gate.js`, which is from the deferred native branch and is absent on clean
-  `main@30843c3`. The checklist source references do not assume it. The design owner should correct
-  that reference before the code follows it. It blocks no checklist row and does not affect delta
-  validation.
+- **Verified at row 11 (design reference, mechanical owner work).** `design.md` line 21 links
+  `src/broker/adoption-gate.js` as the safe pre-dispatch boundary, but that file is absent at both
+  candidate head `13b704cd` and clean target `main@30843c3` (verified with `git cat-file -e`). The
+  checklist source references do not assume the file. This is mechanical declared-owner work in the
+  same upcoming delivery path (before archive); the design and delta stay unchanged here and it blocks
+  no checklist row or delta validation, so no extra review is added.
 - **Resolved at rows 9-10.** The row-8 F1 state-mutation enrollment guard and F2 status/retry
   guidance findings are corrected on this branch, and the affected portable units and static checks
   pass. Row 11 independently rechecks them.
