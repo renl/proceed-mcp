@@ -7,14 +7,15 @@ explicitly authorized approval on the original waiting call without re-pairing. 
 saved-decision lookup or a replay is not the outcome. Physical-reboot startup and the unresolved
 abrupt-loss native refusal remain separately unverified and are never claimed here.
 
-**Status: Step 5 of 12 - Current (`5`). Total 12 executable rows. Last row `12`. Rows 1-4 are Done.**
+**Status: Step 6 of 12 - Current (`6`). Total 12 executable rows. Last row `12`. Rows 1-5 are Done.**
 
 This branch is `implement/wt-12-cli-first`, based on target `30843c396c3db866c63e8c9ee5bc4e610738b91a`.
 It carries the committed governing corrected pin (owner `design.md` and
 `specs/opencode-session-continuation/spec.md`, committed byte-exact at `31a36de8`) plus this
 checklist. Row 2 adds the flag-free `start` command and the reused stop outcome. Row 3 adds the
-attach-only MCP client. Row 4 makes `pair` attach-only and removes the client launch seam. No
-install, live host, broker, credential, Telegram, PR, merge, archive or publish work is in scope yet.
+attach-only MCP client. Row 4 makes `pair` attach-only and removes the client launch seam. Row 5
+aligns the README setup and lifecycle text with that behavior. No install, live host, broker,
+credential, Telegram, PR, merge, archive or publish work is in scope yet.
 
 ## Working rules
 
@@ -178,7 +179,7 @@ install, live host, broker, credential, Telegram, PR, merge, archive or publish 
     before the adapter produced evidence and remains outside this unit-only scope. The
     `automatic-startup-*.mjs` integration checkpoints are not run.
 
-- [ ] **5. README setup and lifecycle guidance - Current**
+- [x] **5. README setup and lifecycle guidance - Done**
   - Owner: SE. Prerequisite: 2, 3, 4.
   - Action: update `README.md` to match the shipped behavior: exact flag-free `proceed-mcp start`
     before `proceed-mcp pair`, clients attach and never launch, restart after a supported normal stop
@@ -186,9 +187,27 @@ install, live host, broker, credential, Telegram, PR, merge, archive or publish 
     readiness, receipt and delivery. Keep deferred and unverified limits explicit. Teach no manual
     stored-data edit. This is a distinct artifact from the proceed skill in row 6.
   - Finish: the README matches the shipped foreground start and attach-only behavior.
-  - Evidence: README diff and link checks.
+  - Evidence: README commit `d1b7358662ef0d58cc8c8fd31c253ac3955404d6` (1 file, +43/-29).
+    First-time setup now starts the broker before pairing: `proceed-mcp start` is shown as the
+    flag-free foreground command, and `pair` is shown attaching from a second terminal. `start` reads
+    `PROCEED_STATE_DIR`, then `<home>/.proceed-mcp`; management commands keep `--state-dir`. Clients
+    are documented as attach-only, with a definite safe-stop failure returning `BROKER_UNAVAILABLE`
+    and `proceed-mcp start` guidance. Token selection names `PROCEED_TELEGRAM_TOKEN_FILE`, then a
+    nonempty `PROCEED_TELEGRAM_BOT_TOKEN`, then the default file; the removed client token option is
+    not documented. The explicit-flag `serve --secure-local` route and its `--telegram-token-file`
+    compatibility remain. Restart guidance reuses the same journal, state and pairing without
+    re-pairing. Limits state that foreground start, attach-only clients, installed first use, Windows
+    native runtime, Telegram delivery, physical reboot and the restart flow are unverified, and that
+    a normal stop and restart do not prove reboot recovery.
+  - Verification: CLI facts checked against `src/cli/main.js` (argument-free `start`, attach-only
+    `pair` and `mcp`, `serve` flags) and `src/broker/availability.js` (definite safe-stop
+    `BROKER_UNAVAILABLE`, readiness wait only while a record is starting). Static: `git diff --check`
+    is clean; a README anchor check reports 30 headings and 13 internal links, all resolving. Unrun
+    and unverified: unit suite, package, integration, renderer, preflight and broker checks; live
+    start/stop/restart, installed package, Windows native runtime, Telegram delivery and physical
+    reboot. No runtime or installed claim is made.
 
-- [ ] **6. Proceed skill setup and failure guidance**
+- [ ] **6. Proceed skill setup and failure guidance - Current**
   - Owner: SE. Prerequisite: 2, 3, 4.
   - Action: update the repository-owned installed skill `skills/proceed/SKILL.md` to match the same
     lifecycle and safe next steps: operator foreground start, authenticated client reuse, distinct
