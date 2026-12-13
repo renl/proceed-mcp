@@ -13,29 +13,29 @@ ordinary Windows-restart case, a real OpenCode client and the installed package 
 post-deploy owner obligations and are never counted as passed here. Delivery is one reviewed
 implementation PR containing the CLI archive, with no merge in this task.
 
-**Status: Step 16 of 27 - Current (`16.3` prerequisite correction, reopened). The committed binding
-covers only the replacement path's own post-admission observation: the launching attempt still
-conveys only the record digest, so a same-byte swap of the record object between that attempt's
-observation and the child's observation is accepted. The correction propagates the attempt-observed
-native record identity through the existing private recovery context and binds it, with the same
-verified bytes, at the commit. `13.1`-`15.1` remain reopened because their prebuilt evidence is stale
-against the `16.3` native source; they are not Current, and no build runs until this source invariant
-is settled. `16.2` remains blocked and unfinished. Total 27 executable rows; last row `21.1`.**
+**Status: Step 17 of 27 - Current (`13.1` rebuild, reopened; not built yet). `16.3` is Done again at the
+local source and focused-unit boundary after the attempt-bound identity correction: the launching MCP
+attempt now observes the exact retained record object, conveys its native identity with the verified
+bytes through the existing private recovery context, and the child requires and binds that identity at
+the commit, so a same-byte swap between the attempt observation and the child observation refuses.
+The `16.3` native source still requires one ordered rebuild, re-admission (if the bytes change) and
+clean load under `13.1`-`15.1` before `16.4`; no build runs in this checkpoint. `16.2` remains blocked
+and unfinished. Total 27 executable rows; last row `21.1`.**
 Revised governing revision: `9a6c182a0f57175be14b98d80a44dda42f6a2f36` (the three owner edits to
 `proposal.md`, `design.md` and `specs/opencode-session-continuation/spec.md`), on the accepted
 plan-only revision `f788e9a74e836eed32c3d9b832ab96d2a9b7d070` and target ancestor
 `main@30843c396c3db866c63e8c9ee5bc4e610738b91a`. Rows 1.1-12.1 and 16.0 Done. Row `16.1` is
 superseded and withdrawn: its retained-result acceptance is replaced by the new-approval outcome,
-and its crash and diagnostic evidence is retained as history only. Row `16.3` was Done at the
-source boundary after its first pass, and its commit-side observation and focused unit result remain
-valid. It is reopened because that binding observes the record object only after admission: the
-pinned `design.md` Normal MCP startup and recovery steps 1 and 3 and the narrow source work require
-the candidate to be launched for the launching attempt's exact observation and to recheck that exact
-prior record object and bytes through the native commit. Rows `13.1`, `14.1` and `15.1` are reopened:
-their recorded prebuilt and clean-load evidence covers the superseded native source, so the artifact
-is stale until one ordered rebuild and (if the bytes change) re-admission and a clean load run for
-this source before `16.4`. The blocked step `16.2` remains unfinished and is not Current: the
-authorized crash run's successor
+and its crash and diagnostic evidence is retained as history only. Row `16.3` was reopened because
+its first-pass binding observed the record object only after admission, and the pinned `design.md`
+Normal MCP startup and recovery steps 1 and 3 and the narrow source work require the candidate to be
+launched for the launching attempt's exact observation and to recheck that exact prior record object
+and bytes through the native commit. The correction is now Done at the local source and unit
+boundary; its commit-side observation and focused unit result are retained and extended. Rows `13.1`,
+`14.1` and `15.1` are reopened: their recorded prebuilt and clean-load evidence covers the superseded
+native source, so the artifact is stale until one ordered rebuild and (if the bytes change)
+re-admission and a clean load run for this source before `16.4`. The blocked step `16.2` remains
+unfinished and is not Current: the authorized crash run's successor
 started once and failed at its last JS-observed `enrollment-access` boundary with exit 3, before the
 JS ownership-record open, journal open, readiness publication or polling. That pre-readiness failure,
 the `lifetime.lock` observer correction `3104ffb`, and the two diagnostic repetitions on `0816e03`
@@ -749,8 +749,8 @@ before the claim invariants exist.
 
 ## 13. Windows x64 prebuilt build
 
-- [ ] 13.1 Build the Windows x64 prebuilt artifact from the pinned toolchain. **Reopened by `16.3`;
-  re-run required before `16.4`.** The native source now also contains the exact-record observation
+- [ ] 13.1 [Current - reopened; not built in this checkpoint] Build the Windows x64 prebuilt artifact
+  from the pinned toolchain. **Reopened by `16.3`; re-run required before `16.4`.** The native source now also contains the exact-record observation
   export (`observeOwnershipRecord`) and the `expectedTargetIdentity` commit comparison, so the
   existing artifact is stale. Re-run this one ordered rebuild for the new source, keep the pinned
   portable input, then row 14.1 re-admission (if the bytes change) and row 15.1 clean load. Previous
@@ -1195,21 +1195,22 @@ before the claim invariants exist.
   live installation, real state, real credential, bot, Telegram account, provider egress, reboot, PR,
   archive, merge or publish was used.
 
-- [ ] 16.3 [Reopened - Current prerequisite correction] Prove native replacement matches the exact
-  observed record identity and bytes. **Reopened in this checkpoint.** The first-pass source observes
-  the record object natively inside the replacement path after admission and binds that observation,
-  but the launching attempt conveys only the SHA-256 record digest. A same-byte swap of the record
-  object between the launching attempt's admission observation and the child's post-admission
-  observation is therefore accepted. Pinned `design.md` -> Normal MCP startup and recovery steps 1
-  and 3 and the narrow source work require the candidate to be launched "for that exact observation"
-  and to recheck "the exact prior record bytes and object"; the observed object identity and bytes
-  must be traced through the native commit. Correction: obtain the attempt's native record identity
-  from its own bound observation, convey it with the same observed bytes through the existing private
-  recovery context, require the child's post-admission observation to match that identity and those
-  bytes, and bind the conveyed identity rather than the re-observed one at the native commit, so a
-  swap in either window refuses. Preserve the held lifetime lock, verified-directory confinement, the
-  original 150-second deadline, the exact-child claim and the no-late-effect rule. The prior
-  commit-side observation and its focused unit result remain valid and are extended, not discarded.
+- [x] 16.3 Prove native replacement matches the exact observed record identity and bytes. **Done at
+  the local source and focused-unit boundary after the attempt-bound identity correction.** The
+  first-pass source observed the record object natively inside the replacement path after admission
+  and bound that observation, but the launching attempt conveyed only the SHA-256 record digest. A
+  same-byte swap of the record object between the launching attempt's admission observation and the
+  child's post-admission observation was therefore accepted. Pinned `design.md` -> Normal MCP
+  startup and recovery steps 1 and 3 and the narrow source work require the candidate to be launched
+  "for that exact observation" and to recheck "the exact prior record bytes and object"; the observed
+  object identity and bytes must be traced through the native commit. Correction applied: the
+  attempt obtains its native record identity from its own bound observation, conveys it with the same
+  observed bytes through the existing private recovery context, requires the child's post-admission
+  observation to match that identity and those bytes, and binds the conveyed identity rather than
+  the re-observed one at the native commit, so a swap in either window refuses. The held lifetime
+  lock, verified-directory confinement, the original 150-second deadline, the exact-child claim and
+  the no-late-effect rule are preserved. The prior commit-side observation and its focused unit
+  result remain valid and were extended, not discarded.
   **First-pass work and evidence (retained; extended by this correction).** Owner: SE. Prerequisites:
   16.0, 7.1 and 8.1-8.3 (all
   Done). Row `16.2` is **not** a prerequisite:
@@ -1285,6 +1286,45 @@ before the claim invariants exist.
   reopened for that reason. This row proves the exact source boundary and focused unit behavior; it
   does not prove native compile, load, a same-byte swap at runtime, recovery or restart. Blocker: none
   for this source row.
+  **Correction evidence - Done (attempt-bound identity; JS-only).** The launching MCP attempt now
+  obtains the retained record's native object identity through the same admitted observation
+  (`observeExactOwnershipRecord`), requires the observed bytes to equal the retained bytes, and sends
+  the digest plus that identity in the existing private recovery context. The child validates the
+  identity shape, re-reads the exact bytes, and passes the conveyed identity as
+  `observedTargetIdentity`; `replaceExactOwnershipRecord` requires it, compares the child's own
+  native observation to it, and binds the conveyed identity (not the re-observation) at the native
+  commit. A same-byte swap between the attempt observation and the child observation now refuses
+  before staging; a swap between the child observation and the commit still refuses in the native
+  identity comparison. The parent observation runs after the definite refusal and is awaited before
+  the active-attempt gate, so the original 150-second budget is charged and no late effect is
+  admitted. The held lifetime lock, verified-directory confinement, exact-child claim and
+  no-late-effect rule are unchanged, and this correction changes no native source byte, so the
+  prebuilt remains stale only for the first-pass native source and rows 13.1-15.1 keep that rebuild
+  requirement. `node --test tests/recovery-replacement-unit.test.mjs
+  tests/recovery-admission-unit.test.mjs` -> 48/48 pass (the new REPLACE-IDENTITY-ATTEMPT case proves
+  a same-byte swap before the child observation is refused, and the recovery-launch assertion covers
+  the conveyed identity and the attempt observation request). `node
+  --experimental-test-module-mocks --test tests/windows-storage-node-unit.test.mjs` -> 116/116 pass.
+  `node --experimental-test-module-mocks --test tests/startup-token-environment.test.mjs
+  tests/cold-start-credential-diagnostic.test.mjs` -> 70/70 pass. Affected grouped: `node --test
+  tests/recovery-replacement-unit.test.mjs tests/participating-record-unit.test.mjs
+  tests/lifetime-lock-unit.test.mjs tests/enrollment-unit.test.mjs
+  tests/recovery-admission-unit.test.mjs tests/effect-claim-unit.test.mjs
+  tests/native-launch-unit.test.mjs tests/launch-admission-unit.test.mjs
+  tests/authenticated-readiness-deadline.test.mjs tests/concurrent-owner-adapters-unit.test.mjs
+  tests/ordinary-exchange-deadline.test.mjs tests/wait-exchange-deadline.test.mjs
+  tests/local-client-abort.test.mjs tests/portable-wait-unit.test.mjs` -> 296/296 pass. `node
+  scripts/build.mjs` -> 66 production modules parse, exit 0. `openspec validate
+  recover-unreachable-broker-ownership` -> valid, exit 0, with one warning. `openspec validate
+  recover-unreachable-broker-ownership --strict` exits 1 on that same warning: the unchanged
+  owner-authored ADDED requirement text is longer than 500 characters. The delta is byte-identical
+  to governing revision `9a6c182`, so this is a pre-existing owner-delta condition, not a regression
+  from this row, and it is not edited here. Local Node v26.13.0, development feedback only; no
+  native compile or load, real shared memory, process launch, state, broker, bot, Telegram,
+  credentials, PR, archive, merge or publish. Prettier remains unrun because this worktree has no
+  installed dev dependencies and no install is authorized. Source commit
+  `bfc40d8169e98ad94aa494368a1ab33f1357e82e`; this row does not prove native compile, load, a
+  same-byte swap at runtime, recovery or restart. Blocker: none for this source row.
 
 - [ ] 16.2 [Blocked - not advanced] Trace and correct the enrolled successor admission before
   readiness. Owner: SE. Prerequisite: 16.0. Sequence: row `16.3` completed the independent source
