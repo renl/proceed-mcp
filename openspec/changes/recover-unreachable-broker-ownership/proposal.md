@@ -44,8 +44,8 @@ None.
 
 ## Impact
 
-The [landed lifecycle](../../specs/opencode-session-continuation/spec.md#requirement-automatic-broker-availability-for-normal-mcp-use) promises client launch. Architecture must reconcile the [design](design.md) with the new start, readiness, pairing and clean exit sequence before code follows it.
+The [landed lifecycle](../../../specs/opencode-session-continuation/spec.md#requirement-automatic-broker-availability-for-normal-mcp-use) promises client launch. Architecture must reconcile the [design](design.md) with the new start, readiness, pairing and clean exit sequence before code follows it.
 
 The prior abrupt-loss run did not reach journal access or authenticated readiness. Diagnostics did not establish the cause of the Windows startup refusal. That defect is separate and unresolved. The corrected runtime and physical reboot outcomes remain unverified.
 
-The unit-only restriction, independent review and [npm distribution contract](../../specs/npm-distribution/spec.md#scenario-install-without-credential-side-effects) still apply. This correction does not authorize runtime checks, merge or exposure.
+The unit-only restriction, independent review and [npm distribution contract](../../../specs/npm-distribution/spec.md#scenario-install-without-credential-side-effects) still apply. This correction does not authorize runtime checks, merge or exposure.

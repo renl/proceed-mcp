@@ -7,7 +7,7 @@ explicitly authorized approval on the original waiting call without re-pairing. 
 saved-decision lookup or a replay is not the outcome. Physical-reboot startup and the unresolved
 abrupt-loss native refusal remain separately unverified and are never claimed here.
 
-**Status: Step 12 of 15 - Current (`12`). Total 15 executable rows. Last row `15`. Rows 1-11 are Done.**
+**Status: Step 13 of 15 - Current (`13`). Total 15 executable rows. Last row `15`. Rows 1-12 are Done.**
 
 This branch is `implement/wt-12-cli-first`, based on target `30843c396c3db866c63e8c9ee5bc4e610738b91a`.
 It carries the committed governing corrected pin (owner `design.md` and
@@ -17,9 +17,10 @@ attach-only MCP client. Row 4 makes `pair` attach-only and removes the client la
 aligns the README setup and lifecycle text with that behavior. Row 6 aligns the installed `proceed`
 skill with the same lifecycle and truthful blocked-result guidance. Row 8 independent review failed on
 two findings; row 9 corrects the state-mutation enrollment guard, row 10 corrects the stopped
-status/retry guidance, and row 11 records the affected-only independent recheck as PASS. Row 12 is the
-declared spec-author delta review. No install, live host, broker, credential, Telegram, PR, merge,
-archive or publish work is in scope yet.
+status/retry guidance, and row 11 records the affected-only independent recheck as PASS. Row 12 records
+the declared spec-author corrected PASS and pins the corrected owner files byte-exact at `bb377fb`.
+Row 13 is the separately authorized CLI archive and baseline reconciliation. No install, live host,
+broker, credential, Telegram, PR, merge or publish work is in scope yet.
 
 ## Working rules
 
@@ -378,15 +379,46 @@ archive or publish work is in scope yet.
     evidence still applies. No test execution was performed while recording this row; the row makes no
     runtime or installed claim.
 
-- [ ] **12. Declared spec author delta review - Current (`12`)**
+- [x] **12. Declared spec author delta review - Done (PASS recorded)**
   - Owner: @product-manager (declared spec author) via CoS. SE records only. Prerequisite: 11.
   - Action: review, not repair, the committed governing delta against the approved CORE boundary. The
     delta repair is already complete in row 1, so confirm the archived delta preserves every baseline
     scenario and matches the fail-closed no-new-enrollment boundary. Record the review outcome.
   - Finish: the declared author's delta review is recorded on the exact candidate head.
-  - Evidence: owner review note linked to the candidate head.
+  - Evidence: Product owner review supplied through CoS, recorded against candidate head
+    `13b704cd89b5080d026c67af2928dc7f311e8b52` and pinned byte-exact at `bb377fb`.
+    - **Corrected PASS.** The declared Product author approves the governing delta. The only change
+      from row-1 pin `31a36de8` is the appended MODIFIED block `### Requirement: Concurrent adapters
+      share an owner without registration conflict`. It keeps the exact baseline requirement text and
+      all five baseline scenarios. Only `Scenario: Supported first use enables two adapters without
+      extra owner setup` changes: the operator runs the exact flag-free `proceed-mcp start` in the
+      foreground before private pairing, pairs against that ready broker and connects both adapters
+      to it, and no separate manual broker terminal is required. The `no manual stored-data editing
+      is required` clause is preserved. No other owner or manual edit is present.
+    - **Initial exact FAIL preserved.** The owner's first submission failed the exact delta-review
+      check (owner receipt via CoS). It stays recorded here as history and is superseded by the
+      corrected submission above.
+    - **All three delta scope.** The review covers the change's three capability deltas:
+      `opencode-session-continuation`, `npm-distribution` and `proceed-agent-guidance`. Only the
+      concurrent-adapters block changed. The change adds no enrollment, native prebuilt, takeover,
+      repair or migration scope and loses no unaffected requirement, scenario or baseline behavior.
+    - **Architecture correction.** `design.md` now links the safe pre-dispatch boundary to
+      `src/mcp/execution.js`, which exists at the tested head and clean target; the absent
+      `adoption-gate.js` reference is gone. Both owner files are committed byte-exact and
+      `openspec validate recover-unreachable-broker-ownership --strict` exits 0.
+    - **Reused independent evidence, not re-run.** Read-only whole-candidate and corrected-head PASS
+      at `13b704cd`: row-7 maintained units 241 pass, row-9/row-10 affected units 92 pass plus
+      `foreground-start-unit` 9 pass, `tests/proceed-agent-guidance.test.mjs` 9 pass,
+      `node scripts/build.mjs` 59 production modules parsing, strict validation and
+      `git diff --check`. `src/`, `tests/`, `scripts/`, `package.json` and the lockfile are
+      byte-identical from `13b704cd` to this candidate, so that evidence applies unchanged and this
+      row ran no test. The remaining drift is documentation-only.
+    - **Honest scope.** Evidence is unit-only. Installed first use, live start/stop/restart, Telegram
+      delivery, real-client approval, physical reboot and Windows native runtime remain unverified and
+      deferred. The prior abrupt-loss native successor-refusal defect remains unresolved and outside
+      this CORE change.
 
-- [ ] **13. Separately authorized archive and baseline reconciliation**
+- [ ] **13. Separately authorized archive and baseline reconciliation - Current (`13`)**
   - Owner: SE, only under a separate explicit authorization. Prerequisite: 12.
   - Action: run `openspec archive recover-unreachable-broker-ownership --yes` once, commit the merged
     baseline specs and the moved change folder with archived content unchanged, repair links only in
@@ -394,7 +426,15 @@ archive or publish work is in scope yet.
     not hand-merge the delta or edit the archive after the move. Recheck `openspec validate --strict`
     after archive.
   - Finish: archive applied and baseline reconciled, with `openspec validate --strict` clean.
-  - Evidence: archive commit and validation output.
+  - Evidence: CoS authorizes exactly one CLI `openspec archive
+    recover-unreachable-broker-ownership --yes` on this branch after row 12 and the preconditions
+    below. Pre-move, recorded before this snapshot: destination
+    `openspec/changes/archive/2026-12-13-recover-unreachable-broker-ownership` is absent; all 19
+    relative links across this folder resolve in a read-only simulation of the planned archive move
+    after the mechanical depth-only repair in `design.md` and `proposal.md`; a SHA-256 manifest of
+    all seven in-folder files is captured; and active `openspec validate --strict` exits 0. The
+    archive command and exit, baseline merge result, byte-identity check and post-archive validation
+    are recorded on the PR or live status record after the move, never by editing the archive.
 
 - [ ] **14. One implementation PR**
   - Owner: SE. Prerequisite: 7, 11, 12, 13.
@@ -423,7 +463,8 @@ unresolved and outside this change.
 
 - Pre-merge for this change: row 7 maintained unit and static evidence on the integrated head for files
   it covers, row 9 and row 10 affected portable unit and static evidence on the corrected candidate,
-  row 11 independent recheck (PASS at `13b704cd`), row 12 declared spec-author delta review, row 13
+  row 11 independent recheck (PASS at `13b704cd`), row 12 declared spec-author corrected PASS at
+  `bb377fb`, row 13
   `openspec validate --strict` exits 0 after archive, row 14 one PR, row 15 PR checks green on the
   exact head.
 - Reused evidence: the row-7 results remain valid for files rows 9-10 did not change. Rows 9-10 ran
@@ -470,12 +511,11 @@ unresolved and outside this change.
 - **Resolved at row 1.** The earlier strict-validation delta errors (five MODIFIED requirement blocks
   that omitted baseline scenarios) are repaired by the governing corrected pin `31a36de8`. No delta
   repair remains for the spec-author review.
-- **Verified at row 11 (design reference, mechanical owner work).** `design.md` line 21 links
-  `src/broker/adoption-gate.js` as the safe pre-dispatch boundary, but that file is absent at both
-  candidate head `13b704cd` and clean target `main@30843c3` (verified with `git cat-file -e`). The
-  checklist source references do not assume the file. This is mechanical declared-owner work in the
-  same upcoming delivery path (before archive); the design and delta stay unchanged here and it blocks
-  no checklist row or delta validation, so no extra review is added.
+- **Resolved at row 12 (design reference, mechanical owner work).** `design.md` line 21 now links the
+  safe pre-dispatch boundary to `src/mcp/execution.js`, which exists at tested head `13b704cd` and
+  clean target `main@30843c3`; the absent `adoption-gate.js` reference is removed. The checklist
+  source references do not assume `adoption-gate.js`. The owner correction is pinned byte-exact at
+  `bb377fb` and blocks no checklist row or delta validation.
 - **Resolved at rows 9-10.** The row-8 F1 state-mutation enrollment guard and F2 status/retry
   guidance findings are corrected on this branch, and the affected portable units and static checks
   pass. Row 11 independently rechecks them.
