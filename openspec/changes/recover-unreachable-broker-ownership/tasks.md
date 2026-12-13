@@ -7,7 +7,7 @@ explicitly authorized approval on the original waiting call without re-pairing. 
 saved-decision lookup or a replay is not the outcome. Physical-reboot startup and the unresolved
 abrupt-loss native refusal remain separately unverified and are never claimed here.
 
-**Status: Step 7 of 12 - Current (`7`). Total 12 executable rows. Last row `12`. Rows 1-6 are Done.**
+**Status: Step 8 of 12 - Current (`8`). Total 12 executable rows. Last row `12`. Rows 1-7 are Done.**
 
 This branch is `implement/wt-12-cli-first`, based on target `30843c396c3db866c63e8c9ee5bc4e610738b91a`.
 It carries the committed governing corrected pin (owner `design.md` and
@@ -243,7 +243,7 @@ credential, Telegram, PR, merge, archive or publish work is in scope yet.
     runtime, Telegram delivery, real client approval and physical reboot. No runtime or installed
     claim is made.
 
-- [ ] **7. Focused maintained evidence - Current**
+- [x] **7. Focused maintained evidence - Done**
   - Owner: SE. Prerequisite: 2, 3, 4, 5, 6.
   - Action: run the existing maintained checks for the changed boundaries: unit tests, source parse or
     build, and the declared format check where available. Use Linux-runnable JavaScript/TypeScript
@@ -252,7 +252,41 @@ credential, Telegram, PR, merge, archive or publish work is in scope yet.
     any unrun check as unverified, not passed.
   - Finish: the applicable existing checks pass on the candidate, strict validation exits 0, and any
     unrun check is recorded unverified.
-  - Evidence: command and result summary on the candidate head.
+  - Evidence: measured at `672bd23856cbb59088430a3d989498d88e8e068e`, which is the row-7 head after the
+    test alignment below. `src/` and every code test file are byte-identical to the revision measured
+    at row 4 (`git diff 5a6e3e3..HEAD -- src tests` was empty before this row's alignment), so the
+    row-4 unit evidence applies unchanged and was not replayed: `node
+    --experimental-test-module-mocks --test` over the 13 affected maintained files reported 241 pass,
+    0 fail, including the new `foreground-start-unit` (9), `broker-stop-outcome-unit` (5) and
+    `broker-enrollment-evidence-unit` (3) files. Rows 5 and 6 changed only `README.md` and
+    `skills/proceed/SKILL.md`, so the maintained docs/package-static check that had not yet run was
+    executed: `node --test tests/proceed-agent-guidance.test.mjs` reported 9 tests, 9 pass, 0 fail,
+    exit 0. Static: `node scripts/build.mjs` reported 59 production modules parsing and the bin target
+    ready, exit 0. `openspec validate recover-unreachable-broker-ownership --strict` reported the
+    change valid, exit 0. `git diff --check` is clean.
+  - Row-7 alignment: the same static check failed on its first run at `78a08d0` with 9 tests, 7 pass,
+    2 fail. The failures were `README coverage missing: /revision|commit/i` and `link existing setup
+    rather than duplicate it: #install-the-published-preview-manual-broker-only`. Both requirements
+    read the removed two-track preview documentation, and further stale terms (`/id:\s*proceed/`,
+    `/advertis/i`) surfaced after the first two were resolved. The same literals are absent from the
+    target `main` README, so these assertions were already failing before this change, and no CI job
+    runs this file. Commit `672bd23856cbb59088430a3d989498d88e8e068e` (2 files, +52/-36) retargets the
+    README expectations to the shipped lifecycle: the source-version pin and candidate distinction,
+    the setup step anchors with the flag-free `start` before `pair`, attach-only clients, first use
+    that names a broker started with `proceed-mcp start`, and persisted first use that restarts the
+    broker and does not re-pair. It also adds the description-based advertising distinction the
+    discovery-limits scenario requires, which the README lacked. Anchor resolution across 30 headings,
+    the explicit-load, install-copy and no-unsupported-promise assertions are kept. No assertion was
+    dropped without a current-contract replacement, and none was weakened.
+  - Format check unavailable: `npm run format:check` requires `prettier@3.9.10`, this unit-only scope
+    has no `node_modules`, and no install was performed. No Prettier binary is present in the
+    environment, so the declared format check is recorded unverified, not passed. `git diff --check`
+    is clean as an advisory proxy only.
+  - Unrun and unverified: installed first use, live start, stop and restart under running pollers,
+    restart after a normal stop, Telegram delivery, real OpenCode client approval, physical reboot,
+    Windows native runtime, the abrupt-loss successor refusal defect, spawn-based guard suites,
+    integration, renderer, preflight and managed checks, `npm pack`/install, and every CI job. This row
+    proves portable unit and static results only and makes no runtime or installed claim.
 
 - [ ] **8. Independent review**
   - Owner: independent reviewer. Prerequisite: 7.
