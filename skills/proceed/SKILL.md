@@ -124,16 +124,49 @@ permission prompts, replace native permission controls, or bypass permissions.
   not claim approval, delivery, or connection before confirmation.
 - Incomplete pairing or denied access: direct the operator to supported setup. Never
   disclose secrets or manufacture a human answer.
-- Normal MCP startup makes the broker available after supported setup. The adapter
-  starts it when the configured state is safely unowned, or reuses a matching healthy
-  secure broker, without a separate `serve` terminal. A startup failure is not a
-  human decision. Do not direct manual stored-data edits or recurring manual startup.
-- Installation, skill loading, token provisioning, pairing and a local connection are
-  separate milestones. None of them alone proves a working approval, human receipt or
-  confirmed outcome delivery. A successful cold launch with existing state after a
-  clean stop and no Telegram token in the launch environment or configuration shows
-  persisted startup. A reused broker shows reuse only. Neither alone proves
-  installation and setup from empty state or a completed approval.
+- Broker lifecycle: the operator runs the exact flag-free `proceed-mcp start` command
+  on configured Windows or Linux. The command runs the secure broker in the foreground
+  and stays in that terminal. MCP clients and `proceed-mcp pair` authenticate to the
+  matching ready broker and reuse it. They never launch a broker, select a Telegram
+  token source, or read a token file.
+- Start the broker before the first `proceed-mcp pair`. `pair` attaches to the ready
+  broker and never launches one. If the broker is safely stopped, a broker-dependent
+  call or `pair` returns `BROKER_UNAVAILABLE` with guidance to run
+  `proceed-mcp start`. Run that command in a foreground terminal, then retry. Do not
+  issue a pairing code, send a Telegram question, or dispatch a tool to a stopped
+  broker.
+- After a supported normal stop, run the same `proceed-mcp start` again with unchanged
+  state and the same credential selection. The broker reuses the same journal, keys
+  and private pairing, so do not pair again. To use the default token file, remove any
+  higher-priority token from the actual launch environment. To use an explicit file,
+  set `PROCEED_TELEGRAM_TOKEN_FILE` to that same absolute path again. If setup used a
+  custom `--state-dir`, set `PROCEED_STATE_DIR` to the same absolute path before
+  `start`.
+- A reboot restart applies only when the reboot leaves the broker safely stopped. A
+  normal stop and restart do not prove recovery after a physical reboot.
+- Installation, skill loading, token provisioning, pairing, local readiness, human
+  receipt and confirmed delivery are separate milestones. None alone proves a working
+  approval. Readiness is not Telegram availability, pairing completion, human receipt,
+  a human decision, or confirmed delivery.
+- A cold launch with pre-existing configuration can show persisted startup. It does
+  not prove installation and supported setup from empty state. A reused broker shows
+  reuse only. Neither alone proves a completed approval.
+- A startup failure is not a human decision. It creates no request and returns no
+  human outcome.
+- Do not edit stored product data, ownership records, or credential files by hand. Do
+  not repair, delete, replace, or take over uncertain ownership. Do not start a second
+  broker or poller for the same bot. If a legacy or mismatched broker is running, stop
+  it through its own supported foreground interface, then run `proceed-mcp start`. If
+  ownership is uncertain, leave the state and record untouched and report the blocker.
+- Keep token values and request capabilities out of arguments, client configuration,
+  repository files, product state, logs, and tool output. Do not inspect a credential
+  store, and do not ask the human to paste a token or capability into the
+  conversation. A changed credential needs a supported stop and a new start. Do not
+  copy stored data or replay an old outcome to bypass a missing prerequisite.
+- This candidate guidance describes the explicit `proceed-mcp start` and attach-only
+  client lifecycle. That lifecycle is not part of the published `0.1.0-preview.12`
+  source version. Installed first use, live host startup, Telegram delivery, real
+  client approval and physical reboot remain unverified.
 - Current limits: no native permission answers or automated native permission replies.
   The optional trusted enrolled operator choice is request-bound and is not support for
   native permission prompts. There is no Events delivery, no automatic post-timeout
@@ -142,8 +175,11 @@ permission prompts, replace native permission controls, or bypass permissions.
 
 ## First harmless use
 
-- The operator completes supported setup first. Setup, skill loading, token
-  provisioning, pairing and a local connection never send an approval question.
+- The operator completes supported setup first: initialize state, add a transport
+  principal, provision the token privately, run `proceed-mcp start` in a foreground
+  terminal, and complete `proceed-mcp pair` against that ready broker. Setup, skill
+  loading, token provisioning, pairing and a local connection never send an approval
+  question.
 - Propose a clearly labeled test that performs no consequential action, no shell
   command, and no file modification. Send the test question only after the operator
   authorizes it separately from setup.
