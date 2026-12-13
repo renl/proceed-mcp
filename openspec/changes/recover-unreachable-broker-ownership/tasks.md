@@ -46,10 +46,9 @@ and bytes through the native commit. The correction is now Done at the local sou
 boundary; its commit-side observation and focused unit result are retained and extended. Rows `13.1`,
 `14.1` and `15.1` were reopened because their recorded prebuilt and clean-load evidence covers the
 superseded native source. The `13.1` rebuild, the `14.1` re-admission and the `15.1` clean load are now
-Done for this source. The
-blocked step `16.2` remains
-unfinished and is now the Current row: the authorized crash run's successor
-started once and failed at its last JS-observed `enrollment-access` boundary with exit 3, before the
+Done for this source. The blocked step `16.2` remains unfinished and is now the Current row: the
+authorized crash run's successor started once and failed at its last JS-observed `enrollment-access`
+boundary with exit 3, before the
 JS ownership-record open, journal open, readiness publication or polling. That pre-readiness failure,
 the `lifetime.lock` observer correction `3104ffb`, and the two diagnostic repetitions on `0816e03`
 and `5a0148b` remain valid evidence of the failure and are not rerun; no refusal class is claimed.
