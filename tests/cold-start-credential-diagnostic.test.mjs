@@ -721,80 +721,72 @@ function frameFor(id) {
     .find((frame) => frame.id === id);
 }
 
-function assertGuidance(text, { explicitFile }) {
-  const provision = text.indexOf('proceed-mcp telegram provision');
-  assert.notEqual(provision, -1, 'the private prompt is offered');
-  assert.equal(text.indexOf('--token-stdin') > provision, true, 'the private prompt leads');
-  assert.match(text, /--token-stdin only for trusted nonterminal input/);
-  assert.match(text, /only creates new files/);
-  if (explicitFile) {
-    assert.match(text, /missing, provision it at that same destination with --telegram-token-file/);
-  } else {
-    assert.match(text, /missing, provision it at the default destination/);
-  }
-  assert.match(text, /leave it untouched/);
-  assert.match(text, /new safe path with --telegram-token-file/);
-  assert.match(text, /select that same path explicitly with --telegram-token-file/);
-  assert.match(text, /next MCP launch or pair attempt/);
-  assert.match(text, /TELEGRAM_CREDENTIAL_UNAVAILABLE/);
-  if (explicitFile) {
-    assert.equal(
-      text.includes(TOKEN),
-      false,
-      'an explicit file selection never suggests environment mode',
-    );
-  } else {
-    assert.match(text, new RegExp(`${TOKEN} privately through the trusted environment`));
-  }
-  assert.equal(text.includes(CANARY), false, 'no synthetic authority leaks');
-  assert.equal(text.includes(state), false, 'no local path leaks');
-  assert.equal(text.includes(selectedFile), false);
-  assert.equal(text.includes(defaultFile), false);
-}
+// The pairing client is attach-only: it cannot know the foreground broker's
+// selected token file and must not diagnose one. A safely stopped broker is one
+// actionable prerequisite that issues no pairing challenge.
+test('pair: a safely stopped broker returns start guidance without diagnosing a credential', async () => {
+  resetScenario();
+  const pair = await invoke('pair', {});
+  assert.equal(pair.code, 3);
+  assert.equal(pair.stdout, '', 'no pairing code is issued');
+  assert.match(pair.stderr, /^proceed-mcp: /);
+  assert.match(pair.stderr, /proceed-mcp start/);
+  assert.equal(
+    pair.stderr.includes('telegram provision'),
+    false,
+    'no credential repair is claimed',
+  );
+  assert.equal(pair.stderr.includes('Pairing code'), false);
+  assert.equal(scenario.exchanges.length, 0, 'no /v1/pairing request is made');
+  assert.equal(scenario.fileReads.length, 0);
+  assert.equal(scenario.defaultSelections, 0);
+  assert.equal(scenario.spawns.length, 0);
+});
 
-for (const row of [
-  {
-    label: 'explicit file with a usable environment token',
-    env: { [TOKEN]: CANARY },
-    options: ['--telegram-token-file', selectedFile],
-    explicitFile: true,
-    defaultSelections: 0,
-    expectedFile: selectedFile,
-  },
-  {
-    label: 'default file with an absent environment value',
-    env: {},
-    options: [],
-    explicitFile: false,
-    defaultSelections: 1,
-    expectedFile: defaultFile,
-  },
-  {
-    label: 'default file with an exactly empty environment value',
-    env: { [TOKEN]: '' },
-    options: [],
-    explicitFile: false,
-    defaultSelections: 1,
-    expectedFile: defaultFile,
-  },
-]) {
-  test(`pair: ${row.label} returns the conditional repair guidance`, async () => {
-    resetScenario({ report: REPORT });
-    const pair = await invoke('pair', row.env, row.options);
-    assert.equal(pair.code, 3);
-    assert.equal(pair.stdout, '', 'no pairing code is issued');
-    assert.equal(pair.stderr.includes('Pairing code'), false);
-    assert.match(pair.stderr, /^proceed-mcp: /);
-    assert.equal(scenario.exchanges.length, 0, 'no /v1/pairing request is made');
-    assert.equal(scenario.fileReads.length, 0);
-    assert.equal(scenario.defaultSelections, row.defaultSelections);
-    assert.equal(scenario.spawns.length, 1);
-    assert.equal(scenario.spawns[0][1].includes(row.expectedFile), true);
-    assert.equal(scenario.spawns[0][1].includes('--secure-local'), false);
-    assert.equal(scenario.spawns[0][2].env[TOKEN], undefined, 'no token reaches the child env');
-    assertGuidance(pair.stderr, row);
+test('pair: a matching ready broker gets the control-authenticated pairing exchange', async () => {
+  const pairingCode = 'a'.repeat(32);
+  resetScenario({
+    records: [record],
+    exchange: (options) =>
+      options.path === '/v1/ready'
+        ? { status: 200, body: readyEnvelope }
+        : { status: 201, body: { code: pairingCode, expires_at: '2026-11-01T00:06:00Z' } },
   });
-}
+  const pair = await invoke('pair', {});
+  assert.equal(pair.code, 0);
+  assert.equal(pair.stdout, `Pairing code: ${pairingCode}\nExpires at: 2026-11-01T00:06:00Z\n`);
+  assert.equal(scenario.spawns.length, 0, 'pair never launches a broker');
+  assert.equal(scenario.fileReads.length, 0, 'pair never reads a token file');
+  assert.equal(scenario.defaultSelections, 0, 'pair selects no token source');
+  assert.deepEqual(
+    scenario.exchanges.map((options) => options.path),
+    ['/v1/ready', '/v1/pairing'],
+  );
+  assert.equal(scenario.exchanges[0].method, 'GET');
+  assert.equal(scenario.exchanges[1].method, 'POST');
+  assert.deepEqual(scenario.exchanges[1].body, {});
+  for (const exchange of scenario.exchanges) {
+    assert.equal(exchange.token, 'synthetic-control', 'pair uses the control credential');
+    assert.ok(
+      exchange.timeoutMs > 0 && exchange.timeoutMs <= scenario.budgetMs,
+      'each phase spends the remaining original attempt budget',
+    );
+  }
+});
+
+test('pair: a token-file option is not part of the attach-only contract', async () => {
+  resetScenario();
+  const pair = await invoke('pair', { [TOKEN]: CANARY }, [
+    '--telegram-token-file',
+    selectedFile,
+  ]);
+  assert.equal(pair.code, 2);
+  assert.equal(pair.stdout, '');
+  assert.equal(scenario.exchanges.length, 0);
+  assert.equal(scenario.spawns.length, 0);
+  assert.equal(scenario.defaultSelections, 0, 'a refused option selects no source');
+  assert.equal(scenario.fileReads.length, 0);
+});
 
 // The MCP adapter is attach-only: it cannot know the foreground broker's selected
 // token file and must not diagnose one. A safely stopped broker is one actionable
@@ -896,18 +888,21 @@ function assertEnvironmentGuidance(text) {
   assert.equal(text.includes(defaultFile), false);
 }
 
-test('pair: an invalid environment value keeps the private environment guidance', async () => {
+// The pairing client never inspects an environment token value, so a malformed
+// one cannot become a credential diagnostic here either.
+test('pair: an environment token is neither selected nor validated', async () => {
   resetScenario();
   const pair = await invoke('pair', { [TOKEN]: `${CANARY}\n` });
   assert.equal(pair.code, 3);
   assert.equal(pair.stdout, '', 'no pairing code is issued');
   assert.match(pair.stderr, /^proceed-mcp: /);
+  assert.match(pair.stderr, /proceed-mcp start/);
   assert.equal(pair.stderr.includes('Pairing code'), false);
+  assert.equal(pair.stderr.includes(REPORT), false, 'no credential classification is reported');
   assert.equal(scenario.exchanges.length, 0, 'no /v1/pairing request is made');
   assert.equal(scenario.fileReads.length, 0);
   assert.equal(scenario.defaultSelections, 0);
   assert.equal(scenario.spawns.length, 0);
-  assertEnvironmentGuidance(pair.stderr);
 });
 
 test('guidance: the parent environment failure keeps its own fixed wording', () => {

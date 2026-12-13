@@ -122,11 +122,9 @@ export function environmentCredentialGuidance() {
 }
 
 // A selected-file credential failure carries the conditional repair guidance. The
-// explicit-file selection travels on the local error from the adapter gate, so the
-// same fixed mapping serves the MCP tool result and the pair command without
-// inspecting the file or the child's text. An accepted child report is the only
-// source of file repair wording, so the parent's environment provenance keeps its
-// own fixed message.
+// mapping forwards only the caller's own selection and never inspects the file or
+// the child's text. An accepted child report is the only source of file repair
+// wording, so the parent's environment provenance keeps its own fixed message.
 export function startupToolFailure(error, { explicitFile = error?.explicitFile === true } = {}) {
   if (error?.code === 'TELEGRAM_CREDENTIAL_UNAVAILABLE') {
     if (error?.credentialProvenance === ENVIRONMENT_CREDENTIAL_PROVENANCE) {

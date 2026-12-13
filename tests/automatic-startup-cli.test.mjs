@@ -41,7 +41,7 @@ test('AUTO-CLI-HELP: public setup and stop entry points are reachable', async ()
 });
 
 test(
-  'AUTO-CLI-PREREQ: new file option reaches missing-state refusal, not unknown-option refusal',
+  'AUTO-CLI-PREREQ: missing initialized state is an unavailable prerequisite',
   { timeout: 5000 },
   async (t) => {
     const root = resolve('.scratch/automatic-startup-cli');
@@ -50,14 +50,16 @@ test(
     const state = join(directory, 'absent-state');
     const file = join(directory, 'absent-credential');
     try {
+      // `serve` still selects a token file. `pair` and `mcp` are attach-only, so
+      // they take no token-file option and still reach the same missing-state
+      // refusal rather than an unknown-option refusal.
       for (const args of [['pair'], ['mcp', '--owner', 'synthetic_owner'], ['serve']]) {
         await t.test(args[0], async () => {
           const result = await invoke([
             ...args,
             '--state-dir',
             state,
-            '--telegram-token-file',
-            file,
+            ...(args[0] === 'serve' ? ['--telegram-token-file', file] : []),
           ]);
           assert.equal(
             result.code,

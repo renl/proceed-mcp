@@ -11,7 +11,6 @@ const CANARY = 'SYNTHETIC_STARTUP_AUTHORITY';
 const state = resolve('synthetic-state');
 const selectedFile = resolve('synthetic-selected-token');
 const defaultFile = resolve('synthetic-default-token');
-const deadlineAt = 1234567890000;
 let scenario;
 const childProcess = await import('node:child_process');
 mock.module('node:child_process', {
@@ -19,7 +18,6 @@ mock.module('node:child_process', {
     ...childProcess,
     spawn(...args) {
       scenario.spawns.push(args);
-      if (scenario.spawnFailure) throw new Error(`${CANARY}: raw spawn options`);
       const child = new EventEmitter();
       child.unref = () => scenario.unrefs++;
       return child;
@@ -30,11 +28,6 @@ const availability = await import('../src/broker/availability.js');
 mock.module('../src/broker/availability.js', {
   namedExports: {
     ...availability,
-    async awaitSecureAvailability({ launch }) {
-      scenario.availability++;
-      if (!scenario.reuse) await launch({ deadlineAt });
-      return { instance: 'synthetic-instance' };
-    },
     async awaitAttachableBroker() {
       scenario.attachCalls++;
       if (scenario.attachError) throw scenario.attachError;
@@ -182,122 +175,54 @@ async function invoke(command, env = {}, options = [], settings = {}) {
   return { ...scenario, code, stdout, stderr };
 }
 
-function assertSpawn(result, mode, envToken) {
-  assert.equal(result.spawns.length, 1);
-  const [executable, args, options] = result.spawns[0];
-  assert.equal(executable, process.execPath);
-  assert.equal(args[0], resolve('bin/proceed-mcp.js'));
-  assert.deepEqual(
-    args.slice(1),
-    mode === 'environment'
-      ? ['serve', '--secure-local', '--state-dir', state]
-      : ['serve', '--telegram-token-file', mode, '--state-dir', state],
-  );
-  assert.ok(!args.join(' ').includes(CANARY));
-  assert.equal(options.shell, false);
-  assert.equal(options.detached, true);
-  assert.deepEqual(options.stdio, ['ignore', 'ignore', 'ignore', 'ipc']);
-  assert.equal(resolve(options.cwd), resolve('.'));
-  assert.equal(options.env.PROCEED_STARTUP_DEADLINE_AT, String(deadlineAt));
-  assert.equal(options.env[TOKEN], envToken);
+test('pair: attaches without spawning, selecting a token source or reading a token file', async () => {
+  const result = await invoke('pair', { [TOKEN]: CANARY });
+  assert.equal(result.code, 0);
+  assert.equal(result.spawns.length, 0, 'pair never launches a broker');
+  assert.equal(result.availability, 0, 'the launch-capable discovery is not used');
+  assert.equal(result.attachCalls, 1, 'pair uses attach-only discovery');
+  assert.equal(result.defaultSelections, 0);
+  assert.equal(result.fileReads, 0, 'pair never loads token contents');
   assert.equal(
-    options.env.UNIT_AMBIENT,
-    undefined,
-    'do not replace injected command environment with ambient input',
+    result.stdout,
+    `Pairing code: ${'a'.repeat(32)}\nExpires at: 2026-11-10T12:00:00.000Z\n`,
   );
-  assert.equal(result.unrefs, 1);
-  return options.env;
-}
+});
 
-for (const command of ['pair']) {
-  test(`${command}: explicit file takes precedence even over invalid environment`, async () => {
-    const result = await invoke(command, { [TOKEN]: `${CANARY}\n` }, [
-      '--telegram-token-file',
-      selectedFile,
-    ]);
-    assert.equal(result.code, 0);
-    assertSpawn(result, selectedFile, undefined);
-    assert.equal(result.defaultSelections, 0);
-  });
-
-  test(`${command}: command environment reaches actual broker spawn unchanged`, async (t) => {
-    for (const [index, token] of [CANARY, '!', '~'.repeat(4096)].entries()) {
-      await t.test(`accepted input ${index}`, async () => {
-        const result = await invoke(command, { [TOKEN]: token, UNIT_UNRELATED: 'retained' });
-        assert.equal(result.code, 0);
-        const child = assertSpawn(result, 'environment', token);
-        assert.equal(child.UNIT_UNRELATED, 'retained');
-        assert.equal(
-          result.defaultSelections,
-          0,
-          'environment selection must not inspect default file',
-        );
-      });
-    }
-  });
-
-  test(`${command}: absent and exactly empty environment retain default-file mode`, async () => {
-    for (const env of [{}, { [TOKEN]: '' }]) {
-      const result = await invoke(command, env);
-      assert.equal(result.code, 0);
-      assertSpawn(result, defaultFile, undefined);
-    }
-  });
-
-  test(`${command}: invalid selected environment refuses without fallback or disclosure`, async (t) => {
-    const invalid = [
-      ' ',
-      `${CANARY} x`,
-      `${CANARY}\n`,
-      `${CANARY}\r\n`,
-      `${CANARY}\0`,
-      '\t',
-      '\u007f',
-      '\u00e9',
-      'x'.repeat(4097),
-      42,
-      null,
-    ];
-    for (const [index, value] of invalid.entries()) {
-      await t.test(`invalid input ${index}`, async () => {
-        const result = await invoke(command, { [TOKEN]: value });
-        assert.equal(result.spawns.length, 0, 'invalid source cannot launch or fallback');
-        assert.equal(result.defaultSelections, 0);
-        if (command === 'pair') {
-          assert.equal(result.code, 3);
-          assert.match(result.stderr, /PROCEED_TELEGRAM_BOT_TOKEN/);
-        } else {
-          assert.equal(result.toolFailure?.localCode, 'TELEGRAM_CREDENTIAL_UNAVAILABLE');
-          assert.equal(result.toolFailure?.code, 'BROKER_UNAVAILABLE');
-          assert.match(result.toolFailure.message, /PROCEED_TELEGRAM_BOT_TOKEN/);
-        }
-      });
-    }
-  });
-
-  test(`${command}: healthy reuse needs no source validation/default lookup/launch`, async () => {
-    const result = await invoke(command, { [TOKEN]: `${CANARY}\n` }, [], { reuse: true });
+test('pair: an environment token is neither selected nor validated', async () => {
+  const invalid = [' ', `${CANARY} x`, `${CANARY}\n`, '\t', 'x'.repeat(4097), 42, null];
+  for (const value of [CANARY, ...invalid]) {
+    const result = await invoke('pair', { [TOKEN]: value });
     assert.equal(result.code, 0);
     assert.equal(result.spawns.length, 0);
     assert.equal(result.defaultSelections, 0);
-  });
+    assert.equal(result.fileReads, 0);
+    assert.equal(result.attachCalls, 1);
+  }
+});
 
-  test(`${command}: selected-file launch failure is safe and does not fall back`, async () => {
-    const result = await invoke(
-      command,
-      { [TOKEN]: CANARY },
-      ['--telegram-token-file', selectedFile],
-      { spawnFailure: true },
-    );
-    assert.equal(result.spawns.length, 1);
-    assert.equal(result.defaultSelections, 0);
-    if (command === 'pair') assert.equal(result.code, 3);
-    else {
-      assert.equal(result.toolFailure?.code, 'BROKER_UNAVAILABLE');
-      assert.ok(!result.toolFailure.message.includes(CANARY));
-    }
-  });
-}
+test('pair: a token-file option is not part of the attach-only contract', async () => {
+  const result = await invoke('pair', {}, ['--telegram-token-file', selectedFile]);
+  assert.equal(result.code, 2);
+  assert.equal(result.spawns.length, 0);
+  assert.equal(result.attachCalls, 0);
+  assert.equal(result.fileReads, 0);
+  assert.equal(result.defaultSelections, 0);
+});
+
+test('pair: an attach refusal keeps its classification without a launch', async () => {
+  const refusal = blockedPrerequisite(
+    'no matching secure broker is running for this state directory; run "proceed-mcp start" in a foreground terminal, then retry (BROKER_UNAVAILABLE)',
+    'BROKER_UNAVAILABLE',
+  );
+  const result = await invoke('pair', {}, [], { attachError: refusal });
+  assert.equal(result.code, 3);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /proceed-mcp start/);
+  assert.equal(result.spawns.length, 0);
+  assert.equal(result.defaultSelections, 0);
+  assert.equal(result.fileReads, 0);
+});
 
 test('mcp: attaches without spawning, selecting a token source or reading a token file', async () => {
   const result = await invoke('mcp', { [TOKEN]: CANARY }, []);
